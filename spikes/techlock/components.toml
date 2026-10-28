@@ -1,0 +1,391 @@
+# Gladron Core dependency inventory specification (v1)
+# No version numbers are recorded here. All versions are resolved live by policy.
+
+[[component]]
+id = "fastapi"
+kind = "python-package"
+source = "pypi"
+name = "fastapi"
+
+[[component]]
+id = "uvicorn"
+kind = "python-package"
+source = "pypi"
+name = "uvicorn"
+
+[[component]]
+id = "websockets"
+kind = "python-package"
+source = "pypi"
+name = "websockets"
+
+[[component]]
+id = "pydantic"
+kind = "python-package"
+source = "pypi"
+name = "pydantic"
+
+[[component]]
+id = "sqlalchemy"
+kind = "python-package"
+source = "pypi"
+name = "sqlalchemy"
+
+[[component]]
+id = "alembic"
+kind = "python-package"
+source = "pypi"
+name = "alembic"
+
+[[component]]
+id = "httpx"
+kind = "python-package"
+source = "pypi"
+name = "httpx"
+
+[[component]]
+id = "watchdog"
+kind = "python-package"
+source = "pypi"
+name = "watchdog"
+
+[[component]]
+id = "keyring"
+kind = "python-package"
+source = "pypi"
+name = "keyring"
+
+[[component]]
+id = "windows-toasts"
+kind = "python-package"
+source = "pypi"
+name = "windows-toasts"
+
+[[component]]
+id = "pystray"
+kind = "python-package"
+source = "pypi"
+name = "pystray"
+
+[[component]]
+id = "pillow"
+kind = "python-package"
+source = "pypi"
+name = "pillow"
+
+[[component]]
+id = "mcp"
+kind = "python-package"
+source = "pypi"
+name = "mcp"
+
+[[component]]
+id = "tree-sitter"
+kind = "python-package"
+source = "pypi"
+name = "tree-sitter"
+
+[[component]]
+id = "tree-sitter-python"
+kind = "python-package"
+source = "pypi"
+name = "tree-sitter-python"
+
+[[component]]
+id = "tree-sitter-typescript"
+kind = "python-package"
+source = "pypi"
+name = "tree-sitter-typescript"
+
+[[component]]
+id = "pytest"
+kind = "python-package"
+source = "pypi"
+name = "pytest"
+
+[[component]]
+id = "pytest-asyncio"
+kind = "python-package"
+source = "pypi"
+name = "pytest-asyncio"
+
+[[component]]
+id = "pytest-cov"
+kind = "python-package"
+source = "pypi"
+name = "pytest-cov"
+
+[[component]]
+id = "hypothesis"
+kind = "python-package"
+source = "pypi"
+name = "hypothesis"
+
+[[component]]
+id = "coverage"
+kind = "python-package"
+source = "pypi"
+name = "coverage"
+
+[[component]]
+id = "ruff"
+kind = "python-package"
+source = "pypi"
+name = "ruff"
+
+[[component]]
+id = "mypy"
+kind = "python-package"
+source = "pypi"
+name = "mypy"
+
+[[component]]
+id = "bandit"
+kind = "python-package"
+source = "pypi"
+name = "bandit"
+
+[[component]]
+id = "pip-audit"
+kind = "python-package"
+source = "pypi"
+name = "pip-audit"
+
+[[component]]
+id = "semgrep"
+kind = "python-package"
+source = "pypi"
+name = "semgrep"
+
+[[component]]
+id = "cyclonedx-bom"
+kind = "python-package"
+source = "pypi"
+name = "cyclonedx-bom"
+
+[[component]]
+id = "graphifyy"
+kind = "python-package"
+source = "pypi"
+name = "graphifyy"
+
+[[component]]
+id = "playwright"
+kind = "python-package"
+source = "pypi"
+name = "playwright"
+
+[[component]]
+id = "types-pywin32"
+kind = "python-package"
+source = "pypi"
+name = "types-pywin32"
+
+[[component]]
+id = "types-psutil"
+kind = "python-package"
+source = "pypi"
+name = "types-psutil"
+
+[[component]]
+id = "pywin32"
+kind = "python-package"
+source = "pypi"
+name = "pywin32"
+
+[[component]]
+id = "uiautomation"
+kind = "python-package"
+source = "pypi"
+name = "uiautomation"
+
+[[component]]
+id = "pywinpty"
+kind = "python-package"
+source = "pypi"
+name = "pywinpty"
+
+[[component]]
+id = "jsonschema"
+kind = "python-package"
+source = "pypi"
+name = "jsonschema"
+
+[[component]]
+id = "psutil"
+kind = "python-package"
+source = "pypi"
+name = "psutil"
+
+[[component]]
+id = "packaging"
+kind = "python-package"
+source = "pypi"
+name = "packaging"
+
+[[component]]
+id = "uv"
+kind = "python-package"
+source = "pypi"
+name = "uv"
+
+[[component]]
+id = "react"
+kind = "npm-package"
+source = "npm"
+name = "react"
+
+[[component]]
+id = "react-dom"
+kind = "npm-package"
+source = "npm"
+name = "react-dom"
+
+[[component]]
+id = "typescript"
+kind = "npm-package"
+source = "npm"
+name = "typescript"
+
+[[component]]
+id = "vite"
+kind = "npm-package"
+source = "npm"
+name = "vite"
+
+[[component]]
+id = "tailwindcss"
+kind = "npm-package"
+source = "npm"
+name = "tailwindcss"
+
+[[component]]
+id = "zustand"
+kind = "npm-package"
+source = "npm"
+name = "zustand"
+
+[[component]]
+id = "@monaco-editor/react"
+kind = "npm-package"
+source = "npm"
+name = "@monaco-editor/react"
+
+[[component]]
+id = "monaco-editor"
+kind = "npm-package"
+source = "npm"
+name = "monaco-editor"
+
+[[component]]
+id = "lucide-react"
+kind = "npm-package"
+source = "npm"
+name = "lucide-react"
+
+[[component]]
+id = "dompurify"
+kind = "npm-package"
+source = "npm"
+name = "dompurify"
+
+[[component]]
+id = "vitest"
+kind = "npm-package"
+source = "npm"
+name = "vitest"
+
+[[component]]
+id = "@playwright/test"
+kind = "npm-package"
+source = "npm"
+name = "@playwright/test"
+
+[[component]]
+id = "eslint"
+kind = "npm-package"
+source = "npm"
+name = "eslint"
+
+[[component]]
+id = "@cyclonedx/cyclonedx-npm"
+kind = "npm-package"
+source = "npm"
+name = "@cyclonedx/cyclonedx-npm"
+
+[[component]]
+id = "python"
+kind = "runtime"
+source = "eol"
+name = "python"
+eol_product = "python"
+
+[[component]]
+id = "node"
+kind = "runtime"
+source = "eol"
+name = "nodejs"
+eol_product = "nodejs"
+
+[[component]]
+id = "gitleaks"
+kind = "tool"
+source = "github"
+name = "gitleaks"
+repo = "gitleaks/gitleaks"
+
+[[component]]
+id = "osv-scanner"
+kind = "tool"
+source = "github"
+name = "osv-scanner"
+repo = "google/osv-scanner"
+
+[[component]]
+id = "git-for-windows"
+kind = "tool"
+source = "github"
+name = "git-for-windows"
+repo = "git-for-windows/git"
+
+[[component]]
+id = "actions/checkout"
+kind = "github-action"
+source = "github"
+name = "actions/checkout"
+repo = "actions/checkout"
+
+[[component]]
+id = "actions/setup-python"
+kind = "github-action"
+source = "github"
+name = "actions/setup-python"
+repo = "actions/setup-python"
+
+[[component]]
+id = "actions/setup-node"
+kind = "github-action"
+source = "github"
+name = "actions/setup-node"
+repo = "actions/setup-node"
+
+[[component]]
+id = "actions/upload-artifact"
+kind = "github-action"
+source = "github"
+name = "actions/upload-artifact"
+repo = "actions/upload-artifact"
+
+[[component]]
+id = "github/codeql-action"
+kind = "github-action"
+source = "github"
+name = "github/codeql-action"
+repo = "github/codeql-action"
+
+[[component]]
+id = "actions/dependency-review-action"
+kind = "github-action"
+source = "github"
+name = "actions/dependency-review-action"
+repo = "actions/dependency-review-action"

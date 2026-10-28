@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gladron.dev/schemas/tech-lock.schema.json",
+  "title": "GladronTechLock",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "policy_sha256",
+    "components"
+  ],
+  "properties": {
+    "schema": {
+      "type": "integer",
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "policy_sha256": {
+      "type": "string"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "pinned",
+          "pinned_released_at",
+          "latest_stable",
+          "latest_released_at",
+          "status",
+          "eol_date",
+          "vulns",
+          "license",
+          "windows",
+          "rejected_newer",
+          "sources",
+          "decision",
+          "adr"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "python-package",
+              "npm-package",
+              "runtime",
+              "tool",
+              "github-action",
+              "llm-model"
+            ]
+          },
+          "pinned": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinned_released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest_stable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest_released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CURRENT",
+              "BEHIND_PATCH",
+              "BEHIND_MINOR",
+              "BEHIND_MAJOR",
+              "EOL",
+              "DEPRECATED",
+              "YANKED",
+              "VULNERABLE",
+              "UNKNOWN"
+            ]
+          },
+          "eol_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vulns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "severity",
+                "fixed_in"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string"
+                },
+                "fixed_in": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "license": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "windows": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "binary_artifact",
+              "native_build_required"
+            ],
+            "properties": {
+              "binary_artifact": {
+                "type": "boolean"
+              },
+              "native_build_required": {
+                "type": "boolean"
+              }
+            }
+          },
+          "rejected_newer": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "version",
+                "reason"
+              ],
+              "properties": {
+                "version": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url",
+                "retrieved_at",
+                "sha256"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "retrieved_at": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "decision": {
+            "type": "string"
+          },
+          "adr": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+[supply_chain]
+min_release_age_days = 14
+allow_prerelease = false
+max_vuln_severity = "MEDIUM"
+binary_only_python = true
+ignore_npm_scripts = true
+typosquat_check = true
+
+[licenses]
+allowed = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "PSF-2.0",
+  "MPL-2.0",
+  "Unlicense",
+  "0BSD",
+  "CC0-1.0",
+]
+review = [
+  "LGPL-2.1",
+  "LGPL-3.0",
+  "GPL-2.0",
+  "GPL-3.0",
+  "AGPL-3.0",
+]
+
+[research]
+allowlist = [
+  "pypi.org",
+  "registry.npmjs.org",
+  "api.github.com",
+  "api.osv.dev",
+  "endoflife.date",
+  "docs.graphify.com",
+  "antigravity.google",
+  "docs.python.org",
+  "fastapi.tiangolo.com",
+  "docs.pydantic.dev",
+]
+
+[gates]
+mutation_mode = "warn"
+red_team_mode = "advisory"
+ui_visual = "auto"
+strict_mode = false
+
+[autonomy]
+mode = "collaborative_partner"

@@ -1,0 +1,2736 @@
+{
+  "schema": 1,
+  "generated_at": "2026-10-28T19:21:47Z",
+  "policy_sha256": "ecc18212d1a311efc8f1820689125304ce934a8f95a837f28b3098b7f5c65b87",
+  "components": [
+    {
+      "id": "fastapi",
+      "kind": "python-package",
+      "pinned": "0.143.1",
+      "pinned_released_at": "2026-10-14T12:53:07Z",
+      "latest_stable": "0.162.0",
+      "latest_released_at": "2026-10-23T18:47:31Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "0.162.0",
+          "reason": "released 5 days ago (< 14)"
+        },
+        {
+          "version": "0.161.1",
+          "reason": "released 5 days ago (< 14)"
+        },
+        {
+          "version": "0.161.0",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.160.0",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.159.1",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.159.0",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.158.2",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.158.1",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.158.0",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.157.0",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.8",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.7",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.6",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.5",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.4",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.3",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.2",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "0.156.1",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.156.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.155.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.154.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.153.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.152.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.151.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.150.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.149.0",
+          "reason": "released 9 days ago (< 14)"
+        },
+        {
+          "version": "0.148.0",
+          "reason": "released 9 days ago (< 14)"
+        },
+        {
+          "version": "0.147.0",
+          "reason": "released 9 days ago (< 14)"
+        },
+        {
+          "version": "0.146.0",
+          "reason": "released 10 days ago (< 14)"
+        },
+        {
+          "version": "0.145.0",
+          "reason": "released 10 days ago (< 14)"
+        },
+        {
+          "version": "0.144.0",
+          "reason": "released 10 days ago (< 14)"
+        },
+        {
+          "version": "0.143.5",
+          "reason": "released 10 days ago (< 14)"
+        },
+        {
+          "version": "0.143.4",
+          "reason": "released 10 days ago (< 14)"
+        },
+        {
+          "version": "0.143.3",
+          "reason": "released 12 days ago (< 14)"
+        },
+        {
+          "version": "0.143.2",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/fastapi/json",
+          "retrieved_at": "2026-10-28T19:21:53Z",
+          "sha256": "076ed6a0708e7f3f703b0845285d7352f25b757005851916bfdfed5bb77be6ec"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:21:54Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "uvicorn",
+      "kind": "python-package",
+      "pinned": "0.54.0",
+      "pinned_released_at": "2026-09-25T06:52:35Z",
+      "latest_stable": "0.54.0",
+      "latest_released_at": "2026-09-25T06:52:35Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "BSD-3-Clause",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/uvicorn/json",
+          "retrieved_at": "2026-10-28T19:21:54Z",
+          "sha256": "4effd1bda1c885a4a23e89a96630afbdbaed784c7cf606635310655e5f6d2bbb"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:21:55Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "websockets",
+      "kind": "python-package",
+      "pinned": "17.2",
+      "pinned_released_at": "2026-10-03T14:52:50Z",
+      "latest_stable": "17.3",
+      "latest_released_at": "2026-10-19T16:54:25Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "BSD-3-Clause",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "17.3",
+          "reason": "released 9 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/websockets/json",
+          "retrieved_at": "2026-10-28T19:21:55Z",
+          "sha256": "cc42257ea68e96fedbf16d1b7bfad99ca89a269a3a570d76d9589df5b3e5fc11"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:21:55Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pydantic",
+      "kind": "python-package",
+      "pinned": "2.14.1",
+      "pinned_released_at": "2026-10-11T18:37:53Z",
+      "latest_stable": "2.14.1",
+      "latest_released_at": "2026-10-11T18:37:53Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pydantic/json",
+          "retrieved_at": "2026-10-28T19:21:56Z",
+          "sha256": "1a4aab1e7e64c5f341717f2d3f3e863dcd7cc53cfe704addd053b738368e6b34"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:21:56Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "sqlalchemy",
+      "kind": "python-package",
+      "pinned": "2.1.4",
+      "pinned_released_at": "2026-10-07T17:33:59Z",
+      "latest_stable": "2.1.6",
+      "latest_released_at": "2026-10-21T16:25:06Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "2.1.6",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "2.1.5",
+          "reason": "released 11 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/sqlalchemy/json",
+          "retrieved_at": "2026-10-28T19:21:57Z",
+          "sha256": "6f9d2416656a8b7942bf6f127e1a5c5ec40ae45d3d6e9c78eb991c7c2fba03b0"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:21:57Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "alembic",
+      "kind": "python-package",
+      "pinned": "1.20.0",
+      "pinned_released_at": "2026-09-11T19:09:11Z",
+      "latest_stable": "1.20.1",
+      "latest_released_at": "2026-10-22T03:24:35Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.20.1",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/alembic/json",
+          "retrieved_at": "2026-10-28T19:22:01Z",
+          "sha256": "2d018cad92f2693b09ac1314ad982c028b9066f42fa858ac804fecabd4063d51"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:04Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "httpx",
+      "kind": "python-package",
+      "pinned": "0.28.1",
+      "pinned_released_at": "2024-12-06T15:37:21Z",
+      "latest_stable": "0.28.1",
+      "latest_released_at": "2024-12-06T15:37:21Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "BSD-3-Clause",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.0.dev6",
+          "reason": "pre-release"
+        },
+        {
+          "version": "1.0.dev5",
+          "reason": "pre-release"
+        },
+        {
+          "version": "1.0.dev4",
+          "reason": "pre-release"
+        },
+        {
+          "version": "1.0.dev3",
+          "reason": "pre-release"
+        },
+        {
+          "version": "1.0.dev2",
+          "reason": "pre-release"
+        },
+        {
+          "version": "1.0.dev1",
+          "reason": "pre-release"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/httpx/json",
+          "retrieved_at": "2026-10-28T19:22:06Z",
+          "sha256": "bb69a37ba295d008ec1ae05b324c4f5e64fba48b7276189ebf2a2920dd2f1fc8"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:06Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "watchdog",
+      "kind": "python-package",
+      "pinned": "6.0.0",
+      "pinned_released_at": "2024-11-01T14:06:24Z",
+      "latest_stable": "6.0.0",
+      "latest_released_at": "2024-11-01T14:06:24Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/watchdog/json",
+          "retrieved_at": "2026-10-28T19:22:08Z",
+          "sha256": "37109f45a8cf049ac0e650ee7c0d7775bf6ecd63aabbb691a12845a83f976b72"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:12Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "keyring",
+      "kind": "python-package",
+      "pinned": "25.7.0",
+      "pinned_released_at": "2025-11-16T16:26:08Z",
+      "latest_stable": "25.7.0",
+      "latest_released_at": "2025-11-16T16:26:08Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/keyring/json",
+          "retrieved_at": "2026-10-28T19:22:15Z",
+          "sha256": "0d8d29b7e0c1bb1c2ac11d8a3ee4458de148aa6dd2eabf04ed72784ff5698c59"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:17Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "windows-toasts",
+      "kind": "python-package",
+      "pinned": "1.3.1",
+      "pinned_released_at": "2025-05-06T19:33:54Z",
+      "latest_stable": "1.3.1",
+      "latest_released_at": "2025-05-06T19:33:54Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/windows-toasts/json",
+          "retrieved_at": "2026-10-28T19:22:20Z",
+          "sha256": "b4158d1ce670543b553bbacac4adee07dc9577f4789e66f2bd5e6518cde45b53"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:24Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pystray",
+      "kind": "python-package",
+      "pinned": "0.19.5",
+      "pinned_released_at": "2023-09-17T13:44:26Z",
+      "latest_stable": "0.19.5",
+      "latest_released_at": "2023-09-17T13:44:26Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "LGPL-3.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pystray/json",
+          "retrieved_at": "2026-10-28T19:22:24Z",
+          "sha256": "1ba0128050888dd9c801b3ba961fac79d567ff54df779b023ad44de0af822297"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:24Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pillow",
+      "kind": "python-package",
+      "pinned": "12.3.0",
+      "pinned_released_at": "2026-07-01T11:53:27Z",
+      "latest_stable": "13.0.0",
+      "latest_released_at": "2026-10-16T22:15:24Z",
+      "status": "BEHIND_MAJOR",
+      "eol_date": null,
+      "vulns": [
+        {
+          "id": "GHSA-22hg-r758-rrw9",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-24rc-8hj2-v98c",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-254f-3936-288h",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-27h8-gf7j-v5hc",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-332p-7hrc-92wf",
+          "severity": "CRITICAL",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-3j72-p6qg-6xp7",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-4558-3h8r-v8xp",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-462x-pgg6-55fp",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-4rm8-3hmm-39fg",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-4rr5-89j8-mwwm",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-58r4-6rv3-gfh8",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-5x8w-8jj5-q52h",
+          "severity": "CRITICAL",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-5xm2-6676-qcp9",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-654x-cwwv-5j9c",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-65qm-jvmh-6pqg",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-74r2-7ff9-mjj2",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-78g4-xqwv-q3g8",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-7mwm-ghpf-9vrm",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-8g5g-8vmr-9782",
+          "severity": "CRITICAL",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-9v9v-9qvf-h2hj",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-c6hw-5grf-ff96",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-cp9v-662q-vvx9",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-f2g6-542v-9j58",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-fc9g-5qg7-mf45",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-g4qv-2jxx-769h",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-g7cr-3p24-7wf7",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-g842-9rc4-69pw",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-gg2r-wvfm-q9rx",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-j4m9-6w36-pw47",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-jg86-v3jv-hrpm",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-mrfp-p49p-3hf2",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-p4wg-p73j-c528",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-p8hx-v2p6-rp84",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-pchr-8j38-3x4p",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-q45j-58j2-45rg",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-rfgq-q3w2-pmv2",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-v9pv-5gc8-w2m6",
+          "severity": "CRITICAL",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-vx6w-vv9f-6gvg",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-w889-685w-c8fh",
+          "severity": "CRITICAL",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-xgh8-jp6q-p5x8",
+          "severity": "MODERATE",
+          "fixed_in": null
+        },
+        {
+          "id": "GHSA-xvh5-g6gv-559v",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4326",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4327",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4328",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4329",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4330",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4331",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4332",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4333",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4334",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4335",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4336",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4337",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4338",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4339",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4340",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4341",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4342",
+          "severity": "HIGH",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4343",
+          "severity": "HIGH",
+          "fixed_in": null
+        }
+      ],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "13.0.0",
+          "reason": "released 11 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pillow/json",
+          "retrieved_at": "2026-10-28T19:22:25Z",
+          "sha256": "56cd02ba0c8d44417b3f5e6b5bff96861810d89a4f14ba2863a91f619f86a842"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:26Z",
+          "sha256": "14d7c13ec2e2d5a127d2c9fd109d101f1ed9367181417441ce4e0185835640c4"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "mcp",
+      "kind": "python-package",
+      "pinned": "2.3.0",
+      "pinned_released_at": "2026-10-02T22:06:52Z",
+      "latest_stable": "2.3.0",
+      "latest_released_at": "2026-10-02T22:06:52Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/mcp/json",
+          "retrieved_at": "2026-10-28T19:22:26Z",
+          "sha256": "dbf6d84210b202e6bdeecd90e6c386c41c4727d4f4bbafe7807eccf464f5f204"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:26Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "tree-sitter",
+      "kind": "python-package",
+      "pinned": "0.26.0",
+      "pinned_released_at": "2026-06-30T12:13:42Z",
+      "latest_stable": "0.26.0",
+      "latest_released_at": "2026-06-30T12:13:42Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/tree-sitter/json",
+          "retrieved_at": "2026-10-28T19:22:27Z",
+          "sha256": "97adc16894dc098aedbf98dfb7d8ff1191e6fd0f1db737716a7e61c2d5bf5fbb"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:27Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "tree-sitter-python",
+      "kind": "python-package",
+      "pinned": "0.25.0",
+      "pinned_released_at": "2025-09-11T06:47:47Z",
+      "latest_stable": "0.25.0",
+      "latest_released_at": "2025-09-11T06:47:47Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/tree-sitter-python/json",
+          "retrieved_at": "2026-10-28T19:22:27Z",
+          "sha256": "d39e88aaac1692641477159bd75bfd2c0b17c78a3ec77921526b529fd6284694"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:28Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "tree-sitter-typescript",
+      "kind": "python-package",
+      "pinned": "0.23.2",
+      "pinned_released_at": "2024-11-11T02:35:58Z",
+      "latest_stable": "0.23.2",
+      "latest_released_at": "2024-11-11T02:35:58Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/tree-sitter-typescript/json",
+          "retrieved_at": "2026-10-28T19:22:28Z",
+          "sha256": "22e4c1e399257814bd66a00dcaa33a6ffaa59ed15d31aaf94966cde3ada30085"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:28Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pytest",
+      "kind": "python-package",
+      "pinned": "9.1.1",
+      "pinned_released_at": "2026-06-19T10:58:31Z",
+      "latest_stable": "9.2.0",
+      "latest_released_at": "2026-10-27T21:30:19Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "9.2.0",
+          "reason": "released 0 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pytest/json",
+          "retrieved_at": "2026-10-28T19:22:28Z",
+          "sha256": "57f548cb785c5d41f5292b34e956c60c7a44cfa06ab1fd17e6969b6208a3cb60"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:29Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pytest-asyncio",
+      "kind": "python-package",
+      "pinned": "1.4.0",
+      "pinned_released_at": "2026-05-26T09:56:02Z",
+      "latest_stable": "1.4.1",
+      "latest_released_at": "2026-10-25T21:05:35Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.4.1",
+          "reason": "released 2 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pytest-asyncio/json",
+          "retrieved_at": "2026-10-28T19:22:29Z",
+          "sha256": "8b9933a8a1adc424bea1624dbd149b9dfed7c8aad65700f162b9f2695be0f95a"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:29Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pytest-cov",
+      "kind": "python-package",
+      "pinned": "7.1.0",
+      "pinned_released_at": "2026-03-21T20:11:14Z",
+      "latest_stable": "7.1.0",
+      "latest_released_at": "2026-03-21T20:11:14Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pytest-cov/json",
+          "retrieved_at": "2026-10-28T19:22:29Z",
+          "sha256": "948eef18f1b95bc13a3467c4328bb4246bd698225e42a01107edd1f5d89fae15"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:30Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "hypothesis",
+      "kind": "python-package",
+      "pinned": "6.169.1",
+      "pinned_released_at": "2026-10-14T01:21:00Z",
+      "latest_stable": "6.170.13",
+      "latest_released_at": "2026-10-28T14:01:39Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MPL-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "6.170.13",
+          "reason": "released 0 days ago (< 14)"
+        },
+        {
+          "version": "6.170.12",
+          "reason": "released 2 days ago (< 14)"
+        },
+        {
+          "version": "6.170.11",
+          "reason": "released 2 days ago (< 14)"
+        },
+        {
+          "version": "6.170.10",
+          "reason": "released 2 days ago (< 14)"
+        },
+        {
+          "version": "6.170.9",
+          "reason": "released 4 days ago (< 14)"
+        },
+        {
+          "version": "6.170.8",
+          "reason": "released 5 days ago (< 14)"
+        },
+        {
+          "version": "6.170.7",
+          "reason": "released 5 days ago (< 14)"
+        },
+        {
+          "version": "6.170.6",
+          "reason": "released 5 days ago (< 14)"
+        },
+        {
+          "version": "6.170.5",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "6.170.4",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "6.170.3",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "6.170.2",
+          "reason": "released 9 days ago (< 14)"
+        },
+        {
+          "version": "6.170.1",
+          "reason": "released 12 days ago (< 14)"
+        },
+        {
+          "version": "6.170.0",
+          "reason": "released 13 days ago (< 14)"
+        },
+        {
+          "version": "6.169.4",
+          "reason": "released 13 days ago (< 14)"
+        },
+        {
+          "version": "6.169.3",
+          "reason": "released 13 days ago (< 14)"
+        },
+        {
+          "version": "6.169.2",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/hypothesis/json",
+          "retrieved_at": "2026-10-28T19:22:52Z",
+          "sha256": "17628be87cb4e33122617adcd2c18204e106a486579cd1099fb3288db01d2913"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:22:52Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "coverage",
+      "kind": "python-package",
+      "pinned": "7.16.2",
+      "pinned_released_at": "2026-09-27T12:25:34Z",
+      "latest_stable": "7.17.0",
+      "latest_released_at": "2026-10-22T16:03:55Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "7.17.0",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/coverage/json",
+          "retrieved_at": "2026-10-28T19:22:56Z",
+          "sha256": "f1ef6286e3b282f9748f2912b9bbb71a0504e14ec04de458145762e81ff1cda0"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:00Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "ruff",
+      "kind": "python-package",
+      "pinned": "0.17.0",
+      "pinned_released_at": "2026-10-09T19:46:38Z",
+      "latest_stable": "0.17.3",
+      "latest_released_at": "2026-10-27T00:33:29Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "0.17.3",
+          "reason": "released 1 days ago (< 14)"
+        },
+        {
+          "version": "0.17.2",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.17.1",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/ruff/json",
+          "retrieved_at": "2026-10-28T19:23:03Z",
+          "sha256": "9530558b9bfc0e29517f802693c582b558ff34a1ef7e30ad945d53b43dcbe226"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:06Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "mypy",
+      "kind": "python-package",
+      "pinned": "2.4.0",
+      "pinned_released_at": "2026-10-01T20:38:41Z",
+      "latest_stable": "2.4.1",
+      "latest_released_at": "2026-10-28T19:21:04Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "2.4.1",
+          "reason": "released 0 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/mypy/json",
+          "retrieved_at": "2026-10-28T19:23:10Z",
+          "sha256": "0c805c2ce641d1d394ebeeae07fd4c773b5b151a005303e45a73df17662b2f2e"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:14Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "bandit",
+      "kind": "python-package",
+      "pinned": "1.9.4",
+      "pinned_released_at": "2026-02-25T06:44:13Z",
+      "latest_stable": "1.9.4",
+      "latest_released_at": "2026-02-25T06:44:13Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/bandit/json",
+          "retrieved_at": "2026-10-28T19:23:21Z",
+          "sha256": "f1f726a4f44baeec9405de3a4f542d17788ac0ad28fe86e6298af95fabbd9121"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:33Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pip-audit",
+      "kind": "python-package",
+      "pinned": "2.10.1",
+      "pinned_released_at": "2026-06-10T22:17:00Z",
+      "latest_stable": "2.10.1",
+      "latest_released_at": "2026-06-10T22:17:00Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pip-audit/json",
+          "retrieved_at": "2026-10-28T19:23:34Z",
+          "sha256": "6eab39a220f58874f5c1576e73d18e399ad6cabc836d24e0dea5d70258ec24c9"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:34Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "semgrep",
+      "kind": "python-package",
+      "pinned": "1.180.0",
+      "pinned_released_at": "2026-10-07T23:22:36Z",
+      "latest_stable": "1.182.1",
+      "latest_released_at": "2026-10-22T02:11:13Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "LGPL-2.1",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.182.1",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "1.182.0",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "1.181.1",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "1.181.0",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/semgrep/json",
+          "retrieved_at": "2026-10-28T19:23:34Z",
+          "sha256": "60f0aeabecc4e091aeb8f0bbe90e13ba1043e6ecac3bb1b41e44b35575b6ebb9"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:34Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "cyclonedx-bom",
+      "kind": "python-package",
+      "pinned": "7.5.0",
+      "pinned_released_at": "2026-09-29T15:45:56Z",
+      "latest_stable": "7.6.0",
+      "latest_released_at": "2026-10-28T14:01:48Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "7.6.0",
+          "reason": "released 0 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/cyclonedx-bom/json",
+          "retrieved_at": "2026-10-28T19:23:35Z",
+          "sha256": "90c94e3ff20bfa98a27f1688d1a5283a4396e1f16d6204bc9fd6a7f66845a3ac"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:35Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "graphifyy",
+      "kind": "python-package",
+      "pinned": "0.9.90",
+      "pinned_released_at": "2026-10-13T22:17:31Z",
+      "latest_stable": "0.9.97",
+      "latest_released_at": "2026-10-27T18:16:13Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "0.9.97",
+          "reason": "released 1 days ago (< 14)"
+        },
+        {
+          "version": "0.9.96",
+          "reason": "released 2 days ago (< 14)"
+        },
+        {
+          "version": "0.9.95",
+          "reason": "released 5 days ago (< 14)"
+        },
+        {
+          "version": "0.9.94",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.9.93",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.9.92",
+          "reason": "released 12 days ago (< 14)"
+        },
+        {
+          "version": "0.9.91",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/graphifyy/json",
+          "retrieved_at": "2026-10-28T19:23:35Z",
+          "sha256": "4f9f49c3e7b1fc72ec264132626fd6fe3d332ccfe599608ef3e9c8fa7e3ba5ad"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:35Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "playwright",
+      "kind": "python-package",
+      "pinned": "1.64.0",
+      "pinned_released_at": "2026-10-13T23:35:20Z",
+      "latest_stable": "1.64.1",
+      "latest_released_at": "2026-10-22T16:29:58Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.64.1",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/playwright/json",
+          "retrieved_at": "2026-10-28T19:23:36Z",
+          "sha256": "f6ecee318a864f0d6059329fcdd05fe45d114b050995522269a465439f871c9c"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:36Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "types-pywin32",
+      "kind": "python-package",
+      "pinned": "312.0.0.20261006",
+      "pinned_released_at": "2026-10-06T08:14:58Z",
+      "latest_stable": "312.0.0.20261024",
+      "latest_released_at": "2026-10-24T06:36:27Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "312.0.0.20261024",
+          "reason": "released 4 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/types-pywin32/json",
+          "retrieved_at": "2026-10-28T19:23:36Z",
+          "sha256": "896c27fe54a18cca0c3b424bdf6e0362966cb93f89a7843da48e7ce863ebcec1"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:36Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "types-psutil",
+      "kind": "python-package",
+      "pinned": "7.2.2.20260906",
+      "pinned_released_at": "2026-09-06T06:35:23Z",
+      "latest_stable": "7.2.2.20260906",
+      "latest_released_at": "2026-09-06T06:35:23Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/types-psutil/json",
+          "retrieved_at": "2026-10-28T19:23:36Z",
+          "sha256": "b78bc02deb1906a1daf618791b0cd5dcf16d0b1ae049683f2a29657c539d731d"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:37Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pywin32",
+      "kind": "python-package",
+      "pinned": "312",
+      "pinned_released_at": "2026-06-04T07:49:04Z",
+      "latest_stable": "312",
+      "latest_released_at": "2026-06-04T07:49:04Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "PSF-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pywin32/json",
+          "retrieved_at": "2026-10-28T19:23:37Z",
+          "sha256": "64c570ae8818f0291836502978f044ed64ab27f85c16b00855dfc9ed1016d68e"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:37Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "uiautomation",
+      "kind": "python-package",
+      "pinned": "2.0.29",
+      "pinned_released_at": "2025-08-05T05:14:39Z",
+      "latest_stable": "2.0.29",
+      "latest_released_at": "2025-08-05T05:14:39Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/uiautomation/json",
+          "retrieved_at": "2026-10-28T19:23:38Z",
+          "sha256": "725b5309ff070c5f269d0fc32280e5bf95871f9f128a70d02d806cc445c03727"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:38Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "pywinpty",
+      "kind": "python-package",
+      "pinned": "3.0.5",
+      "pinned_released_at": "2026-06-10T23:40:23Z",
+      "latest_stable": "3.1.1",
+      "latest_released_at": "2026-10-27T21:44:22Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "3.1.1",
+          "reason": "released 0 days ago (< 14)"
+        },
+        {
+          "version": "3.1.0",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/pywinpty/json",
+          "retrieved_at": "2026-10-28T19:23:39Z",
+          "sha256": "4ba5e2598374a7f9a7fed347274d758921cd7b47e2fa88304bcc6bb02319a90f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:39Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "jsonschema",
+      "kind": "python-package",
+      "pinned": "4.26.0",
+      "pinned_released_at": "2026-01-07T13:41:05Z",
+      "latest_stable": "4.26.0",
+      "latest_released_at": "2026-01-07T13:41:05Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/jsonschema/json",
+          "retrieved_at": "2026-10-28T19:23:40Z",
+          "sha256": "697a0d4384e479461a5c84357a5d0d495dd1aeec1f42ad13ae7209112faaaec9"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:42Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "psutil",
+      "kind": "python-package",
+      "pinned": "7.2.2",
+      "pinned_released_at": "2026-01-28T18:14:54Z",
+      "latest_stable": "7.2.2",
+      "latest_released_at": "2026-01-28T18:14:54Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "BSD-3-Clause",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/psutil/json",
+          "retrieved_at": "2026-10-28T19:23:42Z",
+          "sha256": "3afe72fc20f2a965118da21efa973e1ff79fedcb46c6709557d2ee858b7aa015"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:43Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "packaging",
+      "kind": "python-package",
+      "pinned": "26.3",
+      "pinned_released_at": "2026-08-04T18:15:27Z",
+      "latest_stable": "26.3",
+      "latest_released_at": "2026-08-04T18:15:27Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/packaging/json",
+          "retrieved_at": "2026-10-28T19:23:44Z",
+          "sha256": "9d7a2885e9e79296598f8c943e0a94c2468e21c800abd26ed13c633465a78835"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:45Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "uv",
+      "kind": "python-package",
+      "pinned": "0.13.1",
+      "pinned_released_at": "2026-10-14T05:12:50Z",
+      "latest_stable": "0.13.6",
+      "latest_released_at": "2026-10-27T00:45:02Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [
+        {
+          "id": "GHSA-hq85-5cpj-mr62",
+          "severity": "CRITICAL",
+          "fixed_in": null
+        },
+        {
+          "id": "PYSEC-2026-4321",
+          "severity": "HIGH",
+          "fixed_in": null
+        }
+      ],
+      "license": "MIT OR Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "0.13.6",
+          "reason": "released 1 days ago (< 14)"
+        },
+        {
+          "version": "0.13.5",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "0.13.4",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.13.3",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "0.13.2",
+          "reason": "released 8 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://pypi.org/pypi/uv/json",
+          "retrieved_at": "2026-10-28T19:23:46Z",
+          "sha256": "a77f3e4565bbe98a58cfc722744785a28c58434e439b35d3997f09d880d3ba4a"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:47Z",
+          "sha256": "87ca65f653af8bb6c226fe0ae6fa186482e3a21e4356a83f414e15ae3f33754a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "react",
+      "kind": "npm-package",
+      "pinned": "19.3.1",
+      "pinned_released_at": "2026-10-14T16:47:15Z",
+      "latest_stable": "19.3.1",
+      "latest_released_at": "2026-10-14T16:47:15Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/react",
+          "retrieved_at": "2026-10-28T19:23:48Z",
+          "sha256": "d0866ce61311f7b457cdb4ebe28d81aed3fab543a316962625eea23ff5c7dfcc"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:49Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "react-dom",
+      "kind": "npm-package",
+      "pinned": "19.3.1",
+      "pinned_released_at": "2026-10-14T16:49:10Z",
+      "latest_stable": "19.3.1",
+      "latest_released_at": "2026-10-14T16:49:10Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/react-dom",
+          "retrieved_at": "2026-10-28T19:23:50Z",
+          "sha256": "3dcc801548376ccbb1228b9c59ea7bae0beb15135862043cb4547f4c71dca32f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:50Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "typescript",
+      "kind": "npm-package",
+      "pinned": "7.0.2",
+      "pinned_released_at": "2026-07-08T15:55:18Z",
+      "latest_stable": "7.0.2",
+      "latest_released_at": "2026-07-08T15:55:18Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "7.1.0-beta",
+          "reason": "pre-release"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/typescript",
+          "retrieved_at": "2026-10-28T19:23:53Z",
+          "sha256": "bf846923998f04c0be86eb0fa78dab2d39e5dac2192073ca8c18ea14b898012e"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:23:54Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "vite",
+      "kind": "npm-package",
+      "pinned": "8.3.4",
+      "pinned_released_at": "2026-10-08T12:07:04Z",
+      "latest_stable": "8.3.5",
+      "latest_released_at": "2026-10-21T06:38:54Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "8.3.5",
+          "reason": "released 7 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/vite",
+          "retrieved_at": "2026-10-28T19:23:59Z",
+          "sha256": "e296b0e2b75aa85a434999e9317b145b51d4797dd09b402c6b98d86e64ed0b23"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:02Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "tailwindcss",
+      "kind": "npm-package",
+      "pinned": "4.3.3",
+      "pinned_released_at": "2026-07-16T12:03:35Z",
+      "latest_stable": "4.3.3",
+      "latest_released_at": "2026-07-16T12:03:35Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/tailwindcss",
+          "retrieved_at": "2026-10-28T19:24:04Z",
+          "sha256": "c38c7663c3a95b647c8a53c2c675b8734ee3447952e4ed6ab3a5cd2946ef4c31"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:04Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "zustand",
+      "kind": "npm-package",
+      "pinned": "5.0.15",
+      "pinned_released_at": "2026-08-13T00:39:55Z",
+      "latest_stable": "5.0.16",
+      "latest_released_at": "2026-10-22T04:32:02Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "5.0.16",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/zustand",
+          "retrieved_at": "2026-10-28T19:24:05Z",
+          "sha256": "85d100fcf3125c7e5f8f9d0bc8e98a39da51ef8f504c28898f273eef9dc9f67f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:06Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@monaco-editor/react",
+      "kind": "npm-package",
+      "pinned": "4.7.0",
+      "pinned_released_at": "2025-02-13T16:13:41Z",
+      "latest_stable": "4.7.0",
+      "latest_released_at": "2025-02-13T16:13:41Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "4.8.0-rc.3",
+          "reason": "pre-release"
+        },
+        {
+          "version": "4.8.0-rc.2",
+          "reason": "pre-release"
+        },
+        {
+          "version": "4.8.0-rc.1",
+          "reason": "pre-release"
+        },
+        {
+          "version": "4.8.0-rc.0",
+          "reason": "pre-release"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@monaco-editor%2Freact",
+          "retrieved_at": "2026-10-28T19:24:08Z",
+          "sha256": "6d3a65ffb0f6a05c178bda1202cba04826eb7ceb163b11bcb29566b24fd267c3"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:09Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "monaco-editor",
+      "kind": "npm-package",
+      "pinned": "0.57.0",
+      "pinned_released_at": "2026-09-24T21:33:55Z",
+      "latest_stable": "0.57.0",
+      "latest_released_at": "2026-09-24T21:33:55Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/monaco-editor",
+          "retrieved_at": "2026-10-28T19:24:11Z",
+          "sha256": "15ed9347011484b94479b4163838a2655f437efdee56a702ba9353aa3f1ee4a4"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:11Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "lucide-react",
+      "kind": "npm-package",
+      "pinned": "1.57.0",
+      "pinned_released_at": "2026-10-14T06:11:42Z",
+      "latest_stable": "1.63.0",
+      "latest_released_at": "2026-10-28T06:10:52Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "ISC",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.63.0",
+          "reason": "released 0 days ago (< 14)"
+        },
+        {
+          "version": "1.62.0",
+          "reason": "released 1 days ago (< 14)"
+        },
+        {
+          "version": "1.61.0",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "1.60.0",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "1.59.0",
+          "reason": "released 11 days ago (< 14)"
+        },
+        {
+          "version": "1.58.0",
+          "reason": "released 12 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/lucide-react",
+          "retrieved_at": "2026-10-28T19:24:12Z",
+          "sha256": "0bdd0efab41f3b25ef811e675b3774f74f52c97ff14f6117cea0e8e89388e5ea"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:12Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "dompurify",
+      "kind": "npm-package",
+      "pinned": "3.4.17",
+      "pinned_released_at": "2026-10-12T12:41:28Z",
+      "latest_stable": "3.4.17",
+      "latest_released_at": "2026-10-12T12:41:28Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "(MPL-2.0 OR Apache-2.0)",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/dompurify",
+          "retrieved_at": "2026-10-28T19:24:12Z",
+          "sha256": "4f762c78ab349db2a982b9cb698e1c0f56b5e446440ec0f798e1ae24e0993add"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:13Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "vitest",
+      "kind": "npm-package",
+      "pinned": "5.0.4",
+      "pinned_released_at": "2026-10-12T09:47:02Z",
+      "latest_stable": "5.0.5",
+      "latest_released_at": "2026-10-15T14:29:01Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "5.1.0-beta.1",
+          "reason": "pre-release"
+        },
+        {
+          "version": "5.0.5",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/vitest",
+          "retrieved_at": "2026-10-28T19:24:13Z",
+          "sha256": "e045b2b6bc9143a46df06ed48e514046b294582fa49bc1077e112868619926fa"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:13Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@playwright/test",
+      "kind": "npm-package",
+      "pinned": "1.64.1",
+      "pinned_released_at": "2026-10-14T11:58:13Z",
+      "latest_stable": "1.64.1",
+      "latest_released_at": "2026-10-14T11:58:13Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "1.65.0-alpha-1792021904000",
+          "reason": "pre-release"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@playwright%2Ftest",
+          "retrieved_at": "2026-10-28T19:24:14Z",
+          "sha256": "7a10022cb71029607197381b0d4af9b66b6c260c8a62f0bcf44882f888a85680"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:15Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "eslint",
+      "kind": "npm-package",
+      "pinned": "10.12.0",
+      "pinned_released_at": "2026-10-02T20:08:19Z",
+      "latest_stable": "10.13.0",
+      "latest_released_at": "2026-10-16T14:24:10Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "10.13.0",
+          "reason": "released 12 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/eslint",
+          "retrieved_at": "2026-10-28T19:24:17Z",
+          "sha256": "018831dec2acf61e9de8d3ace2e28ab2522d7db3eaa174e8b6ba26492e7dd91f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:18Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@cyclonedx/cyclonedx-npm",
+      "kind": "npm-package",
+      "pinned": "6.0.1",
+      "pinned_released_at": "2026-08-11T14:38:29Z",
+      "latest_stable": "6.0.1",
+      "latest_released_at": "2026-08-11T14:38:29Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@cyclonedx%2Fcyclonedx-npm",
+          "retrieved_at": "2026-10-28T19:24:19Z",
+          "sha256": "cc1cbb14f344196c2ee11e1bc3da1099c024d55edbc93153ca69129584729c33"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-10-28T19:24:20Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "python",
+      "kind": "runtime",
+      "pinned": "3.15.2",
+      "pinned_released_at": "2026-10-25T00:00:00Z",
+      "latest_stable": "3.15.2",
+      "latest_released_at": "2026-10-25T00:00:00Z",
+      "status": "CURRENT",
+      "eol_date": "2031-10-31",
+      "vulns": [],
+      "license": "PSF-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://endoflife.date/api/python.json",
+          "retrieved_at": "2026-10-28T19:24:21Z",
+          "sha256": "3c81fa5ffc9aa399806cb45d46e857e9c6b192b6e2136a407b75eb6da0ca1fb4"
+        }
+      ],
+      "decision": "supported runtime cycle 3.15",
+      "adr": null
+    },
+    {
+      "id": "node",
+      "kind": "runtime",
+      "pinned": "26.13.0",
+      "pinned_released_at": "2026-10-28T00:00:00Z",
+      "latest_stable": "26.13.0",
+      "latest_released_at": "2026-10-28T00:00:00Z",
+      "status": "CURRENT",
+      "eol_date": "2029-04-30",
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://endoflife.date/api/nodejs.json",
+          "retrieved_at": "2026-10-28T19:24:21Z",
+          "sha256": "070deebe14262f01c382ba0b161105609ec3c411d74ff0846e8ada6c5ea966c3"
+        }
+      ],
+      "decision": "supported runtime cycle 26",
+      "adr": null
+    },
+    {
+      "id": "gitleaks",
+      "kind": "tool",
+      "pinned": "v8.30.1",
+      "pinned_released_at": "2026-03-21T02:17:58Z",
+      "latest_stable": "v8.30.1",
+      "latest_released_at": "2026-03-21T02:17:58Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/gitleaks/gitleaks/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:22Z",
+          "sha256": "14a59ecc31d67168357668f242dc66f409cf12ac8512a8da7049e61f8baf0c00"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "osv-scanner",
+      "kind": "tool",
+      "pinned": "v2.7.0",
+      "pinned_released_at": "2026-10-12T01:32:07Z",
+      "latest_stable": "v2.7.0",
+      "latest_released_at": "2026-10-12T01:32:07Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/google/osv-scanner/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:23Z",
+          "sha256": "231dbb30e8c76a51dbe250a85da89ef4dc26d5d7fd059ba3d175068e8e88eaf4"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "git-for-windows",
+      "kind": "tool",
+      "pinned": "v2.56.0.windows.2",
+      "pinned_released_at": "2026-10-05T21:42:10Z",
+      "latest_stable": "v2.56.0.windows.4",
+      "latest_released_at": "2026-10-26T07:05:26Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "v2.56.0.windows.4",
+          "reason": "released 2 days ago (< 14)"
+        },
+        {
+          "version": "v2.56.0.windows.3",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/git-for-windows/git/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:24Z",
+          "sha256": "4067a280ed0e6c8e8d768503998cd7ba9fef8471096e4355d9ca03ec40560197"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "actions/checkout",
+      "kind": "github-action",
+      "pinned": "v7.0.1",
+      "pinned_released_at": "2026-07-20T15:10:05Z",
+      "latest_stable": "v7.0.1",
+      "latest_released_at": "2026-07-20T15:10:05Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/actions/checkout/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:24Z",
+          "sha256": "0c84b6c7f8cad2b8383afe77fc6dfd5a2998d01e36b5059507d66ebd446f2e14"
+        },
+        {
+          "url": "https://api.github.com/repos/actions/checkout/git/ref/tags/v7.0.1",
+          "retrieved_at": "2026-10-28T19:24:25Z",
+          "sha256": "2d93602db4d23c52722ac2e83e9553fa46d84b00dd83ed8557f32b39278fe62e"
+        }
+      ],
+      "decision": "sha=3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "adr": null
+    },
+    {
+      "id": "actions/setup-python",
+      "kind": "github-action",
+      "pinned": "v7.0.0",
+      "pinned_released_at": "2026-07-20T03:15:01Z",
+      "latest_stable": "v7.1.0",
+      "latest_released_at": "2026-10-22T02:56:04Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "v7.1.0",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/actions/setup-python/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:25Z",
+          "sha256": "6397399cb7a4a946d71d81bf03b85956f4e9e6b8e6b9927f63bf8beb40c62d32"
+        },
+        {
+          "url": "https://api.github.com/repos/actions/setup-python/git/ref/tags/v7.0.0",
+          "retrieved_at": "2026-10-28T19:24:25Z",
+          "sha256": "561c7bc4684d22cd75f55596aaaeba9f9418063cda6feda5eb9386db36e03f90"
+        }
+      ],
+      "decision": "sha=5fda3b95a4ea91299a34e894583c3862153e4b97",
+      "adr": null
+    },
+    {
+      "id": "actions/setup-node",
+      "kind": "github-action",
+      "pinned": "v7.1.0",
+      "pinned_released_at": "2026-10-08T02:52:34Z",
+      "latest_stable": "v7.1.0",
+      "latest_released_at": "2026-10-08T02:52:34Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/actions/setup-node/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:26Z",
+          "sha256": "566724a58ba19b736e96a3e94b95e40aaeca589954e6e414c6c4beef511bdd4d"
+        },
+        {
+          "url": "https://api.github.com/repos/actions/setup-node/git/ref/tags/v7.1.0",
+          "retrieved_at": "2026-10-28T19:24:26Z",
+          "sha256": "345d63f34dafd681252508ad571ea0c7bb9bc530e03f824c040c8a451346d79a"
+        }
+      ],
+      "decision": "sha=949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "adr": null
+    },
+    {
+      "id": "actions/upload-artifact",
+      "kind": "github-action",
+      "pinned": "v7.0.2",
+      "pinned_released_at": "2026-10-07T10:08:14Z",
+      "latest_stable": "v7.0.2",
+      "latest_released_at": "2026-10-07T10:08:14Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/actions/upload-artifact/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:26Z",
+          "sha256": "3cae98c8038214e45585e6e1ffc7599209f8685ba6162fa78fbd2f7a37f34079"
+        },
+        {
+          "url": "https://api.github.com/repos/actions/upload-artifact/git/ref/tags/v7.0.2",
+          "retrieved_at": "2026-10-28T19:24:27Z",
+          "sha256": "b3236df40ecab4cf18e1ea4f72bfb4cbf5745efc4936f5197f35409132ad3a40"
+        }
+      ],
+      "decision": "sha=cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "adr": null
+    },
+    {
+      "id": "github/codeql-action",
+      "kind": "github-action",
+      "pinned": "v4.38.3",
+      "pinned_released_at": "2026-10-08T13:01:01Z",
+      "latest_stable": "v4.39.1",
+      "latest_released_at": "2026-10-21T15:48:42Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "v4.39.1",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "v3.39.1",
+          "reason": "released 7 days ago (< 14)"
+        },
+        {
+          "version": "codeql-bundle-v2.27.3",
+          "reason": "released 8 days ago (< 14)"
+        },
+        {
+          "version": "v4.39.0",
+          "reason": "released 13 days ago (< 14)"
+        },
+        {
+          "version": "v3.39.0",
+          "reason": "released 13 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/github/codeql-action/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:27Z",
+          "sha256": "eea33d3294bc56a3c9dbbc424462b96cb99f28eaf49eeacea6ad9e3fd2d45830"
+        },
+        {
+          "url": "https://api.github.com/repos/github/codeql-action/git/ref/tags/v4.38.3",
+          "retrieved_at": "2026-10-28T19:24:28Z",
+          "sha256": "dad0461395d49b90c3be9a6377b1b37c7fbdb235caa8fa7728b3032969ecd04c"
+        }
+      ],
+      "decision": "sha=24c54180a607b1449ed407dd24f251e4e9147c8d",
+      "adr": null
+    },
+    {
+      "id": "actions/dependency-review-action",
+      "kind": "github-action",
+      "pinned": "v5.0.0",
+      "pinned_released_at": "2026-05-08T20:23:50Z",
+      "latest_stable": "v5.0.0",
+      "latest_released_at": "2026-05-08T20:23:50Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": null,
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://api.github.com/repos/actions/dependency-review-action/releases?per_page=15",
+          "retrieved_at": "2026-10-28T19:24:28Z",
+          "sha256": "312e1652d0935831fa8b7a435fb34e32a77ae9af6845d0bb6c12a7d9a2e3587b"
+        },
+        {
+          "url": "https://api.github.com/repos/actions/dependency-review-action/git/ref/tags/v5.0.0",
+          "retrieved_at": "2026-10-28T19:24:29Z",
+          "sha256": "f3799c4020300f9a29ea11be20b95e765fe6aeda90b872d488ed5a425f380834"
+        }
+      ],
+      "decision": "sha=a1d282b36b6f3519aa1f3fc636f609c47dddb294",
+      "adr": null
+    }
+  ]
+}

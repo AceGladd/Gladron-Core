@@ -13,6 +13,10 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 import httpx
 import jsonschema
 
@@ -595,12 +599,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     policy = Policy()
     if args.policy and Path(args.policy).is_file():
         pol_data = tomllib.loads(Path(args.policy).read_text(encoding="utf-8"))
+        supply_chain = pol_data.get("supply_chain")
+        if not isinstance(supply_chain, Mapping):
+            supply_chain = pol_data
+        licenses = pol_data.get("licenses")
+        if not isinstance(licenses, Mapping):
+            licenses = pol_data
+
         policy = Policy(
-            min_release_age_days=int(pol_data.get("min_release_age_days", 14)),
-            allow_prerelease=bool(pol_data.get("allow_prerelease", False)),
-            max_severity_allowed=str(pol_data.get("max_severity_allowed", "MEDIUM")),
-            allowed_licenses=frozenset(pol_data.get("allowed_licenses", [])),
-            review_licenses=frozenset(pol_data.get("review_licenses", [])),
+            min_release_age_days=int(supply_chain.get("min_release_age_days", 14)),
+            allow_prerelease=bool(supply_chain.get("allow_prerelease", False)),
+            max_severity_allowed=str(
+                supply_chain.get(
+                    "max_vuln_severity",
+                    supply_chain.get("max_severity_allowed", "MEDIUM"),
+                )
+            ),
+            allowed_licenses=frozenset(
+                licenses.get("allowed", licenses.get("allowed_licenses", []))
+            ),
+            review_licenses=frozenset(
+                licenses.get("review", licenses.get("review_licenses", []))
+            ),
         )
 
     now = datetime.now(UTC)

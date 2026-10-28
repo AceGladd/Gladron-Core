@@ -41,11 +41,14 @@ SPDX_ALIASES: dict[str, str] = {
     "mpl 2.0": "MPL-2.0",
     "mpl-2.0": "MPL-2.0",
     "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
+    "lgplv3": "LGPL-3.0",
     "lgplv3+": "LGPL-3.0",
     "gnu lesser general public license v3 or later (lgplv3+)": "LGPL-3.0",
     "lgpl-3.0": "LGPL-3.0",
     "lgpl-2.1-or-later": "LGPL-2.1",
     "lgpl-2.1": "LGPL-2.1",
+    "mit-cmu": "MIT",
+    "hpnd": "MIT",
 }
 
 

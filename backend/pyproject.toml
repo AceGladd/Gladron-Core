@@ -1,0 +1,48 @@
+[project]
+name = "gladron-core"
+version = "0.0.0"
+requires-python = ">=3.11"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+files = ["app", "tests"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "C4", "PTH", "RET", "ASYNC", "T20", "PERF", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607", "T201"]
+"app/core/safe_exec.py" = ["S603"]
+"app/workers/process.py" = ["S603"]
+"app/launcher.py" = ["S603"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+addopts = "-ra --strict-markers --cov=app --cov-report=term-missing --cov-fail-under=85"
+filterwarnings = [
+    "error",
+    "ignore::DeprecationWarning:starlette.testclient",
+]
+markers = [
+    "windows_only: requires real Windows APIs",
+    "external: requires a real external tool or network (run with --run-external)",
+]
+
+[tool.coverage.run]
+branch = true
+omit = ["app/db/migrations/*"]

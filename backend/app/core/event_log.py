@@ -144,6 +144,11 @@ class EventBus:
             if item.seq > since_seq and (project_id is None or item.record.project_id == project_id)
         ]
 
+    def subscriber_count(self) -> int:
+        """Return the current number of active subscribers."""
+        with self._lock:
+            return len(self._subscribers)
+
 
 class EventLog:
     """Manages transactional event appending, JSONL persistence, and hash chain verification."""

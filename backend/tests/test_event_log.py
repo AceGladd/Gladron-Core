@@ -393,6 +393,22 @@ def test_event_bus_features(caplog: pytest.LogCaptureFixture) -> None:
     assert deadlock_checked is True
 
 
+def test_event_bus_subscriber_count() -> None:
+    """EventBus tracks the active subscriber count accurately."""
+    bus = EventBus()
+    assert bus.subscriber_count() == 0
+    unsub1 = bus.subscribe(lambda it: None)
+    assert bus.subscriber_count() == 1
+    unsub2 = bus.subscribe(lambda it: None)
+    assert bus.subscriber_count() == 2
+    unsub1()
+    assert bus.subscriber_count() == 1
+    unsub1()
+    assert bus.subscriber_count() == 1
+    unsub2()
+    assert bus.subscriber_count() == 0
+
+
 def test_to_envelope_and_millisecond_timestamp() -> None:
     """to_envelope maps global to None, uses ISO-Z millisecond timestamps, no sub-millisecond digits."""
     now = utcnow().replace(microsecond=123456)

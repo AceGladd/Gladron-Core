@@ -19,6 +19,7 @@ warn_required_dynamic_aliases = true
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+extend-exclude = ["app/db/migrations/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "C4", "PTH", "RET", "ASYNC", "T20", "PERF", "RUF"]

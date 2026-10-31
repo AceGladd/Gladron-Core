@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -61,6 +62,8 @@ def hardened_env(
         "HTTPS_PROXY": "http://127.0.0.1:9",
         "ALL_PROXY": "http://127.0.0.1:9",
     }
+    if "FAKE_GRAPHIFY_MODE" in os.environ:
+        env["FAKE_GRAPHIFY_MODE"] = os.environ["FAKE_GRAPHIFY_MODE"]
     if extra:
         env.update(extra)
 

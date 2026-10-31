@@ -1,0 +1,53 @@
+# graphify_cli_facts.toml — Provenance and CLI facts extracted from Spikes s10, s11, and s12
+
+[meta]
+source = "spikes/out/s10,s11"
+reviewed = false
+
+[commands]
+build = ["extract", "{repo}", "--code-only", "--out", "{out}"]
+update = ["update", "{repo}"]
+query = ["query", "{question}"]
+path = ["path", "{source}", "{target}"]
+explain = ["explain", "{symbol}"]
+
+[output]
+dir_name = "graphify-out"
+graph_json = "graph.json"
+report = "GRAPH_REPORT.md"
+html = "graph.html"
+relocatable = true
+
+[schema]
+allowed_versions = ["1"]
+schema_version_key = "schema_version"
+graphify_version_key = "graphify_version"
+
+[schema_map]
+nodes_key = "nodes"
+edges_key = "links"
+node_id = "id"
+node_label = "label"
+node_kind = "file_type"
+node_file = "source_file"
+node_line_start = "source_location"
+node_line_end = "" # UNVERIFIED
+edge_source = "source"
+edge_target = "target"
+edge_kind = "relation"
+edge_confidence = "confidence"
+
+[kind_map.nodes]
+code = "OTHER"
+
+[kind_map.edges]
+calls = "CALLS"
+contains = "CONTAINS"
+imports = "IMPORTS"
+imports_from = "IMPORTS"
+inherits = "INHERITS"
+
+[exit_codes]
+ok = 0
+ambiguous = 3
+no_match = 4

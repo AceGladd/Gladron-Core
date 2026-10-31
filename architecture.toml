@@ -1,0 +1,72 @@
+[[layers]]
+name = "composition_root"
+paths = [
+    "backend/app/core/ports.py",
+    "backend/app/core/wiring.py",
+    "backend/app/main.py",
+    "backend/app/launcher.py",
+    "backend/app/bootstrap.py",
+]
+may_import = ["api", "core", "codemap", "db_models", "db_session"]
+
+[[layers]]
+name = "api"
+paths = ["backend/app/api/**"]
+may_import = [
+    "core",
+    "memory",
+    "codemap",
+    "techintel",
+    "llm",
+    "workers",
+    "git",
+    "pipeline",
+    "notify",
+    "db_models",
+]
+forbidden = ["db_session"]
+
+[[layers]]
+name = "core"
+paths = ["backend/app/core/**"]
+may_import = ["db_models", "db_session"]
+
+[[layers]]
+name = "codemap"
+paths = ["backend/app/codemap/**"]
+may_import = ["core", "db_models", "db_session"]
+forbidden = ["api"]
+
+[[layers]]
+name = "db_models"
+paths = [
+    "backend/app/db/models_*.py",
+    "backend/app/db/base.py",
+]
+may_import = []
+
+[[layers]]
+name = "db_session"
+paths = [
+    "backend/app/db/session.py",
+    "backend/app/db/migrate.py",
+]
+may_import = ["db_models"]
+
+[forbidden_imports]
+patterns = ["subprocess", "os.system", "pickle", "marshal"]
+allowed_in = [
+    "backend/app/core/safe_exec.py",
+    "backend/app/core/winapi.py",
+    "backend/app/techintel/quarantine.py",
+    "backend/app/workers/process.py",
+    "backend/app/launcher.py",
+]
+
+[cycles]
+forbid = true
+
+[confidentiality]
+credential_types = ["SecretVault"]
+credential_name_patterns = ["api_key", "secret", "token", "password"]
+sinks = ["logging", "logger", "print"]

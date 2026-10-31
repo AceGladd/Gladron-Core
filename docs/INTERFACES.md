@@ -960,3 +960,488 @@ Later modules must not change these signatures without updating this catalog fir
 - `def assert_loopback(host: 'str') -> 'None'`
 - `def build_app(settings: 'Settings', dirs: 'DataDirs', *, token: 'str | None' = None) -> 'tuple[FastAPI, TokenAuth]'`
 - `def main(argv: 'Sequence[str] | None' = None) -> 'int'`
+
+## 6. As-built public API of Module 2 (generated)
+
+### app.memory.actor
+
+- class UserActor
+  - def __init__(self, name: 'str', channel: "Literal['api', 'cli', 'tray']") -> None
+- VALID_CHANNELS: frozenset = frozenset({'api', 'tray', 'cli'})
+- def require_user(actor: 'object') -> 'UserActor'
+
+### app.memory.brain_store
+
+- class BrainStore
+  - def __init__(self, root: 'Path', *, redactor: 'Redactor | None' = None, lock_timeout_s: 'float' = 10.0) -> 'None'
+  - def append_text(self, rel: 'str', text: 'str') -> 'str'
+  - def delete(self, rel: 'str') -> 'bool'
+  - def exists(self, rel: 'str') -> 'bool'
+  - def for_project(projects_dir: 'Path', project_id: 'str', *, redactor: 'Redactor | None' = None) -> 'BrainStore'
+  - def job_lock(self, name: 'str', *, wait_s: 'float' = 0.0, stale_after_s: 'float' = 900.0) -> 'Iterator[bool]'
+  - def list_files(self, rel_dir: 'str' = '', *, suffix: 'str | None' = None) -> 'list[str]'
+  - def read_bytes(self, rel: 'str', *, max_bytes: 'int' = 5000000) -> 'bytes'
+  - def read_text(self, rel: 'str', *, max_bytes: 'int' = 2000000) -> 'str'
+  - def resolve(self, rel: 'str') -> 'Path'
+  - def scaffold(self) -> 'list[str]'
+  - def tree(self, *, max_entries: 'int' = 500) -> 'list[str]'
+  - def write_bytes(self, rel: 'str', data: 'bytes') -> 'str'
+  - def write_core(self, text: 'str', *, actor: 'UserActor', confirmed: 'bool') -> 'str'
+  - def write_protected(self, rel: 'str', text: 'str', *, actor: 'UserActor') -> 'str'
+  - def write_text(self, rel: 'str', text: 'str', *, redact: 'bool' = True) -> 'str'
+- DEFAULT_CORE_MD: str = '# Core invariants\n\n1. You are the Worker. The Gladron ...
+- LOCK_DIR: str = '.locks'
+- MAX_BINARY_BYTES: int = 5000000
+- MAX_FILE_BYTES: int = 2000000
+- PROTECTED_RELS: frozenset = frozenset({'Rules.md', 'Core.md', 'knowledge/rules-archiv...
+- class UserActor
+  - def __init__(self, name: 'str', channel: "Literal['api', 'cli', 'tray']") -> None
+- def make_brain_for(projects_dir: 'Path', *, redactor: 'Redactor | None' = None) -> 'Callable[[str], BrainStore]'
+- def require_user(actor: 'object') -> 'UserActor'
+- def validate_project_id(project_id: 'str') -> 'str'
+
+### app.memory.rules
+
+- ARCHIVE_REL: str = 'knowledge/rules-archive.md'
+- class BrainStore
+  - def __init__(self, root: 'Path', *, redactor: 'Redactor | None' = None, lock_timeout_s: 'float' = 10.0) -> 'None'
+  - def append_text(self, rel: 'str', text: 'str') -> 'str'
+  - def delete(self, rel: 'str') -> 'bool'
+  - def exists(self, rel: 'str') -> 'bool'
+  - def for_project(projects_dir: 'Path', project_id: 'str', *, redactor: 'Redactor | None' = None) -> 'BrainStore'
+  - def job_lock(self, name: 'str', *, wait_s: 'float' = 0.0, stale_after_s: 'float' = 900.0) -> 'Iterator[bool]'
+  - def list_files(self, rel_dir: 'str' = '', *, suffix: 'str | None' = None) -> 'list[str]'
+  - def read_bytes(self, rel: 'str', *, max_bytes: 'int' = 5000000) -> 'bytes'
+  - def read_text(self, rel: 'str', *, max_bytes: 'int' = 2000000) -> 'str'
+  - def resolve(self, rel: 'str') -> 'Path'
+  - def scaffold(self) -> 'list[str]'
+  - def tree(self, *, max_entries: 'int' = 500) -> 'list[str]'
+  - def write_bytes(self, rel: 'str', data: 'bytes') -> 'str'
+  - def write_core(self, text: 'str', *, actor: 'UserActor', confirmed: 'bool') -> 'str'
+  - def write_protected(self, rel: 'str', text: 'str', *, actor: 'UserActor') -> 'str'
+  - def write_text(self, rel: 'str', text: 'str', *, redact: 'bool' = True) -> 'str'
+- RULES_REL: str = 'Rules.md'
+- RULE_CAP: int = 60
+- class Rule
+  - rule_id: str
+  - text: str
+  - reason: str
+  - scope: str
+  - source: RuleSource
+  - added: date
+- class RuleSource
+  - def __init__(self, *args, **kwds)
+- class RulesStore
+  - def __init__(self, brain: 'BrainStore') -> 'None'
+  - def add(self, text: 'str', *, reason: 'str' = '', scope: 'str' = 'all', source: 'RuleSource', actor: 'UserActor') -> 'Rule'
+  - def archive(self, rule_ids: 'Sequence[str]', *, actor: 'UserActor') -> 'list[str]'
+  - def archive_candidates(self, count: 'int' = 10) -> 'list[Rule]'
+  - def get(self, rule_id: 'str') -> 'Rule'
+  - def list_active(self, scopes: 'Collection[str]' = ('all',)) -> 'list[Rule]'
+  - def malformed_lines(self) -> 'list[str]'
+- SIMILARITY_THRESHOLD: float = 0.85
+- class UserActor
+  - def __init__(self, name: 'str', channel: "Literal['api', 'cli', 'tray']") -> None
+- def format_rule_line(rule: 'Rule') -> 'str'
+- def normalize_for_similarity(text: 'str') -> 'str'
+- def parse_rule_line(line: 'str') -> 'Rule | None'
+- def parse_rules(markdown: 'str') -> 'tuple[list[Rule], list[str]]'
+- def render_for_prompt(rules: 'Sequence[Rule]') -> 'str'
+- def require_user(actor: 'object') -> 'UserActor'
+- def sanitize_rule_text(value: 'str') -> 'str'
+- def similarity(a: 'str', b: 'str') -> 'float'
+
+### app.memory.proposals
+
+- class ProposalKind
+  - def __init__(self, *args, **kwds)
+- class ProposalService
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, brain_for: 'Callable[[str], BrainStore]', clock: 'Callable[[], datetime]' = <function utcnow at 0x0000020BB8AF45E0>) -> 'None'
+  - def approve(self, proposal_id: 'str', *, actor: 'UserActor', edited_text: 'str | None' = None, edited_scope: 'str | None' = None) -> 'ProposalView'
+  - def create(self, *, project_id: 'str', kind: 'ProposalKind', text: 'str', reason: 'str' = '', scope: 'str' = 'all', source_event: 'str', payload: 'Mapping[str, object] | None' = None) -> 'ProposalView'
+  - def get(self, proposal_id: 'str') -> 'ProposalView'
+  - def list(self, project_id: 'str', *, status: 'ProposalStatus | None' = None, kind: 'ProposalKind | None' = None, limit: 'int' = 200) -> 'list[ProposalView]'
+  - def pending_count(self, project_id: 'str') -> 'int'
+  - def propose_archive(self, project_id: 'str', *, count: 'int' = 10) -> 'ProposalView | None'
+  - def reject(self, proposal_id: 'str', *, actor: 'UserActor', note: 'str' = '') -> 'ProposalView'
+- class ProposalStatus
+  - def __init__(self, *args, **kwds)
+- class ProposalView
+  - id: str
+  - project_id: str
+  - kind: ProposalKind
+  - text: str
+  - reason: str
+  - scope: str
+  - source_event: str
+  - status: ProposalStatus
+  - payload: dict
+  - created_at: datetime
+- class UserActor
+  - def __init__(self, name: 'str', channel: "Literal['api', 'cli', 'tray']") -> None
+- def require_user(actor: 'object') -> 'UserActor'
+
+### app.memory.hook_engine
+
+- class AttemptFacts
+  - def __init__(self, number: 'int', ladder_level: 'int', passed: 'bool | None', failure_fingerprint: 'str | None', adapter: 'str | None', finished_at: 'str | None') -> None
+- class CorrectionHit
+  - def __init__(self, kind: 'CorrectionKind', language: "Literal['en', 'tr']", statement: 'str') -> None
+- class CorrectionKind
+  - def __init__(self, *args, **kwds)
+- class CorrectionOutcome
+  - def __init__(self, status: "Literal['ignored', 'no_match', 'proposal_created', 'proposal_exists', 'rule_saved']", proposal_id: 'str | None', rule_id: 'str | None', hit: 'CorrectionHit | None') -> None
+- FAILURE_PATTERN_MIN_COUNT: int = 3
+- FAILURE_PATTERN_MIN_MODULES: int = 2
+- class HookEngine
+  - def __init__(self, *, session_factory: 'sessionmaker[Session]', brain_for: 'Callable[[str], BrainStore]', proposals: 'ProposalService', scheduler: 'Callable[[str], None] | None' = None) -> 'None'
+  - def on_failure_pattern(self, project_id: 'str', fingerprint: 'str', count: 'int', *, module_ids: 'Sequence[str]', sample_message: 'str') -> 'ProposalView | None'
+  - def on_module_end(self, project_id: 'str', module_id: 'str') -> 'list[str]'
+  - def on_session_start(self, project_id: 'str') -> 'list[str]'
+  - def on_user_correction(self, project_id: 'str', text: 'str', *, origin: 'str', source_event: 'str', actor: 'UserActor | None' = None, save_as_rule: 'bool' = False) -> 'CorrectionOutcome'
+- class ModuleFacts
+  - def __init__(self, order_index: 'int', title: 'str', kind: 'str', status: 'str', code_attempts: 'int', files: 'tuple[str, ...]', summary: 'str', open_questions: 'tuple[str, ...]') -> None
+- USER_ORIGIN: str = 'user_chat'
+- def detect_correction(text: 'str') -> 'CorrectionHit | None'
+- def normalize_tr(text: 'str') -> 'str'
+- def render_last_session(project_name: 'str', module: 'ModuleFacts | None', attempts: 'Sequence[AttemptFacts]') -> 'str'
+- def render_threads(modules: 'Sequence[ModuleFacts]') -> 'str'
+
+### app.memory.adr
+
+- ADR_TRANSITIONS: dict = {<AdrStatus.PROPOSED: 'PROPOSED'>: frozenset({<AdrStatus....
+- class AdrDoc
+  - key: str
+  - title: str
+  - status: AdrStatus
+  - date: date
+  - supersedes: str | None
+  - enforce: EnforceRules
+  - body_markdown: str
+- class AdrService
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def accept(self, project_id: 'str', key: 'str', *, actor: 'UserActor') -> 'AdrDoc'
+  - def create(self, project_id: 'str', doc: 'AdrDoc') -> 'AdrDoc'
+  - def enforce_rules_for(self, project_id: 'str', module_id: 'str | None' = None) -> 'EnforceRules'
+  - def get(self, project_id: 'str', key: 'str') -> 'AdrDoc'
+  - def import_from_markdown(self, project_id: 'str', markdown: 'str') -> 'AdrDoc'
+  - def list(self, project_id: 'str', *, status: 'AdrStatus | None' = None) -> 'list[AdrDoc]'
+  - def next_key(self, project_id: 'str') -> 'str'
+  - def reject(self, project_id: 'str', key: 'str', *, actor: 'UserActor') -> 'AdrDoc'
+  - def repo_files(self, project_id: 'str', key: 'str') -> 'dict[str, str]'
+  - def supersede(self, project_id: 'str', old_key: 'str', new_key: 'str', *, actor: 'UserActor') -> 'AdrDoc'
+  - def update_draft(self, project_id: 'str', key: 'str', *, actor: 'UserActor', title: 'str | None' = None, body_markdown: 'str | None' = None, enforce: 'EnforceRules | None' = None) -> 'AdrDoc'
+- class EnforceRules
+  - forbidden_dependencies: tuple
+  - required_layers: tuple
+  - forbidden_imports: tuple
+  - runtime_constraints: dict
+  - no_network_at_runtime_for: tuple
+  - def is_empty(self) -> 'bool'
+- def adr_filename(doc: 'AdrDoc') -> 'str'
+- def apply_polished_body(doc: 'AdrDoc', polished: 'str') -> 'AdrDoc'
+- def draft_from_facts(*, key: 'str', module_order: 'int', module_title: 'str', diff_stat: 'str', decisions: 'Sequence[str]', findings_summary: 'Sequence[str]', new_dependencies: 'Sequence[str]', on: 'date') -> 'AdrDoc'
+- def merge_enforce(items: 'Sequence[EnforceRules]') -> 'EnforceRules'
+- def parse_adr(markdown: 'str') -> 'AdrDoc'
+- def render_adr(doc: 'AdrDoc') -> 'str'
+- def slugify(title: 'str') -> 'str'
+
+### app.memory.context_builder
+
+- class BuiltContext
+  - def __init__(self, text: 'str', sha256: 'str', tokens: 'int', sections: 'tuple[SectionReport, ...]', over_budget: 'bool', failed_providers: 'tuple[str, ...]') -> None
+- class ContextBuilder
+  - def __init__(self, providers: 'Iterable[ContextSectionProvider]' = ()) -> 'None'
+  - def build(self, request: 'ContextRequest') -> 'BuiltContext'
+  - def register(self, provider: 'ContextSectionProvider') -> 'None'
+- class ContextRequest
+  - def __init__(self, project_id: 'str', module_id: 'str | None', purpose: 'str', attempt: 'int' = 1, budget_tokens: 'int' = 24000, extras: 'Mapping[str, object]' = <factory>) -> None
+- class ContextSectionProvider
+  - def __init__(self, *args, **kwargs)
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- PRIORITY: dict = {'INVARIANTS': 0, 'MODULE_SPEC': 5, 'ACTIVE_RULES': 10, '...
+- SECTION_ORDER: tuple = ('INVARIANTS', 'ACTIVE_RULES', 'ADR_CONSTRAINTS', 'TECH_L...
+- SECTION_TITLES: dict = {'INVARIANTS': 'Invariants', 'ACTIVE_RULES': 'Active rule...
+- class SectionReport
+  - def __init__(self, name: 'str', priority: 'int', tokens: 'int', truncated: 'bool', dropped: 'bool') -> None
+- TRUNCATION_MARKER: str = '\n[... truncated by Gladron to fit the context budget ...]'
+- def estimate_tokens(text: 'str') -> 'int'
+- def fence_untrusted(label: 'str', text: 'str', *, max_chars: 'int' = 20000) -> 'str'
+
+### app.memory.providers
+
+- class ActiveRulesProvider
+  - def __init__(self, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- class AdrConstraintsProvider
+  - def __init__(self, adrs: 'AdrService') -> 'None'
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- class FailureContextProvider
+  - def __init__(self) -> 'None'
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- class InvariantsProvider
+  - def __init__(self, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- class ModuleSpecProvider
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, protected_paths: 'Callable[[str], Sequence[str]]') -> 'None'
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- class ThreadSummaryProvider
+  - def __init__(self, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def render(self, request: 'ContextRequest') -> 'Section | None'
+- def default_providers(*, brain_for: 'Callable[[str], BrainStore]', adrs: 'AdrService', session_factory: 'sessionmaker[Session]', protected_paths: 'Callable[[str], Sequence[str]]') -> 'list[ContextSectionProvider]'
+
+### app.memory.mirror
+
+- ALLOWED_TARGETS: tuple = ('AGENTS.md', '.agents/rules/gladron-rules.md')
+- BLOCK_NOTE: str = '<!-- Gladron Core regenerates this block (rules, code-ma...
+- MARKER_BEGIN: str = '<!-- GLADRON:BEGIN generated-rules -->'
+- MARKER_END: str = '<!-- GLADRON:END generated-rules -->'
+- class MirrorInputs
+  - def __init__(self, rules: 'Sequence[Rule]', codemap_text: 'str | None' = None, techlock_text: 'str | None' = None, adr_lines: 'Sequence[str]' = ()) -> None
+- class MirrorWriter
+  - def __init__(self, *, repo_for: 'Callable[[str], Path]', brain_for: 'Callable[[str], BrainStore]', adrs: 'AdrService | None' = None, targets: 'Sequence[str]' = ('AGENTS.md',)) -> 'None'
+  - def build_inputs(self, project_id: 'str', *, codemap_text: 'str | None' = None, techlock_text: 'str | None' = None) -> 'MirrorInputs'
+  - def write(self, project_id: 'str', inputs: 'MirrorInputs') -> 'list[str]'
+- STANDING_DIRECTIVES: tuple = ('Optimize for performance and memory.', 'Secure by defau...
+- def merge_block(existing: 'str', block: 'str') -> 'str'
+- def render_block(inputs: 'MirrorInputs') -> 'str'
+
+### app.memory.telemetry
+
+- class LadderStats
+  - def __init__(self, ladder_level: 'int', attempts: 'int', passes: 'int', pass_rate: 'float') -> None
+- MIN_SAMPLE_FOR_COMPARISON: int = 10
+- class TelemetryStore
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def by_ladder_level(self, project_id: 'str') -> 'list[LadderStats]'
+  - def by_template(self, project_id: 'str') -> 'list[TemplateStats]'
+  - def compare_templates(self, project_id: 'str', a: 'str', b: 'str') -> 'TemplateComparison | None'
+  - def export_rows(self, project_id: 'str', *, limit: 'int' = 1000) -> 'list[dict[str, object]]'
+  - def finalize(self, project_id: 'str', module_id: 'str', *, passed: 'bool', attempts_to_pass: 'int | None') -> 'int'
+  - def mark_attempt(self, project_id: 'str', module_id: 'str', attempt_number: 'int', *, passed: 'bool') -> 'None'
+  - def record_attempt(self, project_id: 'str', module_id: 'str', attempt_number: 'int', *, template_version: 'str', ladder_level: 'int', sections: 'Mapping[str, int]', adapter: 'str | None', tokens_in: 'int' = 0, tokens_out: 'int' = 0) -> 'str'
+- class TemplateComparison
+  - def __init__(self, a: 'str', b: 'str', modules_a: 'int', modules_b: 'int', mean_attempts_a: 'float', mean_attempts_b: 'float', difference: 'float') -> None
+- class TemplateStats
+  - def __init__(self, template_version: 'str', modules: 'int', passed_modules: 'int', mean_attempts_to_pass: 'float | None', mean_tokens: 'float') -> None
+
+### app.memory.llm_protocol
+
+- class DisabledLLM
+  - def complete(self, *, purpose: 'str', system: 'str', user: 'str', max_tokens: 'int' = 1000) -> 'str'
+- class FakeLLM
+  - def __init__(self, responses: 'Sequence[str | Exception]' = (), *, default: 'str' = '') -> 'None'
+  - def complete(self, *, purpose: 'str', system: 'str', user: 'str', max_tokens: 'int' = 1000) -> 'str'
+- class FakeLLMCall
+  - def __init__(self, purpose: 'str', system: 'str', user: 'str', max_tokens: 'int') -> None
+- class LLMClient
+  - def __init__(self, *args, **kwargs)
+  - def complete(self, *, purpose: 'str', system: 'str', user: 'str', max_tokens: 'int' = 1000) -> 'str'
+- LLM_TIMEOUT_S: float = 60.0
+- def complete_with_timeout(client: 'LLMClient', *, timeout_s: 'float' = 60.0, purpose: 'str', system: 'str', user: 'str', max_tokens: 'int' = 1000) -> 'str'
+
+### app.memory.jobs
+
+- class CompileResult
+  - def __init__(self, status: "Literal['compiled', 'skipped_already_ran', 'busy']", index_path: 'str', concept_path: 'str | None', llm: "Literal['written', 'skipped', 'failed']") -> None
+- class DailyFlush
+  - def __init__(self, *, session_factory: 'sessionmaker[Session]', brain_for: 'Callable[[str], BrainStore]', llm: 'LLMClient | None' = None, clock: 'Callable[[], datetime]' = <function utcnow at 0x0000020BB8AF45E0>, timeout_s: 'float' = 60.0) -> 'None'
+  - def run(self, project_id: 'str', *, day: 'date | None' = None) -> 'FlushResult'
+- class FlushResult
+  - def __init__(self, status: "Literal['written', 'busy']", path: 'str', llm_summary: "Literal['written', 'skipped', 'failed']") -> None
+- class JobScheduler
+  - def __init__(self, flush: 'DailyFlush', compiler: 'KnowledgeCompiler') -> 'None'
+  - def schedule(self, project_id: 'str') -> 'None'
+- class KnowledgeCompiler
+  - def __init__(self, *, session_factory: 'sessionmaker[Session]', brain_for: 'Callable[[str], BrainStore]', llm: 'LLMClient | None' = None, clock: 'Callable[[], datetime]' = <function utcnow at 0x0000020BB8AF45E0>, timeout_s: 'float' = 60.0) -> 'None'
+  - def run(self, project_id: 'str', *, force: 'bool' = False) -> 'CompileResult'
+- LLM_BEGIN: str = '<!-- GLADRON:LLM-SUMMARY:BEGIN -->'
+- LLM_END: str = '<!-- GLADRON:LLM-SUMMARY:END -->'
+
+### app.api.memory
+
+- class AdrDetail
+  - key: str
+  - title: str
+  - status: AdrStatus
+  - date: date
+  - supersedes: str | None
+  - enforce: EnforceRules
+  - body_markdown: str
+  - markdown: str
+- class AdrDoc
+  - key: str
+  - title: str
+  - status: AdrStatus
+  - date: date
+  - supersedes: str | None
+  - enforce: EnforceRules
+  - body_markdown: str
+- class AdrService
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def accept(self, project_id: 'str', key: 'str', *, actor: 'UserActor') -> 'AdrDoc'
+  - def create(self, project_id: 'str', doc: 'AdrDoc') -> 'AdrDoc'
+  - def enforce_rules_for(self, project_id: 'str', module_id: 'str | None' = None) -> 'EnforceRules'
+  - def get(self, project_id: 'str', key: 'str') -> 'AdrDoc'
+  - def import_from_markdown(self, project_id: 'str', markdown: 'str') -> 'AdrDoc'
+  - def list(self, project_id: 'str', *, status: 'AdrStatus | None' = None) -> 'list[AdrDoc]'
+  - def next_key(self, project_id: 'str') -> 'str'
+  - def reject(self, project_id: 'str', key: 'str', *, actor: 'UserActor') -> 'AdrDoc'
+  - def repo_files(self, project_id: 'str', key: 'str') -> 'dict[str, str]'
+  - def supersede(self, project_id: 'str', old_key: 'str', new_key: 'str', *, actor: 'UserActor') -> 'AdrDoc'
+  - def update_draft(self, project_id: 'str', key: 'str', *, actor: 'UserActor', title: 'str | None' = None, body_markdown: 'str | None' = None, enforce: 'EnforceRules | None' = None) -> 'AdrDoc'
+- class ApproveProposalRequest
+  - text: str | None
+  - scope: str | None
+- class BrainFileResponse
+  - path: str
+  - content: str
+  - truncated: bool
+- class BrainStore
+  - def __init__(self, root: 'Path', *, redactor: 'Redactor | None' = None, lock_timeout_s: 'float' = 10.0) -> 'None'
+  - def append_text(self, rel: 'str', text: 'str') -> 'str'
+  - def delete(self, rel: 'str') -> 'bool'
+  - def exists(self, rel: 'str') -> 'bool'
+  - def for_project(projects_dir: 'Path', project_id: 'str', *, redactor: 'Redactor | None' = None) -> 'BrainStore'
+  - def job_lock(self, name: 'str', *, wait_s: 'float' = 0.0, stale_after_s: 'float' = 900.0) -> 'Iterator[bool]'
+  - def list_files(self, rel_dir: 'str' = '', *, suffix: 'str | None' = None) -> 'list[str]'
+  - def read_bytes(self, rel: 'str', *, max_bytes: 'int' = 5000000) -> 'bytes'
+  - def read_text(self, rel: 'str', *, max_bytes: 'int' = 2000000) -> 'str'
+  - def resolve(self, rel: 'str') -> 'Path'
+  - def scaffold(self) -> 'list[str]'
+  - def tree(self, *, max_entries: 'int' = 500) -> 'list[str]'
+  - def write_bytes(self, rel: 'str', data: 'bytes') -> 'str'
+  - def write_core(self, text: 'str', *, actor: 'UserActor', confirmed: 'bool') -> 'str'
+  - def write_protected(self, rel: 'str', text: 'str', *, actor: 'UserActor') -> 'str'
+  - def write_text(self, rel: 'str', text: 'str', *, redact: 'bool' = True) -> 'str'
+- class BrainTreeResponse
+  - files: list
+- class ContextBuilder
+  - def __init__(self, providers: 'Iterable[ContextSectionProvider]' = ()) -> 'None'
+  - def build(self, request: 'ContextRequest') -> 'BuiltContext'
+  - def register(self, provider: 'ContextSectionProvider') -> 'None'
+- class ContextRequest
+  - def __init__(self, project_id: 'str', module_id: 'str | None', purpose: 'str', attempt: 'int' = 1, budget_tokens: 'int' = 24000, extras: 'Mapping[str, object]' = <factory>) -> None
+- class ContextResponse
+  - text: str
+  - sha256: str
+  - tokens: int
+  - sections: list
+  - over_budget: bool
+- class CorrectionHitModel
+  - kind: str
+  - language: str
+  - statement: str
+- class CorrectionRequest
+  - text: str
+  - source_event: str
+- class CorrectionResponse
+  - status: str
+  - proposal_id: str | None
+  - rule_id: str | None
+  - hit: app.api.memory.CorrectionHitModel | None
+- class CreateRuleRequest
+  - text: str
+  - reason: str
+  - scope: str
+- class HookEngine
+  - def __init__(self, *, session_factory: 'sessionmaker[Session]', brain_for: 'Callable[[str], BrainStore]', proposals: 'ProposalService', scheduler: 'Callable[[str], None] | None' = None) -> 'None'
+  - def on_failure_pattern(self, project_id: 'str', fingerprint: 'str', count: 'int', *, module_ids: 'Sequence[str]', sample_message: 'str') -> 'ProposalView | None'
+  - def on_module_end(self, project_id: 'str', module_id: 'str') -> 'list[str]'
+  - def on_session_start(self, project_id: 'str') -> 'list[str]'
+  - def on_user_correction(self, project_id: 'str', text: 'str', *, origin: 'str', source_event: 'str', actor: 'UserActor | None' = None, save_as_rule: 'bool' = False) -> 'CorrectionOutcome'
+- class LadderStatsModel
+  - ladder_level: int
+  - attempts: int
+  - passes: int
+  - pass_rate: float
+- MAX_FILE_PREVIEW_BYTES: int = 204800
+- class ProposalService
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, brain_for: 'Callable[[str], BrainStore]', clock: 'Callable[[], datetime]' = <function utcnow at 0x0000020BB8AF45E0>) -> 'None'
+  - def approve(self, proposal_id: 'str', *, actor: 'UserActor', edited_text: 'str | None' = None, edited_scope: 'str | None' = None) -> 'ProposalView'
+  - def create(self, *, project_id: 'str', kind: 'ProposalKind', text: 'str', reason: 'str' = '', scope: 'str' = 'all', source_event: 'str', payload: 'Mapping[str, object] | None' = None) -> 'ProposalView'
+  - def get(self, proposal_id: 'str') -> 'ProposalView'
+  - def list(self, project_id: 'str', *, status: 'ProposalStatus | None' = None, kind: 'ProposalKind | None' = None, limit: 'int' = 200) -> 'list[ProposalView]'
+  - def pending_count(self, project_id: 'str') -> 'int'
+  - def propose_archive(self, project_id: 'str', *, count: 'int' = 10) -> 'ProposalView | None'
+  - def reject(self, proposal_id: 'str', *, actor: 'UserActor', note: 'str' = '') -> 'ProposalView'
+- class ProposalView
+  - id: str
+  - project_id: str
+  - kind: ProposalKind
+  - text: str
+  - reason: str
+  - scope: str
+  - source_event: str
+  - status: ProposalStatus
+  - payload: dict
+  - created_at: datetime
+- class ProposeArchiveRequest
+  - count: int
+- class RejectProposalRequest
+  - note: str
+- class Rule
+  - rule_id: str
+  - text: str
+  - reason: str
+  - scope: str
+  - source: RuleSource
+  - added: date
+- class RuleSource
+  - def __init__(self, *args, **kwds)
+- class RulesResponse
+  - rules: list
+  - malformed: list
+- class RulesStore
+  - def __init__(self, brain: 'BrainStore') -> 'None'
+  - def add(self, text: 'str', *, reason: 'str' = '', scope: 'str' = 'all', source: 'RuleSource', actor: 'UserActor') -> 'Rule'
+  - def archive(self, rule_ids: 'Sequence[str]', *, actor: 'UserActor') -> 'list[str]'
+  - def archive_candidates(self, count: 'int' = 10) -> 'list[Rule]'
+  - def get(self, rule_id: 'str') -> 'Rule'
+  - def list_active(self, scopes: 'Collection[str]' = ('all',)) -> 'list[Rule]'
+  - def malformed_lines(self) -> 'list[str]'
+- class SectionReportModel
+  - name: str
+  - priority: int
+  - tokens: int
+  - truncated: bool
+  - dropped: bool
+- class TelemetryStore
+  - def __init__(self, session_factory: 'sessionmaker[Session]', *, brain_for: 'Callable[[str], BrainStore]') -> 'None'
+  - def by_ladder_level(self, project_id: 'str') -> 'list[LadderStats]'
+  - def by_template(self, project_id: 'str') -> 'list[TemplateStats]'
+  - def compare_templates(self, project_id: 'str', a: 'str', b: 'str') -> 'TemplateComparison | None'
+  - def export_rows(self, project_id: 'str', *, limit: 'int' = 1000) -> 'list[dict[str, object]]'
+  - def finalize(self, project_id: 'str', module_id: 'str', *, passed: 'bool', attempts_to_pass: 'int | None') -> 'int'
+  - def mark_attempt(self, project_id: 'str', module_id: 'str', attempt_number: 'int', *, passed: 'bool') -> 'None'
+  - def record_attempt(self, project_id: 'str', module_id: 'str', attempt_number: 'int', *, template_version: 'str', ladder_level: 'int', sections: 'Mapping[str, int]', adapter: 'str | None', tokens_in: 'int' = 0, tokens_out: 'int' = 0) -> 'str'
+- class TelemetrySummaryResponse
+  - by_template: list
+  - by_ladder_level: list
+- class TemplateStatsModel
+  - template_version: str
+  - modules: int
+  - passed_modules: int
+  - mean_attempts_to_pass: float | None
+  - mean_tokens: float
+- class UserActor
+  - def __init__(self, name: 'str', channel: "Literal['api', 'cli', 'tray']") -> None
+- def build_memory_router(*, token_auth: 'TokenAuth', brain_for: 'Callable[[str], BrainStore]', proposals: 'ProposalService', adrs: 'AdrService', context_builder: 'ContextBuilder', session_factory: 'sessionmaker[Session]', hooks: 'HookEngine | None' = None, telemetry: 'TelemetryStore | None' = None) -> 'APIRouter'
+- def render_adr(doc: 'AdrDoc') -> 'str'
+- def validate_project_id(project_id: 'str') -> 'str'
+
+Later modules must not change these signatures without updating this catalog first.
+
+### Section Priority and Ordering
+
+| Section Name | Priority | Title | Truncatable |
+|---|---|---|---|
+| INVARIANTS | 0 | Invariants | No |
+| MODULE_SPEC | 5 | Module spec | Yes |
+| ACTIVE_RULES | 10 | Active rules | No |
+| FAILURE_CONTEXT | 15 | Failure context | Yes |
+| ADR_CONSTRAINTS | 20 | Architecture decisions (binding) | Yes |
+| TECH_LOCK | 30 | Tech lock | Yes |
+| CODE_MAP | 60 | Code map | Yes |
+| THREAD_SUMMARY | 70 | Thread summary | Yes |
+| INTERFACE_SKELETON | 80 | Interface skeleton (signatures only) | Yes |

@@ -26,3 +26,14 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | M1.22 | 2026-10-29 | 19c272e | PASS | security middleware |
 | M1.23 | 2026-10-29 | d84905f | PASS | api app factory |
 | M1.24 | 2026-10-29 | 8ee335e | PASS | runner, smoke test, as-built catalog |
+| M2.1 | 2026-10-29 | 444056f | PASS | brain store and memory actor |
+| M2.2 | 2026-10-29 | 8a72303 | PASS | rules store, similarity, and prompt rendering |
+| M2.3 | 2026-10-29 | 62a947a | PASS | proposals service, review, and mirroring |
+| M2.4 | 2026-10-29 | 31c7e0f | PASS | hook engine, correction detection, and session rendering |
+| M2.5 | 2026-10-29 | ba1ea1c | PASS | adr domain model, deterministic front-matter parser, and service |
+| M2.6 | 2026-10-29 | 6b07d37 | PASS | context builder and standard section providers |
+| M2.7 | 2026-10-29 | 2796a5a | PASS | rules mirror, block renderer, and agents.md synchronization |
+| M2.8 | 2026-10-31 | 0731f92 | PASS | telemetry store, metrics, and template comparisons |
+| M2.9 | 2026-10-31 | 8ec2c54 | PASS | llm protocol, daily flush, knowledge compiler, and job scheduler |
+| M2.10 | 2026-10-31 | 568fbb7 | PASS | brain flush and compile scripts |
+| M2.11 | 2026-10-31 | c6cdc6f | PASS | memory api, routers hook, demo, closing |

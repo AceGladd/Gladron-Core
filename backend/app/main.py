@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Lifespan
@@ -45,7 +45,7 @@ def create_app(
     settings: Settings,
     token_auth: TokenAuth | None = None,
     event_bus: EventBus | None = None,
-    routers: Sequence[Any] = (),
+    routers: Sequence[APIRouter] = (),
     lifespan: Lifespan[FastAPI] | None = None,
 ) -> FastAPI:
     """Create and configure the gladron_core FastAPI application."""

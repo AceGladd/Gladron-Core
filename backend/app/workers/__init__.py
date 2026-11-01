@@ -1,5 +1,10 @@
 """Worker base abstractions, protocols, registry, and dispatch coordination."""
 
+from app.workers.agy_headless import (
+    AgyFacts,
+    AgyHeadlessAdapter,
+    load_agy_facts,
+)
 from app.workers.base import (
     DispatchHandle,
     TaskPackage,
@@ -14,6 +19,8 @@ from app.workers.registry import AdapterRegistry
 
 __all__ = [
     "AdapterRegistry",
+    "AgyFacts",
+    "AgyHeadlessAdapter",
     "BoundedTail",
     "DispatchHandle",
     "ManagedProcess",
@@ -22,5 +29,6 @@ __all__ = [
     "WorkerPoll",
     "WorkerState",
     "classify_text",
+    "load_agy_facts",
     "write_task_file",
 ]

@@ -1,0 +1,21 @@
+# MCP config layout and discovery facts derived from spikes/out/s03
+[meta]
+source = "spikes/out/s03"
+reviewed = true
+
+[schema]
+servers_key = "mcpServers"
+
+[schema.entry_shape]
+command = "command"
+args = "args"
+env = "env"
+
+[discovery]
+candidate_paths = [
+    "~/.gemini/antigravity/mcp_config.json",
+    "~/.antigravity/mcp_config.json",
+    "%APPDATA%/Antigravity/User/mcp_config.json",
+]
+config_path = "" # UNVERIFIED: agy not on PATH, no config file discovered in spike
+doc_paths = [] # UNVERIFIED: doc fetch was unverified in spike

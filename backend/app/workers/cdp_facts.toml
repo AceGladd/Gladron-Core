@@ -1,0 +1,10 @@
+# CDP configuration facts derived from spikes/out/s05
+[meta]
+source = "spikes/out/s05"
+reviewed = true
+
+[cdp]
+endpoint = "http://127.0.0.1:9222"
+selector_input = "" # UNVERIFIED: chat input selector unverified in spike
+selector_submit = "" # UNVERIFIED: submit button selector unverified in spike
+frame_hint = "" # UNVERIFIED: frame hint unverified in spike

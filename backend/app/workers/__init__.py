@@ -14,6 +14,15 @@ from app.workers.base import (
     classify_text,
     write_task_file,
 )
+from app.workers.generic_cli import (
+    CliManifest,
+    GenericCliAdapter,
+    load_manifest,
+)
+from app.workers.mcp_file import (
+    McpFileAdapter,
+    NudgeChannel,
+)
 from app.workers.process import BoundedTail, ManagedProcess
 from app.workers.registry import AdapterRegistry
 
@@ -22,13 +31,18 @@ __all__ = [
     "AgyFacts",
     "AgyHeadlessAdapter",
     "BoundedTail",
+    "CliManifest",
     "DispatchHandle",
+    "GenericCliAdapter",
     "ManagedProcess",
+    "McpFileAdapter",
+    "NudgeChannel",
     "TaskPackage",
     "WorkerAdapter",
     "WorkerPoll",
     "WorkerState",
     "classify_text",
     "load_agy_facts",
+    "load_manifest",
     "write_task_file",
 ]

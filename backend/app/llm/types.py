@@ -1,0 +1,169 @@
+"""Data types, completion models, error hierarchy, and provider client protocol for LLM integration."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Final, Literal, Protocol
+
+from pydantic import Field, field_validator
+
+from app.core.errors import GladronError
+from app.core.types import FrozenModel
+
+Role = Literal["system", "user", "assistant"]
+
+
+class LLMMessage(FrozenModel):
+    """Single conversational turn or prompt instruction."""
+
+    role: Role
+    content: str = Field(min_length=1)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_non_empty(cls, v: str) -> str:
+        """Reject empty or whitespace-only message content."""
+        if not v or not v.strip():
+            raise ValueError("content must not be empty or whitespace only")
+        return v
+
+
+Purpose = Literal[
+    "chat",
+    "decompose",
+    "inception",
+    "diagnose",
+    "audit",
+    "red_team",
+    "research",
+    "preflight",
+    "summarize",
+]
+
+PURPOSES: Final[tuple[str, ...]] = (
+    "chat",
+    "decompose",
+    "inception",
+    "diagnose",
+    "audit",
+    "red_team",
+    "research",
+    "preflight",
+    "summarize",
+)
+
+
+class ModelInfo(FrozenModel):
+    """Metadata describing a supported LLM model, its context limits, and pricing."""
+
+    id: str
+    provider: str
+    context_window: int | None = None
+    input_price_per_mtok: float | None = None
+    output_price_per_mtok: float | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class CompletionRequest(FrozenModel):
+    """Inference request parameters sent to an LLM provider."""
+
+    model: str
+    messages: list[LLMMessage]
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=1000, ge=1, le=200000)
+    json_schema: dict[str, object] | None = None
+    timeout_s: float = Field(default=60.0, gt=0.0)
+
+
+class Usage(FrozenModel):
+    """Input and output token accounting for a completion invocation."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+
+class CompletionResponse(FrozenModel):
+    """Standardized result returned by an LLM completion request."""
+
+    text: str
+    usage: Usage
+    model: str
+    provider: str
+    finish_reason: str | None = None
+    raw_id: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Error hierarchy (all subclasses of GladronError)
+# ---------------------------------------------------------------------------
+
+
+class LLMRateLimited(GladronError):
+    """Raised when an LLM provider throttles requests due to rate or concurrency limits."""
+
+    code = "LLM_RATE_LIMITED"
+
+    def __init__(
+        self,
+        message: str = "LLM rate limited",
+        *,
+        retry_after_s: float | None = None,
+        details: Mapping[str, object] | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.retry_after_s = retry_after_s
+
+
+class LLMAuthError(GladronError):
+    """Raised on missing, invalid, or expired API keys / credentials."""
+
+    code = "LLM_AUTH"
+
+
+class LLMTimeout(GladronError):
+    """Raised when an LLM request exceeds the allotted timeout budget or HTTP 408 is returned."""
+
+    code = "LLM_TIMEOUT"
+
+
+class LLMProviderDown(GladronError):
+    """Raised on 5xx server errors, network unreachable, or transport failures."""
+
+    code = "LLM_PROVIDER_DOWN"
+
+
+class LLMBadRequest(GladronError):
+    """Raised on 4xx client errors, invalid parameters, schema mismatches, or unexpected redirects."""
+
+    code = "LLM_BAD_REQUEST"
+
+
+class BudgetExceeded(GladronError):
+    """Raised when request cost or token count breaches project / module spending bounds."""
+
+    code = "LLM_BUDGET_EXCEEDED"
+
+
+class PrivacyBlocked(GladronError):
+    """Raised when policy forbids sending data to an external provider."""
+
+    code = "LLM_PRIVACY_BLOCKED"
+
+
+# ---------------------------------------------------------------------------
+# ProviderClient Protocol
+# ---------------------------------------------------------------------------
+
+
+class ProviderClient(Protocol):
+    """Protocol for LLM provider adapters capable of listing models and executing completions."""
+
+    name: str
+
+    async def list_models(self) -> list[ModelInfo]:
+        """List available models supported by this provider."""
+        ...
+
+    async def complete(self, request: CompletionRequest) -> CompletionResponse:
+        """Execute a completion request against this provider."""
+        ...

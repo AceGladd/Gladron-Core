@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.errors import NotFoundError, ValidationFailure
 from app.core.ids import sha256_hex
 from app.db.models_core import Module
+from app.llm.forensic import ForensicLite, VerifiedForensic
 from app.memory.context_builder import (
     ContextBuilder,
     ContextRequest,
@@ -21,13 +22,18 @@ from app.memory.context_builder import (
 )
 
 __all__ = [
+    "FIX_FOOTER",
+    "LADDER_HEADERS",
     "NUDGE_TEMPLATE",
     "TASK_FOOTER",
     "TASK_HEADER",
     "TEMPLATE_VERSION",
     "CompiledPrompt",
+    "FixReport",
+    "Lesson",
     "PromptCompiler",
     "build_gui_nudge",
+    "render_forensic",
 ]
 
 TEMPLATE_VERSION: Final[str] = "v1"
@@ -49,12 +55,68 @@ TASK_FOOTER: Final[str] = (
     "When finished: commit with the required message, write the handoff file, do NOT push, then stop.\n"
 )
 
+LADDER_HEADERS: Final[Mapping[int, str]] = {
+    2: (
+        "# FIX: Module {order_index} — {title}\n"
+        "Attempt {attempt} of 5 — targeted fix. "
+        "Only the failures below are in scope. "
+        "Do not change interfaces that other modules use.\n"
+    ),
+    3: (
+        "# FIX: Module {order_index} — {title}\n"
+        "Attempt {attempt} of 5 — root-cause fix. "
+        "The Brain analyzed the failure; follow the analysis and avoid the listed dead ends.\n"
+    ),
+    4: (
+        "# RESTART: Module {order_index} — {title}\n"
+        "Attempt {attempt} of 5 — clean restart. "
+        "The branch was reset to the checkpoint. "
+        "Start over, applying the lessons below.\n"
+    ),
+    5: (
+        "# MINIMAL: Module {order_index} — {title}\n"
+        "Attempt {attempt} of 5 — reduced scope. "
+        "Deliver the smallest slice that satisfies the acceptance criteria. "
+        "If you are blocked, call gladron_ask_brain instead of guessing.\n"
+    ),
+}
+
+FIX_FOOTER: Final[str] = (
+    "## Your job\n"
+    "Fix ONLY what is described above. "
+    "Keep existing behavior and tests intact; never delete, skip or weaken tests. "
+    "Write complete code with no placeholders. "
+    "Run the checks locally, commit with the required fix message, "
+    "update the handoff file, do NOT push, then stop.\n"
+)
+
 NUDGE_TEMPLATE: Final[str] = (
     "Gladron task ready. "
     "Open the file {path} in this workspace, read it completely and execute it exactly. "
     "Do not push. "
     "When finished, write the handoff file named in the task and stop."
 )
+
+
+@dataclass(frozen=True, slots=True)
+class Lesson:
+    """Historical takeaway from a failed attempt."""
+
+    attempt: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class FixReport:
+    """Aggregated failure diagnostics, forensic findings, and guidance for fixes."""
+
+    findings_markdown: str
+    test_output_tail: str
+    forensic: VerifiedForensic | ForensicLite | None
+    lessons: tuple[Lesson, ...]
+    do_not: tuple[str, ...]
+    whisper: str | None
+    preserve_note: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +212,146 @@ class PromptCompiler:
             sections=built.sections,
             truncated_sections=truncated_sections,
         )
+
+    def build_fix_prompt(
+        self,
+        project_id: str,
+        module_id: str,
+        *,
+        attempt: int,
+        ladder_level: int,
+        report: FixReport,
+        budget_tokens: int = 24000,
+        scopes: Collection[str] = ("all",),
+    ) -> CompiledPrompt:
+        """Compile a fix prompt tailored to the specified ladder level and failure report."""
+        if ladder_level not in (2, 3, 4, 5):
+            raise ValidationFailure(
+                f"ladder_level must be between 2 and 5, got {ladder_level}",
+                details={"ladder_level": ladder_level},
+            )
+
+        with self._session_factory() as session:
+            module = session.scalar(
+                select(Module).where(
+                    Module.project_id == project_id,
+                    Module.id == module_id,
+                )
+            )
+            if module is None:
+                raise NotFoundError(
+                    f"Module {module_id!r} not found for project {project_id!r}",
+                    details={"project_id": project_id, "module_id": module_id},
+                )
+            order_index = module.order_index
+            title = module.title
+
+        header = LADDER_HEADERS[ladder_level].format(
+            order_index=order_index,
+            title=title,
+            attempt=attempt,
+        )
+        if report.whisper is not None and report.whisper.strip():
+            header += f"Human note: {report.whisper.strip()}\n"
+
+        level_body = ""
+        if ladder_level == 4:
+            lesson_lines = [
+                f"- Attempt {les.attempt}: {les.text[:300].strip()}"
+                for les in report.lessons[:8]
+            ]
+            if lesson_lines:
+                level_body = "\n\n## Lessons from attempts 1..n\n" + "\n".join(lesson_lines)
+            else:
+                level_body = "\n\n## Lessons from attempts 1..n\nNone recorded."
+        elif ladder_level == 5:
+            level_body = (
+                "\n\n## Scope\n"
+                "Implement only the acceptance criteria that can be satisfied with the smallest change; "
+                "list any criterion you could not satisfy in the handoff open_questions."
+            )
+
+        preserve_body = (
+            f"\n\n## Backward compatibility\n{report.preserve_note.strip()}"
+            if report.preserve_note is not None and report.preserve_note.strip()
+            else ""
+        )
+
+        extra_body = level_body + preserve_body
+        fixed_overhead = estimate_tokens(header + extra_body + FIX_FOOTER)
+        inner_budget = max(100, budget_tokens - fixed_overhead)
+
+        if ladder_level == 4:
+            findings_text = "(see lessons)"
+            tail_text = "(see lessons)"
+        else:
+            findings_text = report.findings_markdown[:12000]
+            tail_text = report.test_output_tail[-6000:]
+
+        failure_dict: dict[str, object] = {
+            "attempt": attempt,
+            "findings_markdown": findings_text,
+            "test_output_tail": tail_text,
+            "forensic": render_forensic(report.forensic),
+            "do_not": list(report.do_not),
+            "human_whisper": report.whisper,
+        }
+
+        request = ContextRequest(
+            project_id=project_id,
+            module_id=module_id,
+            purpose="fix",
+            attempt=attempt,
+            budget_tokens=inner_budget,
+            extras={
+                "scopes": tuple(scopes),
+                "failure": failure_dict,
+            },
+        )
+        built = self._builder.build(request)
+
+        text = header + built.text + extra_body + "\n\n" + FIX_FOOTER
+        sha = sha256_hex(text.encode("utf-8"))
+        tokens = estimate_tokens(text)
+        truncated_sections = tuple(
+            s.name for s in built.sections if s.truncated or s.dropped
+        )
+
+        return CompiledPrompt(
+            text=text,
+            sha256=sha,
+            tokens=tokens,
+            template_version=self.template_version,
+            sections=built.sections,
+            truncated_sections=truncated_sections,
+        )
+
+
+def render_forensic(forensic: VerifiedForensic | ForensicLite | None) -> str | None:
+    """Render structured forensic diagnosis into a human-readable markdown block."""
+    if forensic is None:
+        return None
+    if isinstance(forensic, VerifiedForensic):
+        analysis = forensic.analysis
+        lines: list[str] = [
+            f"Root cause: {analysis.root_cause}",
+            f"Symptom: {analysis.symptom}",
+            "Why chain:",
+        ]
+        for idx, step in enumerate(analysis.causal_chain, 1):
+            lines.append(f"{idx}. {step}")
+        lines.append("Evidence:")
+        lines.extend(f"- {ev.file}:{ev.line} — {ev.snippet}" for ev in analysis.evidence)
+        lines.append(f"Fix directive: {analysis.fix_directive}")
+        return "\n".join(lines)
+    files_str = ", ".join(forensic.files)
+    symbols_str = ", ".join(forensic.failing_symbols)
+    lines = [
+        f"Summary: {forensic.summary}",
+        f"Files: {files_str}",
+        f"Symbols: {symbols_str}",
+    ]
+    return "\n".join(lines)
 
 
 def build_gui_nudge(task_path: str) -> str:

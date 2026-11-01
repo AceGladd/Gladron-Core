@@ -1,0 +1,14 @@
+# Gladron LLM Model Metadata and Provider Defaults
+#
+# Supported tags: "reasoning", "coding", "cheap", "local", "vision", "free_tier_may_train"
+#
+# [[model]]
+# provider = "<provider name>"
+# id = "<model id>"
+# context_window = 0
+# input_price_per_mtok = 0.0
+# output_price_per_mtok = 0.0
+# tags = ["coding", "reasoning", "cheap", "local", "vision", "free_tier_may_train"]
+#
+# [provider_defaults.<provider>]
+# tags = ["free_tier_may_train"]

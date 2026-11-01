@@ -1,5 +1,12 @@
-"""Git repository abstraction, safe subprocess wrappers, worktree operations, hooks, and push."""
+"""Git repository abstraction, safe subprocess wrappers, worktree operations, hooks, push, and completion."""
 
+from app.git.completion import (
+    CompletionDetector,
+    CompletionSignal,
+    drain_spool,
+    handoff_path,
+    parse_handoff,
+)
 from app.git.hooks import (
     HOOK_NAMES,
     MANAGED_MARKER,
@@ -33,6 +40,8 @@ __all__ = [
     "HOOK_NAMES",
     "MANAGED_MARKER",
     "REF_RE",
+    "CompletionDetector",
+    "CompletionSignal",
     "GitError",
     "GitEvent",
     "GitRepo",
@@ -41,10 +50,13 @@ __all__ = [
     "ReplayCache",
     "RepoOps",
     "build_webhook_router",
+    "drain_spool",
     "generate_secret",
+    "handoff_path",
     "hook_status",
     "install_hooks",
     "module_branch_name",
+    "parse_handoff",
     "passed_tag",
     "pre_tag",
     "render_post_commit",

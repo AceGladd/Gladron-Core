@@ -1,0 +1,114 @@
+rules:
+  - id: python-subprocess-shell-true
+    languages:
+      - python
+    severity: ERROR
+    message: "subprocess call with shell=True can lead to command injection"
+    metadata:
+      cwe: "CWE-78: OS Command Injection"
+    patterns:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: python-eval-exec
+    languages:
+      - python
+    severity: ERROR
+    message: "Dynamic code execution via eval/exec allows arbitrary code execution"
+    metadata:
+      cwe: "CWE-95: Eval Injection"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: python-sql-string-format
+    languages:
+      - python
+    severity: ERROR
+    message: "Formatting SQL queries with string interpolation can cause SQL injection"
+    metadata:
+      cwe: "CWE-89: SQL Injection"
+    pattern-either:
+      - pattern: $CUR.execute(f"...")
+      - pattern: $CUR.execute("..." % ...)
+      - pattern: $CUR.execute("...".format(...))
+      - pattern: execute(f"...")
+      - pattern: execute("..." % ...)
+      - pattern: execute("...".format(...))
+
+  - id: python-hardcoded-secret-assign
+    languages:
+      - python
+    severity: ERROR
+    message: "Hardcoded secret or credential assignment detected"
+    metadata:
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+    patterns:
+      - pattern: $NAME = "$VALUE"
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i)(api[_-]?key|secret|token|passwd|password)'
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '.{16,}'
+
+  - id: python-yaml-load-unsafe
+    languages:
+      - python
+    severity: ERROR
+    message: "yaml.load without safe Loader can execute arbitrary code; use yaml.safe_load"
+    metadata:
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader, ...)
+
+  - id: python-pickle-loads
+    languages:
+      - python
+    severity: ERROR
+    message: "Pickle deserialization of untrusted data is unsafe and allows arbitrary code execution"
+    metadata:
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: _pickle.loads(...)
+      - pattern: _pickle.load(...)
+
+  - id: js-eval
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "eval in JavaScript/TypeScript executes arbitrary code"
+    metadata:
+      cwe: "CWE-95: Eval Injection"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: window.eval(...)
+
+  - id: js-innerhtml-assignment
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: "Direct innerHTML assignment can lead to Cross-Site Scripting (XSS)"
+    metadata:
+      cwe: "CWE-79: Cross-site Scripting (XSS)"
+    patterns:
+      - pattern: $EL.innerHTML = $X
+
+  - id: js-child-process-exec-concat
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: "Concatenating input into child_process.exec can lead to command injection"
+    metadata:
+      cwe: "CWE-78: OS Command Injection"
+    pattern-either:
+      - pattern: child_process.exec($CMD + $ARG, ...)
+      - pattern: exec($CMD + $ARG, ...)
+      - pattern: child_process.exec(`...${$ARG}...`, ...)
+      - pattern: exec(`...${$ARG}...`, ...)

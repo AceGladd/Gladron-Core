@@ -1,0 +1,6751 @@
+{
+  "components": {
+    "schemas": {
+      "AdrDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "body_markdown": {
+            "default": "",
+            "maxLength": 60000,
+            "title": "Body Markdown",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "enforce": {
+            "$ref": "#/components/schemas/EnforceRules"
+          },
+          "key": {
+            "pattern": "^ADR-\\d{3,4}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdrStatus",
+            "default": "PROPOSED"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "pattern": "^ADR-\\d{3,4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "date",
+          "markdown"
+        ],
+        "title": "AdrDetail",
+        "type": "object"
+      },
+      "AdrDoc": {
+        "additionalProperties": false,
+        "description": "Architecture Decision Record document representation.",
+        "properties": {
+          "body_markdown": {
+            "default": "",
+            "maxLength": 60000,
+            "title": "Body Markdown",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "enforce": {
+            "$ref": "#/components/schemas/EnforceRules"
+          },
+          "key": {
+            "pattern": "^ADR-\\d{3,4}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdrStatus",
+            "default": "PROPOSED"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "pattern": "^ADR-\\d{3,4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "date"
+        ],
+        "title": "AdrDoc",
+        "type": "object"
+      },
+      "AdrStatus": {
+        "enum": [
+          "PROPOSED",
+          "ACCEPTED",
+          "SUPERSEDED",
+          "REJECTED"
+        ],
+        "title": "AdrStatus",
+        "type": "string"
+      },
+      "Answer": {
+        "additionalProperties": false,
+        "description": "User or automated resolution for a specific architectural fork.",
+        "properties": {
+          "answered_by": {
+            "enum": [
+              "user",
+              "auto"
+            ],
+            "title": "Answered By",
+            "type": "string"
+          },
+          "fork_id": {
+            "title": "Fork Id",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "option_id": {
+            "title": "Option Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fork_id",
+          "option_id",
+          "answered_by"
+        ],
+        "title": "Answer",
+        "type": "object"
+      },
+      "ApproveProposalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "ApproveProposalRequest",
+        "type": "object"
+      },
+      "ArrActionRequest": {
+        "additionalProperties": false,
+        "description": "Optional note accompanying an ARR approval or rejection.",
+        "properties": {
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "ArrActionRequest",
+        "type": "object"
+      },
+      "ArrStatus": {
+        "enum": [
+          "OPEN",
+          "APPROVED",
+          "REJECTED"
+        ],
+        "title": "ArrStatus",
+        "type": "string"
+      },
+      "ArrView": {
+        "additionalProperties": false,
+        "description": "Immutable projection of an Architecture Revision Request.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "justification": {
+            "title": "Justification",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "contract",
+              "adr"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "module_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Module Id"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "proposed_diff": {
+            "title": "Proposed Diff",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ArrStatus"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "module_id",
+          "kind",
+          "target",
+          "title",
+          "justification",
+          "proposed_diff",
+          "status",
+          "decision_note",
+          "created_at",
+          "decided_at"
+        ],
+        "title": "ArrView",
+        "type": "object"
+      },
+      "AttemptView": {
+        "description": "View model representing a verification attempt.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "failure_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Class"
+          },
+          "failure_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Fingerprint"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ladder_level": {
+            "title": "Ladder Level",
+            "type": "integer"
+          },
+          "module_id": {
+            "title": "Module Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          }
+        },
+        "required": [
+          "id",
+          "module_id",
+          "number",
+          "ladder_level",
+          "passed",
+          "failure_fingerprint",
+          "failure_class",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "AttemptView",
+        "type": "object"
+      },
+      "AutonomyMode": {
+        "enum": [
+          "strict_architect",
+          "collaborative_partner",
+          "silent_autopilot"
+        ],
+        "title": "AutonomyMode",
+        "type": "string"
+      },
+      "AxisAssessment": {
+        "additionalProperties": false,
+        "description": "Evaluation of a single risk axis with deterministic rating and rationale.",
+        "properties": {
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "rating": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "UNKNOWN"
+            ],
+            "title": "Rating",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rating",
+          "rationale"
+        ],
+        "title": "AxisAssessment",
+        "type": "object"
+      },
+      "BrainFileResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "content",
+          "truncated"
+        ],
+        "title": "BrainFileResponse",
+        "type": "object"
+      },
+      "BrainTreeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "BrainTreeResponse",
+        "type": "object"
+      },
+      "CommandResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "state",
+          "message"
+        ],
+        "title": "CommandResponse",
+        "type": "object"
+      },
+      "ContextResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "over_budget": {
+            "title": "Over Budget",
+            "type": "boolean"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SectionReportModel"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text",
+          "sha256",
+          "tokens",
+          "sections",
+          "over_budget"
+        ],
+        "title": "ContextResponse",
+        "type": "object"
+      },
+      "ContractTestFileModel": {
+        "additionalProperties": false,
+        "description": "Contract test file relative path and source content.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "title": "ContractTestFileModel",
+        "type": "object"
+      },
+      "ContractTestGenRequest": {
+        "additionalProperties": false,
+        "description": "Optional target test runner stack specification.",
+        "properties": {
+          "stack": {
+            "anyOf": [
+              {
+                "enum": [
+                  "python-pytest",
+                  "ts-vitest"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stack"
+          }
+        },
+        "title": "ContractTestGenRequest",
+        "type": "object"
+      },
+      "ContractTestsResponse": {
+        "additionalProperties": false,
+        "description": "Contract test set for a module.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ContractTestFileModel"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "module_order": {
+            "title": "Module Order",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "module_order"
+        ],
+        "title": "ContractTestsResponse",
+        "type": "object"
+      },
+      "CreateArrRequest": {
+        "additionalProperties": false,
+        "description": "Payload to open a new Architecture Revision Request.",
+        "properties": {
+          "justification": {
+            "title": "Justification",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "contract",
+              "adr"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "module_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Module Id"
+          },
+          "proposed_diff": {
+            "title": "Proposed Diff",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "title",
+          "justification",
+          "proposed_diff"
+        ],
+        "title": "CreateArrRequest",
+        "type": "object"
+      },
+      "CreateProjectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "base_branch": {
+            "default": "main",
+            "minLength": 1,
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "repo_path": {
+            "minLength": 1,
+            "title": "Repo Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "repo_path"
+        ],
+        "title": "CreateProjectRequest",
+        "type": "object"
+      },
+      "CreateRuleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope": {
+            "default": "all",
+            "title": "Scope",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CreateRuleRequest",
+        "type": "object"
+      },
+      "DecomposeResponse": {
+        "additionalProperties": false,
+        "description": "Result of specification decomposition into an architectural plan.",
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/PlanProblemModel"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "title": "DecomposeResponse",
+        "type": "object"
+      },
+      "EditModuleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "title": "EditModuleRequest",
+        "type": "object"
+      },
+      "EnforceRules": {
+        "additionalProperties": false,
+        "description": "Enforceable architectural constraints extracted from an accepted ADR.",
+        "properties": {
+          "forbidden_dependencies": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Forbidden Dependencies",
+            "type": "array"
+          },
+          "forbidden_imports": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Forbidden Imports",
+            "type": "array"
+          },
+          "no_network_at_runtime_for": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "No Network At Runtime For",
+            "type": "array"
+          },
+          "required_layers": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Layers",
+            "type": "array"
+          },
+          "runtime_constraints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Runtime Constraints",
+            "type": "object"
+          }
+        },
+        "title": "EnforceRules",
+        "type": "object"
+      },
+      "Evidence": {
+        "additionalProperties": false,
+        "description": "Discrete factual evidence backing an axis assessment rating.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "Evidence",
+        "type": "object"
+      },
+      "ExplainRequestBody": {
+        "additionalProperties": false,
+        "description": "Payload for symbol explanation queries.",
+        "properties": {
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "ExplainRequestBody",
+        "type": "object"
+      },
+      "FileDiff": {
+        "additionalProperties": false,
+        "properties": {
+          "new_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Content"
+          },
+          "old_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Content"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "old_content",
+          "new_content",
+          "truncated"
+        ],
+        "title": "FileDiff",
+        "type": "object"
+      },
+      "FootprintReport": {
+        "additionalProperties": false,
+        "description": "Aggregated footprint metrics and desktop packaging evaluations.",
+        "properties": {
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "packaging": {
+            "items": {
+              "$ref": "#/components/schemas/PackagingOption"
+            },
+            "title": "Packaging",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FootprintRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total_measured_bytes": {
+            "title": "Total Measured Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "total_measured_bytes",
+          "packaging",
+          "notes"
+        ],
+        "title": "FootprintReport",
+        "type": "object"
+      },
+      "FootprintRow": {
+        "additionalProperties": false,
+        "description": "Installed size and classification for a single project component.",
+        "properties": {
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "label": {
+            "enum": [
+              "MEASURED",
+              "ESTIMATE",
+              "UNKNOWN"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "component",
+          "size_bytes",
+          "label",
+          "source"
+        ],
+        "title": "FootprintRow",
+        "type": "object"
+      },
+      "ForcePassRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ForcePassRequest",
+        "type": "object"
+      },
+      "Fork": {
+        "additionalProperties": false,
+        "description": "An architectural interview question presenting multiple mutually exclusive options.",
+        "properties": {
+          "blocking": {
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reason_mandatory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Mandatory"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "options",
+          "blocking"
+        ],
+        "title": "Fork",
+        "type": "object"
+      },
+      "GateResultView": {
+        "description": "View model representing an evaluated gate result.",
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "findings_json": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Findings Json",
+            "type": "array"
+          },
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "output_excerpt": {
+            "title": "Output Excerpt",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "attempt_id",
+          "gate",
+          "status",
+          "findings_json",
+          "output_excerpt",
+          "duration_ms"
+        ],
+        "title": "GateResultView",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HaltReportResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "title": "HaltReportResponse",
+        "type": "object"
+      },
+      "InceptionAnswerRequest": {
+        "additionalProperties": false,
+        "description": "User decision payload resolving an architectural interview question.",
+        "properties": {
+          "fork_id": {
+            "title": "Fork Id",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "option_id": {
+            "title": "Option Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fork_id",
+          "option_id"
+        ],
+        "title": "InceptionAnswerRequest",
+        "type": "object"
+      },
+      "InceptionResultResponse": {
+        "additionalProperties": false,
+        "description": "Summary of inception pipeline execution output.",
+        "properties": {
+          "adr_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adr Keys",
+            "type": "array"
+          },
+          "footprint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FootprintReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lock_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Path"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "pending_forks": {
+            "items": {
+              "$ref": "#/components/schemas/Fork"
+            },
+            "title": "Pending Forks",
+            "type": "array"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StackChallengeReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "InceptionResultResponse",
+        "type": "object"
+      },
+      "InceptionStartRequest": {
+        "additionalProperties": false,
+        "description": "Payload to initiate technology inception analysis on a specification.",
+        "properties": {
+          "deep": {
+            "default": false,
+            "title": "Deep",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AutonomyMode",
+            "default": "collaborative_partner"
+          },
+          "spec": {
+            "title": "Spec",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "title": "InceptionStartRequest",
+        "type": "object"
+      },
+      "InceptionStatusResponse": {
+        "additionalProperties": false,
+        "description": "Saved inception state including challenge report, interview forks, and decisions.",
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/Answer"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "forks": {
+            "items": {
+              "$ref": "#/components/schemas/Fork"
+            },
+            "title": "Forks",
+            "type": "array"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StackChallengeReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "InceptionStatusResponse",
+        "type": "object"
+      },
+      "MaintRequestBody": {
+        "additionalProperties": false,
+        "description": "Payload to approve an update proposal and create a maintenance module.",
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "update_proposal_id": {
+            "title": "Update Proposal Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "update_proposal_id"
+        ],
+        "title": "MaintRequestBody",
+        "type": "object"
+      },
+      "ModuleDiffResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "base_ref": {
+            "title": "Base Ref",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileDiff"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "head_ref": {
+            "title": "Head Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_ref",
+          "head_ref",
+          "files"
+        ],
+        "title": "ModuleDiffResponse",
+        "type": "object"
+      },
+      "ModuleKind": {
+        "enum": [
+          "contract",
+          "feature",
+          "maint",
+          "slice"
+        ],
+        "title": "ModuleKind",
+        "type": "string"
+      },
+      "ModulePatchRequest": {
+        "additionalProperties": false,
+        "description": "Editable field patch for a pending or halted module.",
+        "properties": {
+          "acceptance_criteria": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Criteria"
+          },
+          "allowed_dependencies": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Dependencies"
+          },
+          "allowed_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Paths"
+          },
+          "complexity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "S",
+                  "M",
+                  "L"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complexity"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModuleKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "risk_tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Tags"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "ModulePatchRequest",
+        "type": "object"
+      },
+      "ModuleStatus": {
+        "enum": [
+          "PENDING",
+          "READY",
+          "IN_PROGRESS",
+          "PASSED",
+          "DIRTY",
+          "HALTED",
+          "SKIPPED",
+          "SUPERSEDED"
+        ],
+        "title": "ModuleStatus",
+        "type": "string"
+      },
+      "ModuleSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "code_attempts": {
+            "title": "Code Attempts",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "order_index": {
+            "title": "Order Index",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "order_index",
+          "title",
+          "status",
+          "code_attempts",
+          "kind"
+        ],
+        "title": "ModuleSummary",
+        "type": "object"
+      },
+      "Option": {
+        "additionalProperties": false,
+        "description": "A distinct option available for selection within an architectural fork.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "recommended": {
+            "default": false,
+            "title": "Recommended",
+            "type": "boolean"
+          },
+          "tradeoffs": {
+            "title": "Tradeoffs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "tradeoffs"
+        ],
+        "title": "Option",
+        "type": "object"
+      },
+      "PackagingOption": {
+        "additionalProperties": false,
+        "description": "Target desktop application packaging strategy and qualitative tradeoffs.",
+        "properties": {
+          "cons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cons",
+            "type": "array"
+          },
+          "label": {
+            "const": "ESTIMATE",
+            "default": "ESTIMATE",
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pros": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pros",
+            "type": "array"
+          },
+          "size_note": {
+            "title": "Size Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "pros",
+          "cons",
+          "size_note"
+        ],
+        "title": "PackagingOption",
+        "type": "object"
+      },
+      "PathRequestBody": {
+        "additionalProperties": false,
+        "description": "Payload for dependency path queries between symbols.",
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "title": "PathRequestBody",
+        "type": "object"
+      },
+      "Plan": {
+        "additionalProperties": false,
+        "description": "Collection of modules comprising a decomposed project roadmap.",
+        "properties": {
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/PlanModule"
+            },
+            "maxItems": 60,
+            "minItems": 1,
+            "title": "Modules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "modules"
+        ],
+        "title": "Plan",
+        "type": "object"
+      },
+      "PlanDependencySummary": {
+        "additionalProperties": false,
+        "description": "Directed dependency link between two planned modules.",
+        "properties": {
+          "depends_on_module_id": {
+            "title": "Depends On Module Id",
+            "type": "string"
+          },
+          "module_id": {
+            "title": "Module Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module_id",
+          "depends_on_module_id"
+        ],
+        "title": "PlanDependencySummary",
+        "type": "object"
+      },
+      "PlanModule": {
+        "additionalProperties": false,
+        "description": "Specification of an individual module within an architectural plan.",
+        "properties": {
+          "acceptance_criteria": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Acceptance Criteria",
+            "type": "array"
+          },
+          "allowed_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Dependencies",
+            "type": "array"
+          },
+          "allowed_paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Allowed Paths",
+            "type": "array"
+          },
+          "complexity": {
+            "default": "M",
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ],
+            "title": "Complexity",
+            "type": "string"
+          },
+          "depends_on": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "description": {
+            "maxLength": 4000,
+            "minLength": 10,
+            "title": "Description",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ModuleKind",
+            "default": "feature"
+          },
+          "risk_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Tags",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "acceptance_criteria",
+          "allowed_paths"
+        ],
+        "title": "PlanModule",
+        "type": "object"
+      },
+      "PlanModuleSummary": {
+        "additionalProperties": false,
+        "description": "Projected summary view of a planned module.",
+        "properties": {
+          "acceptance_criteria": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Acceptance Criteria",
+            "type": "array"
+          },
+          "allowed_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Dependencies",
+            "type": "array"
+          },
+          "allowed_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Paths",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ModuleKind"
+          },
+          "order_index": {
+            "title": "Order Index",
+            "type": "integer"
+          },
+          "risk_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Tags",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ModuleStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "order_index",
+          "title",
+          "kind",
+          "status",
+          "description"
+        ],
+        "title": "PlanModuleSummary",
+        "type": "object"
+      },
+      "PlanProblemModel": {
+        "additionalProperties": false,
+        "description": "Diagnostic problem report detected during plan validation.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "module_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Module Index"
+          }
+        },
+        "required": [
+          "module_index",
+          "code",
+          "message"
+        ],
+        "title": "PlanProblemModel",
+        "type": "object"
+      },
+      "PlanStatusResponse": {
+        "additionalProperties": false,
+        "description": "Current state of modules, dependencies, and validation diagnostics for a project.",
+        "properties": {
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/PlanDependencySummary"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/PlanModuleSummary"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/PlanProblemModel"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "title": "PlanStatusResponse",
+        "type": "object"
+      },
+      "PreviewPromptResponse": {
+        "additionalProperties": false,
+        "description": "Compiled prompt text and token/digest metrics for inspection.",
+        "properties": {
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "truncated_sections": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Truncated Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "text",
+          "sha256",
+          "tokens"
+        ],
+        "title": "PreviewPromptResponse",
+        "type": "object"
+      },
+      "PrivacyConfig": {
+        "additionalProperties": false,
+        "description": "Privacy restrictions and vendor training acknowledgments.",
+        "properties": {
+          "acknowledged_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Acknowledged Providers",
+            "type": "array"
+          },
+          "local_only": {
+            "default": false,
+            "title": "Local Only",
+            "type": "boolean"
+          }
+        },
+        "title": "PrivacyConfig",
+        "type": "object"
+      },
+      "ProjectItemResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "base_branch": {
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "repo_path": {
+            "title": "Repo Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "repo_path",
+          "base_branch",
+          "created_at"
+        ],
+        "title": "ProjectItemResponse",
+        "type": "object"
+      },
+      "ProjectStateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_pilot": {
+            "title": "Auto Pilot",
+            "type": "boolean"
+          },
+          "current_module_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Module Id"
+          },
+          "last_event_seq": {
+            "title": "Last Event Seq",
+            "type": "integer"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleSummary"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "pause": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause"
+          },
+          "run_state": {
+            "title": "Run State",
+            "type": "string"
+          },
+          "run_version": {
+            "title": "Run Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_state",
+          "run_version",
+          "current_module_id",
+          "auto_pilot",
+          "pause",
+          "last_event_seq",
+          "modules"
+        ],
+        "title": "ProjectStateResponse",
+        "type": "object"
+      },
+      "ProposalKind": {
+        "enum": [
+          "RULE",
+          "TUNING",
+          "DEPENDENCY_UPDATE"
+        ],
+        "title": "ProposalKind",
+        "type": "string"
+      },
+      "ProposalStatus": {
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED"
+        ],
+        "title": "ProposalStatus",
+        "type": "string"
+      },
+      "ProposalView": {
+        "additionalProperties": false,
+        "description": "Immutable view of a stored proposal.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProposalKind"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_event": {
+            "title": "Source Event",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "kind",
+          "text",
+          "reason",
+          "scope",
+          "source_event",
+          "status",
+          "payload",
+          "created_at"
+        ],
+        "title": "ProposalView",
+        "type": "object"
+      },
+      "ProposeArchiveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "ProposeArchiveRequest",
+        "type": "object"
+      },
+      "ProposeRequestBody": {
+        "additionalProperties": false,
+        "description": "Payload to evaluate and propose adding a new dependency.",
+        "properties": {
+          "ecosystem": {
+            "enum": [
+              "pypi",
+              "npm"
+            ],
+            "title": "Ecosystem",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "ecosystem",
+          "purpose"
+        ],
+        "title": "ProposeRequestBody",
+        "type": "object"
+      },
+      "PutPriorityRequest": {
+        "additionalProperties": false,
+        "description": "Payload to update worker adapter priority list.",
+        "properties": {
+          "priority": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Priority",
+            "type": "array"
+          }
+        },
+        "required": [
+          "priority"
+        ],
+        "title": "PutPriorityRequest",
+        "type": "object"
+      },
+      "PutRoutesRequest": {
+        "additionalProperties": false,
+        "description": "Payload to configure project model routes per purpose.",
+        "properties": {
+          "routes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RouteEntry"
+            },
+            "title": "Routes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "routes"
+        ],
+        "title": "PutRoutesRequest",
+        "type": "object"
+      },
+      "PutSecretRequest": {
+        "additionalProperties": false,
+        "description": "Payload to store or update a secret credential.",
+        "properties": {
+          "value": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "PutSecretRequest",
+        "type": "object"
+      },
+      "QueryRequestBody": {
+        "additionalProperties": false,
+        "description": "Payload for code map ad-hoc semantic questions.",
+        "properties": {
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "QueryRequestBody",
+        "type": "object"
+      },
+      "QueryResult": {
+        "additionalProperties": false,
+        "description": "Result of an ad-hoc semantic query against a code graph.",
+        "properties": {
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "text",
+          "truncated"
+        ],
+        "title": "QueryResult",
+        "type": "object"
+      },
+      "RefreshModelsRequest": {
+        "additionalProperties": false,
+        "description": "Payload to trigger provider model catalog refresh.",
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          }
+        },
+        "title": "RefreshModelsRequest",
+        "type": "object"
+      },
+      "RefreshRequestBody": {
+        "additionalProperties": false,
+        "description": "Payload to trigger proactive radar scan.",
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "title": "RefreshRequestBody",
+        "type": "object"
+      },
+      "RejectProposalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "RejectProposalRequest",
+        "type": "object"
+      },
+      "RetryFromLevelRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "maximum": 5.0,
+            "minimum": 2.0,
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "RetryFromLevelRequest",
+        "type": "object"
+      },
+      "RouteEntry": {
+        "additionalProperties": false,
+        "description": "Routing destination for a specific purpose.",
+        "properties": {
+          "custom": {
+            "default": false,
+            "title": "Custom",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "RouteEntry",
+        "type": "object"
+      },
+      "Rule": {
+        "additionalProperties": false,
+        "description": "An immutable project-specific invariant or guideline.",
+        "properties": {
+          "added": {
+            "format": "date",
+            "title": "Added",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          },
+          "rule_id": {
+            "pattern": "^R-\\d{3,4}$",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "scope": {
+            "default": "all",
+            "pattern": "^[a-z0-9_.:-]{1,40}$",
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RuleSource"
+          },
+          "text": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "text",
+          "source",
+          "added"
+        ],
+        "title": "Rule",
+        "type": "object"
+      },
+      "RuleSource": {
+        "description": "Origin of a project rule.",
+        "enum": [
+          "user",
+          "approved-proposal"
+        ],
+        "title": "RuleSource",
+        "type": "string"
+      },
+      "RulesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "malformed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Malformed",
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules",
+          "malformed"
+        ],
+        "title": "RulesResponse",
+        "type": "object"
+      },
+      "SectionReportModel": {
+        "additionalProperties": false,
+        "properties": {
+          "dropped": {
+            "title": "Dropped",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "priority",
+          "tokens",
+          "truncated",
+          "dropped"
+        ],
+        "title": "SectionReportModel",
+        "type": "object"
+      },
+      "SkipModuleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SkipModuleRequest",
+        "type": "object"
+      },
+      "SliceApplyRequest": {
+        "additionalProperties": false,
+        "description": "Proposal payload to apply to the database DAG.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PlanModule"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "children"
+        ],
+        "title": "SliceApplyRequest",
+        "type": "object"
+      },
+      "SliceApplyResponse": {
+        "additionalProperties": false,
+        "description": "List of newly created child module identifiers.",
+        "properties": {
+          "module_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Module Ids",
+            "type": "array"
+          }
+        },
+        "title": "SliceApplyResponse",
+        "type": "object"
+      },
+      "SliceProposalResponse": {
+        "additionalProperties": false,
+        "description": "Structured proposal splitting a parent module into children.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PlanModule"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "parent_id": {
+            "title": "Parent Id",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parent_id",
+          "children"
+        ],
+        "title": "SliceProposalResponse",
+        "type": "object"
+      },
+      "SliceProposeRequest": {
+        "additionalProperties": false,
+        "description": "Reason triggering a request for LLM-driven module decomposition.",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SliceProposeRequest",
+        "type": "object"
+      },
+      "StackAssessment": {
+        "additionalProperties": false,
+        "description": "Comprehensive multi-axis challenge report for a single stack component.",
+        "properties": {
+          "alternatives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "attack_surface": {
+            "$ref": "#/components/schemas/AxisAssessment"
+          },
+          "footprint": {
+            "$ref": "#/components/schemas/AxisAssessment"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ops_overhead": {
+            "$ref": "#/components/schemas/AxisAssessment"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "recommendation": {
+            "enum": [
+              "keep",
+              "consider_alternative",
+              "replace"
+            ],
+            "title": "Recommendation",
+            "type": "string"
+          },
+          "windows_compat": {
+            "$ref": "#/components/schemas/AxisAssessment"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "ops_overhead",
+          "windows_compat",
+          "attack_surface",
+          "footprint",
+          "recommendation"
+        ],
+        "title": "StackAssessment",
+        "type": "object"
+      },
+      "StackChallengeReport": {
+        "additionalProperties": false,
+        "description": "Audit report produced by challenging a project technology stack.",
+        "properties": {
+          "assessments": {
+            "items": {
+              "$ref": "#/components/schemas/StackAssessment"
+            },
+            "title": "Assessments",
+            "type": "array"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assessments",
+          "generated_at"
+        ],
+        "title": "StackChallengeReport",
+        "type": "object"
+      },
+      "TestLLMRequest": {
+        "additionalProperties": false,
+        "description": "Payload to perform a lightweight connectivity test on a provider and model.",
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "TestLLMRequest",
+        "type": "object"
+      },
+      "TimeMachineRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "edited_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited Spec"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          }
+        },
+        "title": "TimeMachineRequest",
+        "type": "object"
+      },
+      "ToggleAutoPilotRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ToggleAutoPilotRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WhisperRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "WhisperRequest",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "gladron_core",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/attempts/{attempt_id}/gates": {
+      "get": {
+        "operationId": "list_gate_results_api_attempts__attempt_id__gates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GateResultView"
+                  },
+                  "title": "Response List Gate Results Api Attempts  Attempt Id  Gates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Gate Results",
+        "tags": [
+          "verification"
+        ]
+      }
+    },
+    "/api/attempts/{attempt_id}/report": {
+      "get": {
+        "operationId": "get_attempt_report_api_attempts__attempt_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Attempt Report",
+        "tags": [
+          "verification"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "health_check_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Health Check Api Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/llm/models": {
+      "get": {
+        "description": "List registered LLM models, optionally filtered by provider and capability tag.",
+        "operationId": "list_models_api_llm_models_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Models Api Llm Models Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Models",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/llm/models/refresh": {
+      "post": {
+        "description": "Trigger a catalog refresh from upstream provider APIs.",
+        "operationId": "refresh_models_api_llm_models_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Refresh Models Api Llm Models Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Models",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/llm/test": {
+      "post": {
+        "description": "Execute a 5-token ping against a provider/model and report latency or sanitized error.",
+        "operationId": "test_provider_model_api_llm_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestLLMRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Provider Model Api Llm Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Provider Model",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "get_openapi_api_openapi_json_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Openapi Api Openapi Json Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Openapi",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "list_projects_api_projects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectItemResponse"
+                  },
+                  "title": "Response List Projects Api Projects Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Projects",
+        "tags": [
+          "control"
+        ]
+      },
+      "post": {
+        "operationId": "create_project_api_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProjectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Project",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/edit_module_and_retry": {
+      "post": {
+        "operationId": "control_edit_module_and_retry_api_projects__pid__control_edit_module_and_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditModuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Edit Module And Retry",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/force_pass": {
+      "post": {
+        "operationId": "control_force_pass_api_projects__pid__control_force_pass_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForcePassRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Force Pass",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/manual_fix_continue": {
+      "post": {
+        "operationId": "control_manual_fix_continue_api_projects__pid__control_manual_fix_continue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Manual Fix Continue",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/retry_from_level": {
+      "post": {
+        "operationId": "control_retry_from_level_api_projects__pid__control_retry_from_level_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryFromLevelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Retry From Level",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/skip_module": {
+      "post": {
+        "operationId": "control_skip_module_api_projects__pid__control_skip_module_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkipModuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Skip Module",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/time_machine": {
+      "post": {
+        "operationId": "control_time_machine_api_projects__pid__control_time_machine_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeMachineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Time Machine",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/toggle_auto_pilot": {
+      "post": {
+        "operationId": "control_toggle_auto_pilot_api_projects__pid__control_toggle_auto_pilot_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToggleAutoPilotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Toggle Auto Pilot",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/whisper": {
+      "post": {
+        "operationId": "control_whisper_api_projects__pid__control_whisper_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhisperRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Whisper",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/control/{command}": {
+      "post": {
+        "operationId": "control_command_api_projects__pid__control__command__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "command",
+            "required": true,
+            "schema": {
+              "title": "Command",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Command",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/events": {
+      "get": {
+        "operationId": "get_project_events_api_projects__pid__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Since Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Get Project Events Api Projects  Pid  Events Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Events",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/halt-report": {
+      "get": {
+        "operationId": "get_latest_halt_report_api_projects__pid__halt_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HaltReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Latest Halt Report",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/modules/{mid}/attempts": {
+      "get": {
+        "operationId": "list_attempts_api_projects__pid__modules__mid__attempts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "mid",
+            "required": true,
+            "schema": {
+              "title": "Mid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AttemptView"
+                  },
+                  "title": "Response List Attempts Api Projects  Pid  Modules  Mid  Attempts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Attempts",
+        "tags": [
+          "verification"
+        ]
+      }
+    },
+    "/api/projects/{pid}/modules/{mid}/diff": {
+      "get": {
+        "operationId": "get_module_diff_api_projects__pid__modules__mid__diff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "mid",
+            "required": true,
+            "schema": {
+              "title": "Mid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleDiffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Module Diff",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/state": {
+      "get": {
+        "operationId": "get_project_state_api_projects__pid__state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project State",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/adrs": {
+      "get": {
+        "operationId": "list_adrs_api_projects__project_id__adrs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdrDoc"
+                  },
+                  "title": "Response List Adrs Api Projects  Project Id  Adrs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Adrs"
+      }
+    },
+    "/api/projects/{project_id}/adrs/{adr_key}": {
+      "get": {
+        "operationId": "get_adr_api_projects__project_id__adrs__adr_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "adr_key",
+            "required": true,
+            "schema": {
+              "title": "Adr Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Adr"
+      }
+    },
+    "/api/projects/{project_id}/adrs/{adr_key}/accept": {
+      "post": {
+        "operationId": "accept_adr_api_projects__project_id__adrs__adr_key__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "adr_key",
+            "required": true,
+            "schema": {
+              "title": "Adr Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Adr"
+      }
+    },
+    "/api/projects/{project_id}/adrs/{adr_key}/reject": {
+      "post": {
+        "operationId": "reject_adr_api_projects__project_id__adrs__adr_key__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "adr_key",
+            "required": true,
+            "schema": {
+              "title": "Adr Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Adr"
+      }
+    },
+    "/api/projects/{project_id}/arrs": {
+      "get": {
+        "operationId": "get_arrs_api_projects__project_id__arrs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ArrStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ArrView"
+                  },
+                  "title": "Response Get Arrs Api Projects  Project Id  Arrs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Arrs"
+      },
+      "post": {
+        "operationId": "create_arr_api_projects__project_id__arrs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateArrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Arr"
+      }
+    },
+    "/api/projects/{project_id}/arrs/{arr_id}/approve": {
+      "post": {
+        "operationId": "approve_arr_api_projects__project_id__arrs__arr_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "arr_id",
+            "required": true,
+            "schema": {
+              "title": "Arr Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ArrActionRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Arr"
+      }
+    },
+    "/api/projects/{project_id}/arrs/{arr_id}/reject": {
+      "post": {
+        "operationId": "reject_arr_api_projects__project_id__arrs__arr_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "arr_id",
+            "required": true,
+            "schema": {
+              "title": "Arr Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ArrActionRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Arr"
+      }
+    },
+    "/api/projects/{project_id}/brain/file": {
+      "get": {
+        "operationId": "get_brain_file_api_projects__project_id__brain_file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainFileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Brain File"
+      }
+    },
+    "/api/projects/{project_id}/brain/rules": {
+      "get": {
+        "operationId": "get_brain_rules_api_projects__project_id__brain_rules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Brain Rules"
+      },
+      "post": {
+        "operationId": "add_brain_rule_api_projects__project_id__brain_rules_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Brain Rule"
+      }
+    },
+    "/api/projects/{project_id}/brain/tree": {
+      "get": {
+        "operationId": "get_brain_tree_api_projects__project_id__brain_tree_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainTreeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Brain Tree"
+      }
+    },
+    "/api/projects/{project_id}/codemap/explain": {
+      "post": {
+        "operationId": "post_explain_api_projects__project_id__codemap_explain_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Explain",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/codemap/graph.html": {
+      "get": {
+        "operationId": "get_graph_html_api_projects__project_id__codemap_graph_html_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Graph Html",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/codemap/path": {
+      "post": {
+        "operationId": "post_path_api_projects__project_id__codemap_path_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PathRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Path",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/codemap/query": {
+      "post": {
+        "operationId": "post_query_api_projects__project_id__codemap_query_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Query",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/codemap/refresh": {
+      "post": {
+        "operationId": "post_refresh_api_projects__project_id__codemap_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Post Refresh Api Projects  Project Id  Codemap Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Refresh",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/codemap/report": {
+      "get": {
+        "operationId": "get_report_api_projects__project_id__codemap_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Report",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/codemap/status": {
+      "get": {
+        "operationId": "get_status_api_projects__project_id__codemap_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Status Api Projects  Project Id  Codemap Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Status",
+        "tags": [
+          "codemap"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/context": {
+      "get": {
+        "operationId": "get_context_api_projects__project_id__context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "preview",
+              "title": "Purpose",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "budget_tokens",
+            "required": false,
+            "schema": {
+              "default": 24000,
+              "title": "Budget Tokens",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Context"
+      }
+    },
+    "/api/projects/{project_id}/decompose": {
+      "post": {
+        "operationId": "decompose_plan_api_projects__project_id__decompose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecomposeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decompose Plan"
+      }
+    },
+    "/api/projects/{project_id}/hooks/install": {
+      "post": {
+        "description": "Install managed Git hooks and security secrets in project repository.",
+        "operationId": "install_project_hooks_api_projects__project_id__hooks_install_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Install Project Hooks Api Projects  Project Id  Hooks Install Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install Project Hooks",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/hooks/status": {
+      "get": {
+        "description": "Return installation status of Git hooks for project repository.",
+        "operationId": "get_project_hooks_status_api_projects__project_id__hooks_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Hooks Status Api Projects  Project Id  Hooks Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Hooks Status",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/hooks/uninstall": {
+      "post": {
+        "description": "Remove Gladron managed Git hooks and clean up secrets.",
+        "operationId": "uninstall_project_hooks_api_projects__project_id__hooks_uninstall_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Uninstall Project Hooks Api Projects  Project Id  Hooks Uninstall Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Uninstall Project Hooks",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/inception/answer": {
+      "post": {
+        "operationId": "inception_answer_api_projects__project_id__inception_answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InceptionAnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Inception Answer Api Projects  Project Id  Inception Answer Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inception Answer"
+      }
+    },
+    "/api/projects/{project_id}/inception/start": {
+      "post": {
+        "operationId": "inception_start_api_projects__project_id__inception_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InceptionStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InceptionResultResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inception Start"
+      }
+    },
+    "/api/projects/{project_id}/inception/status": {
+      "get": {
+        "operationId": "inception_status_api_projects__project_id__inception_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InceptionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inception Status"
+      }
+    },
+    "/api/projects/{project_id}/llm/budget": {
+      "get": {
+        "description": "Retrieve current daily LLM budget spending metrics for a project.",
+        "operationId": "get_project_budget_api_projects__project_id__llm_budget_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Budget Api Projects  Project Id  Llm Budget Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Budget",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/llm/privacy": {
+      "get": {
+        "description": "Retrieve privacy mode and acknowledged providers for a project.",
+        "operationId": "get_project_privacy_api_projects__project_id__llm_privacy_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Privacy Api Projects  Project Id  Llm Privacy Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Privacy",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Update privacy mode and acknowledged providers for a project.",
+        "operationId": "put_project_privacy_api_projects__project_id__llm_privacy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Privacy Api Projects  Project Id  Llm Privacy Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Privacy",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/llm/routes": {
+      "get": {
+        "description": "Retrieve task purpose routing designations for a project.",
+        "operationId": "get_project_routes_api_projects__project_id__llm_routes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Routes Api Projects  Project Id  Llm Routes Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Routes",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Update task purpose routing designations for a project.",
+        "operationId": "put_project_routes_api_projects__project_id__llm_routes_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutRoutesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Routes Api Projects  Project Id  Llm Routes Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Routes",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/modules/{module_id}/contract-tests": {
+      "get": {
+        "operationId": "get_contract_tests_api_projects__project_id__modules__module_id__contract_tests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractTestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Contract Tests"
+      }
+    },
+    "/api/projects/{project_id}/modules/{module_id}/contract-tests/generate": {
+      "post": {
+        "operationId": "generate_contract_tests_api_projects__project_id__modules__module_id__contract_tests_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ContractTestGenRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractTestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Contract Tests"
+      }
+    },
+    "/api/projects/{project_id}/modules/{module_id}/preview-prompt": {
+      "get": {
+        "operationId": "preview_prompt_api_projects__project_id__modules__module_id__preview_prompt_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Attempt",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Level",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewPromptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Prompt"
+      }
+    },
+    "/api/projects/{project_id}/modules/{module_id}/slice/apply": {
+      "post": {
+        "operationId": "slice_apply_api_projects__project_id__modules__module_id__slice_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Module Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SliceApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SliceApplyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Slice Apply"
+      }
+    },
+    "/api/projects/{project_id}/modules/{module_id}/slice/propose": {
+      "post": {
+        "operationId": "slice_propose_api_projects__project_id__modules__module_id__slice_propose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SliceProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SliceProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Slice Propose"
+      }
+    },
+    "/api/projects/{project_id}/plan": {
+      "get": {
+        "operationId": "get_plan_api_projects__project_id__plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Plan"
+      }
+    },
+    "/api/projects/{project_id}/plan/approve": {
+      "post": {
+        "operationId": "post_plan_approve_api_projects__project_id__plan_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Post Plan Approve Api Projects  Project Id  Plan Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Plan Approve"
+      }
+    },
+    "/api/projects/{project_id}/plan/modules/{module_id}": {
+      "put": {
+        "operationId": "put_plan_module_api_projects__project_id__plan_modules__module_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModulePatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Put Plan Module Api Projects  Project Id  Plan Modules  Module Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Plan Module"
+      }
+    },
+    "/api/projects/{project_id}/proposals": {
+      "get": {
+        "operationId": "list_proposals_api_projects__project_id__proposals_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProposalView"
+                  },
+                  "title": "Response List Proposals Api Projects  Project Id  Proposals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Proposals"
+      }
+    },
+    "/api/projects/{project_id}/proposals/propose-archive": {
+      "post": {
+        "operationId": "propose_archive_api_projects__project_id__proposals_propose_archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeArchiveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProposalView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Propose Archive Api Projects  Project Id  Proposals Propose Archive Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Archive"
+      }
+    },
+    "/api/projects/{project_id}/proposals/{proposal_id}/approve": {
+      "post": {
+        "operationId": "approve_proposal_api_projects__project_id__proposals__proposal_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Proposal"
+      }
+    },
+    "/api/projects/{project_id}/proposals/{proposal_id}/reject": {
+      "post": {
+        "operationId": "reject_proposal_api_projects__project_id__proposals__proposal_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Proposal"
+      }
+    },
+    "/api/projects/{project_id}/slice/apply": {
+      "post": {
+        "operationId": "slice_apply_api_projects__project_id__slice_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "module_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Module Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SliceApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SliceApplyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Slice Apply"
+      }
+    },
+    "/api/techintel/components": {
+      "get": {
+        "description": "List tracked tech components from the database.",
+        "operationId": "get_components_api_techintel_components_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Get Components Api Techintel Components Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Components",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/lock": {
+      "get": {
+        "description": "Retrieve tech-lock document as JSON for a project or the core framework.",
+        "operationId": "get_lock_api_techintel_lock_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Lock Api Techintel Lock Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lock",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/maint": {
+      "post": {
+        "description": "Approve an update proposal and create a corresponding maintenance module.",
+        "operationId": "create_maint_module_endpoint_api_techintel_maint_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Maint Module Endpoint Api Techintel Maint Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Maint Module Endpoint",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/profiles": {
+      "get": {
+        "description": "List stored reputation and security dependency profiles, newest first.",
+        "operationId": "get_profiles_api_techintel_profiles_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Get Profiles Api Techintel Profiles Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Profiles",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/propose": {
+      "post": {
+        "description": "Evaluate a candidate dependency proposal and return the decision.",
+        "operationId": "propose_dependency_api_techintel_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Propose Dependency Api Techintel Propose Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Dependency",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/refresh": {
+      "post": {
+        "description": "Trigger a tech radar scan and return the resulting RadarReport.",
+        "operationId": "refresh_radar_api_techintel_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refresh Radar Api Techintel Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Radar",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/updates": {
+      "get": {
+        "description": "List version update proposals, newest first, for maintenance decision workflows.",
+        "operationId": "get_updates_api_techintel_updates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Get Updates Api Techintel Updates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Updates",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/vault": {
+      "get": {
+        "description": "List registered secret names and their masked values.",
+        "operationId": "list_secrets_api_vault_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Secrets Api Vault Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Secrets",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/api/vault/{name}": {
+      "delete": {
+        "description": "Remove a secret credential from the OS vault.",
+        "operationId": "delete_secret_api_vault__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Secret",
+        "tags": [
+          "vault"
+        ]
+      },
+      "put": {
+        "description": "Store or update a secret credential in the OS vault.",
+        "operationId": "put_secret_api_vault__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSecretRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Secret",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/api/webhooks/git-event": {
+      "post": {
+        "operationId": "handle_git_event_api_webhooks_git_event_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Handle Git Event"
+      }
+    },
+    "/api/workers/priority": {
+      "get": {
+        "description": "Return currently configured worker adapter priority.",
+        "operationId": "get_worker_priority_api_workers_priority_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Worker Priority Api Workers Priority Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Worker Priority",
+        "tags": [
+          "workers"
+        ]
+      },
+      "put": {
+        "description": "Validate, persist, and update active worker adapter priority.",
+        "operationId": "put_worker_priority_api_workers_priority_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutPriorityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Worker Priority Api Workers Priority Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Worker Priority",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/workers/probe": {
+      "get": {
+        "description": "Return probe results for all registered worker adapters. Never raises.",
+        "operationId": "get_worker_probes_api_workers_probe_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Worker Probes Api Workers Probe Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Worker Probes",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/ws-ticket": {
+      "post": {
+        "operationId": "issue_ws_ticket_api_ws_ticket_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Issue Ws Ticket Api Ws Ticket Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Issue Ws Ticket",
+        "tags": [
+          "system"
+        ]
+      }
+    }
+  }
+}

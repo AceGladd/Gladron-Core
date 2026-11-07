@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
 from app.core.enums import FailureClass, GateId, ModuleStatus, Severity
+from app.core.event_schema import AttemptStarted, emit
 from app.core.ladder import (
     AttemptSummary,
     consecutive_repeats,
@@ -27,7 +28,7 @@ from app.core.ladder import (
     should_halt,
 )
 from app.core.ports import BranchInfo, RunServices
-from app.core.types import Finding
+from app.core.types import Finding, FrozenModel
 from app.db import models_core
 from app.llm.forensic import ForensicLite, VerifiedForensic, classify_failure, forensic_lite
 from app.llm.prompts import CompiledPrompt, FixReport, Lesson
@@ -67,17 +68,16 @@ class FailPlan:
 def _emit_event(
     services: RunServices,
     project_id: str,
-    event_type: str,
-    payload: Mapping[str, object],
+    model: FrozenModel,
 ) -> None:
     """Helper to append an event to the transactional event log and publish it."""
     try:
         with services.session_factory() as session:
-            record = services.event_log.append(
+            record = emit(
+                services.event_log,
                 session,
                 project_id=project_id,
-                type=event_type,
-                payload=payload,
+                model=model,
             )
             session.commit()
             if hasattr(services.event_log, "publish"):
@@ -85,7 +85,7 @@ def _emit_event(
     except Exception as exc:
         logger.warning(
             "Failed to emit event %s for project %s: %s",
-            event_type,
+            type(model).__name__,
             project_id,
             exc,
         )
@@ -154,8 +154,8 @@ async def plan_after_failure(
             .one()
         )
 
-        already_failed = att.passed is False and att.finished_at is not None
-        if not already_failed:
+        already_counted = mod.code_attempts >= att.number
+        if not already_counted:
             session.query(models_core.Module).filter(
                 models_core.Module.id == module_id
             ).update(
@@ -513,14 +513,12 @@ async def plan_after_failure(
     _emit_event(
         services,
         project_id,
-        "attempt_started",
-        {
-            "module_id": module_id,
-            "attempt_id": next_attempt_id,
-            "attempt_number": next_attempt_number,
-            "ladder_level": level,
-            "prompt_tokens": prompt.tokens,
-        },
+        AttemptStarted(
+            module_id=module_id,
+            attempt_number=next_attempt_number,
+            ladder_level=level,
+            adapter=None,
+        ),
     )
 
     final_message = (

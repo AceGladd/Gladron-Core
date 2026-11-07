@@ -15,8 +15,10 @@ from typing import Literal
 
 from app.core.enums import ModuleKind, ModuleStatus, Severity
 from app.core.errors import ExecError, PolicyViolation
+from app.core.event_schema import DecisionRequired, ModuleStatusChanged, emit
 from app.core.ladder import policy_halt, tamper_streak
 from app.core.ports import BranchInfo, RunServices
+from app.core.types import FrozenModel
 from app.db import models_core
 from app.git.repo import GitError
 from app.notify.base import build_notification
@@ -59,17 +61,16 @@ class PassResult:
 def _emit_event(
     services: RunServices,
     project_id: str,
-    event_type: str,
-    payload: Mapping[str, object],
+    model: FrozenModel,
 ) -> None:
     """Helper to append an event to the transactional event log and publish it."""
     try:
         with services.session_factory() as session:
-            record = services.event_log.append(
+            record = emit(
+                services.event_log,
                 session,
                 project_id=project_id,
-                type=event_type,
-                payload=payload,
+                model=model,
             )
             session.commit()
             if hasattr(services.event_log, "publish"):
@@ -77,7 +78,7 @@ def _emit_event(
     except Exception as exc:
         logger.warning(
             "Failed to emit event %s for project %s: %s",
-            event_type,
+            type(model).__name__,
             project_id,
             exc,
         )
@@ -297,12 +298,11 @@ async def handle_pass(
         _emit_event(
             services,
             project_id,
-            "decision_required",
-            {
-                "module_id": module_id,
-                "reason": "base branch diverged; resolve manually",
-                "error": str(exc),
-            },
+            DecisionRequired(
+                kind="merge",
+                ref_id=module_id,
+                summary=f"base branch diverged; resolve manually: {exc}",
+            ),
         )
         raise ExecError(
             "base branch diverged; resolve manually",
@@ -483,12 +483,12 @@ async def handle_pass(
     _emit_event(
         services,
         project_id,
-        "module_status_changed",
-        {
-            "module_id": module_id,
-            "previous_status": "IN_PROGRESS",
-            "new_status": "PASSED",
-        },
+        ModuleStatusChanged(
+            module_id=module_id,
+            order_index=order_index,
+            status=ModuleStatus.PASSED.value,
+            code_attempts=mod.code_attempts if mod else 0,
+        ),
     )
 
     # 12. Next step transition decision
@@ -520,7 +520,7 @@ async def handle_pass(
     if has_halted:
         next_step: Literal["next_module", "await_approval", "final_regression"] = "await_approval"
     elif not remaining:
-        next_step = "final_regression"
+        next_step = "final_regression" if proj.auto_pilot else "await_approval"
     else:
         is_auto = (
             proj.auto_pilot

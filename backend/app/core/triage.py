@@ -26,6 +26,7 @@ from app.core.errors import (
     StaleStateError,
     ValidationFailure,
 )
+from app.core.event_schema import CommandEvent, ModuleStatusChanged, emit
 from app.core.ladder import resume_code_attempts
 from app.core.ports import RunServices
 from app.core.redactor import get_redactor
@@ -105,15 +106,15 @@ class Commander:
     ) -> None:
         """Append and publish a 'command' event before executing any state or data change."""
         with self._session() as session:
-            record = self._services.event_log.append(
+            record = emit(
+                self._services.event_log,
                 session,
-                project_id=project_id,
-                type="command",
-                payload={
-                    "name": name,
-                    "actor": actor.name,
-                    "args": dict(args),
-                },
+                project_id,
+                CommandEvent(
+                    name=name,
+                    actor=actor.name,
+                    args=dict(args),
+                ),
             )
         self._services.event_log.publish(record)
 
@@ -808,6 +809,17 @@ class Commander:
             s_dict["override_unacknowledged"] = True
             proj.settings_json = s_dict
 
+            emit(
+                self._services.event_log,
+                session,
+                project_id,
+                ModuleStatusChanged(
+                    module_id=mod_id,
+                    order_index=mod_order,
+                    status=ModuleStatus.PASSED.value,
+                    code_attempts=mod.code_attempts,
+                ),
+            )
             rec = self._services.event_log.append(
                 session,
                 project_id=project_id,

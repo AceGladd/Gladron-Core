@@ -16,6 +16,7 @@ from typing import Protocol
 
 from app.core.enums import ModuleStatus, RunState
 from app.core.errors import NotFoundError
+from app.core.event_schema import NotificationEvent, emit
 from app.core.ports import RunServices
 from app.db import models_core
 from app.git.webhook import GitEvent
@@ -359,6 +360,20 @@ async def reconcile_project(
                 actions.append("transitioned_to_verifying")
         else:
             note = "worker was interrupted by a restart; resume to re-dispatch the same attempt"
+            with services.session_factory() as session:
+                proj_row = (
+                    session.query(models_core.Project)
+                    .filter(models_core.Project.id == project_id)
+                    .first()
+                )
+                if proj_row and proj_row.settings_json:
+                    new_sj = dict(proj_row.settings_json)
+                    if "dispatch" in new_sj and isinstance(new_sj["dispatch"], dict):
+                        d_dict = dict(new_sj["dispatch"])
+                        d_dict.pop("handle", None)
+                        new_sj["dispatch"] = d_dict
+                        proj_row.settings_json = new_sj
+                    session.commit()
             services.fsm.transition(
                 project_id,
                 RunState.BLOCKED_INFRA,
@@ -371,16 +386,15 @@ async def reconcile_project(
     # Record and emit recovery event
     try:
         with services.session_factory() as session:
-            record = services.event_log.append(
+            record = emit(
+                services.event_log,
                 session,
                 project_id=project_id,
-                type="recovery",
-                payload={
-                    "previous_state": previous_state.value,
-                    "new_state": new_state.value if new_state is not None else None,
-                    "actions": list(actions),
-                    "note": note,
-                },
+                model=NotificationEvent(
+                    kind="recovery",
+                    title="Recovery Action",
+                    body=f"{note} ({', '.join(actions)})",
+                ),
             )
             session.commit()
             if hasattr(services.event_log, "publish"):

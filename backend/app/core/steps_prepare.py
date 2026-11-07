@@ -9,7 +9,7 @@ dispatch-ready TaskPackages.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,11 +17,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.enums import ModuleKind, ModuleStatus
+from app.core.event_schema import AttemptStarted, MapStatusEvent, PreflightResultEvent, emit
 from app.core.ladder import consecutive_repeats, next_ladder_level
 from app.core.ports import (
     BranchInfo,
     RunServices,
 )
+from app.core.types import FrozenModel
 from app.db import models_core
 from app.llm.preflight import PreflightReport
 from app.llm.prompts import CompiledPrompt, FixReport
@@ -125,17 +127,16 @@ def select_next_module(
 def _emit_event(
     services: RunServices,
     project_id: str,
-    event_type: str,
-    payload: Mapping[str, object],
+    model: FrozenModel,
 ) -> None:
-    """Helper to append an event to the transactional event log and publish it."""
+    """Helper to append a typed event to the transactional event log and publish it."""
     try:
         with services.session_factory() as session:
-            record = services.event_log.append(
+            record = emit(
+                services.event_log,
                 session,
                 project_id=project_id,
-                type=event_type,
-                payload=payload,
+                model=model,
             )
             session.commit()
             if hasattr(services.event_log, "publish"):
@@ -143,7 +144,7 @@ def _emit_event(
     except Exception as exc:
         logger.warning(
             "Failed to emit event %s for project %s: %s",
-            event_type,
+            type(model).__name__,
             project_id,
             exc,
         )
@@ -272,7 +273,16 @@ async def prepare_module(
             "message": str(exc),
         }
 
-    _emit_event(services, project_id, "map_status", map_payload)
+    _emit_event(
+        services,
+        project_id,
+        MapStatusEvent(
+            provider=str(map_payload.get("provider", "unknown")),
+            degraded=bool(map_payload.get("degraded", False)),
+            commit=str(map_payload.get("commit", branch.base_sha)),
+            message=str(map_payload.get("message", "")),
+        ),
+    )
 
     # Step 6: Memory mirror synchronization
     services.memory.refresh_mirror(project_id, selected_module_id)
@@ -409,20 +419,15 @@ async def prepare_module(
                 mod.status = ModuleStatus.READY
                 session.commit()
 
-        findings_data = [
-            getattr(f, "message", str(f))
-            for f in preflight.findings
-        ]
         _emit_event(
             services,
             project_id,
-            "preflight_result",
-            {
-                "module_id": selected_module_id,
-                "passed": False,
-                "findings": findings_data,
-                "checks_run": list(preflight.checks_run),
-            },
+            PreflightResultEvent(
+                module_id=selected_module_id,
+                passed=False,
+                findings_count=len(preflight.findings),
+                advisory_notes=list(preflight.advisory_notes),
+            ),
         )
         notif = build_notification(
             "decision_needed",
@@ -533,14 +538,12 @@ async def prepare_module(
     _emit_event(
         services,
         project_id,
-        "attempt_started",
-        {
-            "module_id": selected_module_id,
-            "attempt_id": actual_attempt_id,
-            "attempt_number": actual_attempt_num,
-            "ladder_level": ladder_level,
-            "prompt_tokens": prompt.tokens,
-        },
+        AttemptStarted(
+            module_id=selected_module_id,
+            attempt_number=actual_attempt_num,
+            ladder_level=ladder_level,
+            adapter=getattr(settings, "worker_adapter", None),
+        ),
     )
 
     return PrepareOutcome(

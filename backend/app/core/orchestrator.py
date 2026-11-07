@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import ClassVar, Final, Literal, Protocol
 
@@ -20,12 +20,14 @@ from sqlalchemy import func
 
 from app.core.enums import ModuleStatus, RunState
 from app.core.errors import ExecError, NotFoundError, PolicyViolation
+from app.core.event_schema import DecisionRequired, NotificationEvent, RunnerError, emit
 from app.core.ports import BranchInfo, RunServices
 from app.core.steps_fail import plan_after_failure
 from app.core.steps_prepare import prepare_module, select_next_module
 from app.core.steps_verify import handle_pass, run_verification
 from app.core.steps_work import WorkOutcome, run_work
 from app.core.triage import Commander, CommandResult
+from app.core.types import FrozenModel
 from app.db import models_core
 from app.db.models_ext import Event
 from app.git.repo import GitError
@@ -181,12 +183,9 @@ class ProjectRunner:
                     exc,
                 )
                 self._emit_event(
-                    "runner_error",
-                    {
-                        "project_id": self.project_id,
-                        "error": exc.__class__.__name__,
-                        "message": str(exc),
-                    },
+                    RunnerError(
+                        detail=f"{exc.__class__.__name__}: {exc}",
+                    )
                 )
                 self._record_internal_error_pause(exc.__class__.__name__)
                 try:
@@ -227,21 +226,26 @@ class ProjectRunner:
                 "Failed to record pause settings for %s: %s", self.project_id, exc
             )
 
-    def _emit_event(self, event_type: str, payload: Mapping[str, object]) -> None:
-        """Append and publish an event."""
+    def _emit_event(self, model: FrozenModel) -> None:
+        """Append and publish a typed event."""
         try:
             with self.services.session_factory() as session:
-                record = self.services.event_log.append(
+                record = emit(
+                    self.services.event_log,
                     session,
                     project_id=self.project_id,
-                    type=event_type,
-                    payload=payload,
+                    model=model,
                 )
                 session.commit()
                 if hasattr(self.services.event_log, "publish"):
                     self.services.event_log.publish(record)
         except Exception as exc:
-            logger.warning("Failed to emit event %s for %s: %s", event_type, self.project_id, exc)
+            logger.warning(
+                "Failed to emit event %s for %s: %s",
+                type(model).__name__,
+                self.project_id,
+                exc,
+            )
 
     async def _cancel_active_worker(self) -> None:
         """Cancel currently active worker execution and completion waiter."""
@@ -313,8 +317,11 @@ class ProjectRunner:
                 # Quota pause expired -> auto resume
                 target_state = RunState(prev_state_str) if prev_state_str else RunState.WORKING
                 self._emit_event(
-                    "auto_resume",
-                    {"project_id": self.project_id, "to_state": target_state.value},
+                    NotificationEvent(
+                        kind="auto_resume",
+                        title="Auto Resume",
+                        body=f"Project auto-resumed to {target_state.value}",
+                    )
                 )
                 cur_st, cur_ver = self.services.fsm.get_state(self.project_id)
                 if cur_st == RunState.PAUSED:
@@ -492,8 +499,11 @@ class ProjectRunner:
 
             if any(m.status == ModuleStatus.DIRTY for m in mods):
                 self._emit_event(
-                    "dependency_blocked",
-                    {"reason": "project contains DIRTY dependencies"},
+                    DecisionRequired(
+                        kind="dependency",
+                        ref_id=None,
+                        summary="project contains DIRTY dependencies",
+                    )
                 )
                 self.services.fsm.transition(
                     self.project_id,
@@ -575,7 +585,7 @@ class ProjectRunner:
     async def _handle_dispatched(self) -> None:
         """Dispatch task to worker and track completion or transition to WORKING."""
         module_id, branch, task, attempt_id, attempt_num = self._ensure_context()
-        wait_only = self._get_crash_recovery_handle()
+        wait_only = None
 
         async def _on_dispatched(adapter: str, handle: DispatchHandle) -> None:
             self._active_handle = handle
@@ -684,7 +694,12 @@ class ProjectRunner:
                         "resume_at": resume_at_iso,
                         "previous_state": st.value,
                     }
+                    if isinstance(sj.get("dispatch"), dict):
+                        disp = dict(sj["dispatch"])
+                        disp.pop("handle", None)
+                        sj["dispatch"] = disp
                     proj.settings_json = sj
+                    proj.resume_state = RunState.DISPATCHED
                     session.commit()
 
             self.services.fsm.transition(

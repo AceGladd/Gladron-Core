@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,8 +21,9 @@ from app.core.config import PolicyConfig, Settings
 from app.core.enums import FailureClass, GateId, GateStatus, Severity
 from app.core.errors import NotFoundError
 from app.core.event_log import EventLog, EventRecord
+from app.core.event_schema import GateFinished, GateStarted, VerificationFinished, emit
 from app.core.ids import new_id
-from app.core.types import Finding, make_fingerprint
+from app.core.types import Finding, FrozenModel, make_fingerprint
 from app.db.models_core import Attempt, GateResult, Module
 from app.git.repo import GitRepo
 from app.git.worktree import RepoOps
@@ -123,25 +124,24 @@ class Verifier:
 
     def _emit_event(
         self,
-        event_type: str,
-        payload: Mapping[str, object],
+        model: FrozenModel,
         project_id: str,
     ) -> None:
         if self.event_log is None:
             return
         try:
             with self.session_factory() as session:
-                record = self.event_log.append(
+                record = emit(
+                    self.event_log,
                     session,
                     project_id=project_id,
-                    type=event_type,
-                    payload=payload,
+                    model=model,
                 )
                 session.commit()
                 if self.publish is not None:
                     self.publish(record)
         except Exception as exc:
-            logger.warning("Failed to emit event %s: %s", event_type, exc)
+            logger.warning("Failed to emit event %s: %s", type(model).__name__, exc)
 
     async def verify(self, request: VerifyRequest) -> VerificationOutcome:
         """Run full verification pipeline on a detached worktree for the requested commit."""
@@ -274,12 +274,7 @@ class Verifier:
                 )
 
                 self._emit_event(
-                    "gate_started",
-                    {
-                        "gate": gate.id.value,
-                        "module_id": request.module_id,
-                        "attempt_id": request.attempt_id,
-                    },
+                    GateStarted(gate=gate.id.value),
                     request.project_id,
                 )
 
@@ -353,15 +348,12 @@ class Verifier:
                 outcomes.append(outcome)
 
                 self._emit_event(
-                    "gate_finished",
-                    {
-                        "gate": outcome.gate.value,
-                        "status": outcome.status.value,
-                        "finding_count": len(outcome.findings),
-                        "duration_ms": outcome.duration_ms,
-                        "module_id": request.module_id,
-                        "attempt_id": request.attempt_id,
-                    },
+                    GateFinished(
+                        gate=outcome.gate.value,
+                        status=outcome.status.value,
+                        findings_count=len(outcome.findings),
+                        duration_ms=outcome.duration_ms,
+                    ),
                     request.project_id,
                 )
 
@@ -406,15 +398,16 @@ class Verifier:
                 session.commit()
 
             # Emit verification_finished event
+            degraded_gates = [
+                o.gate.value for o in combined_outcomes if o.status == GateStatus.SKIPPED_DEGRADED
+            ]
             self._emit_event(
-                "verification_finished",
-                {
-                    "passed": verification_outcome.passed,
-                    "fingerprint": verification_outcome.fingerprint,
-                    "duration_ms": verification_outcome.duration_ms,
-                    "module_id": request.module_id,
-                    "attempt_id": request.attempt_id,
-                },
+                VerificationFinished(
+                    attempt_id=request.attempt_id,
+                    passed=verification_outcome.passed,
+                    fingerprint=verification_outcome.fingerprint,
+                    degraded_gates=degraded_gates,
+                ),
                 request.project_id,
             )
 

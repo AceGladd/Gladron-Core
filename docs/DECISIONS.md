@@ -31,6 +31,13 @@ Decision: We record the verified Tailwind v4 Vite setup as of 2026-11-08 per off
 Alternatives: PostCSS-only Tailwind integration or Tailwind v3 configuration files (rejected: Tailwind v4 official standard uses the dedicated Vite plugin).
 Consequences: Fast native Vite bundling with zero legacy configuration files.
 
+## D-011 Monaco Editor local loading and worker bundling with Vite
+Context: Rule U4 mandates zero CDN requests for sensitive source code and verification artifacts in Monaco Editor.
+Decision: We bundle `monaco-editor` locally and configure `@monaco-editor/react` via `loader.config({ monaco })`. Workers are bundled directly using Vite's native Web Worker support (`?worker` syntax) for `editor.worker`, `json.worker`, `css.worker`, `html.worker`, and `ts.worker` per Monaco Editor ESM integration guidelines (`https://github.com/microsoft/monaco-editor/blob/main/docs/integrate-esm.md#using-vite`) and Vite worker documentation (`https://vite.dev/guide/features.html#web-workers`). `self.MonacoEnvironment.getWorker` dynamically instantiates the appropriate worker without network requests or external CDN dependencies.
+Alternatives: Rely on default CDN unpkg/jsdelivr assets in `@monaco-editor/loader` (rejected: violates offline rule and U4 network isolation).
+Consequences: Self-contained, offline-capable code and diff editing with full syntax highlighting and language worker support.
+
+
 
 
 

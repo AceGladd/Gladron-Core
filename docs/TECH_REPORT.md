@@ -47,6 +47,7 @@ Generated at: `2026-10-28T19:21:47Z`
 | `react` | npm-package | `19.3.1` | `19.3.1` | `CURRENT` | MIT | 2026-10-14 | pinned by policy |
 | `react-dom` | npm-package | `19.3.1` | `19.3.1` | `CURRENT` | MIT | 2026-10-14 | pinned by policy |
 | `typescript` | npm-package | `7.0.2` | `7.0.2` | `CURRENT` | Apache-2.0 | 2026-07-08 | pinned by policy (1 newer rejected) |
+| `@typescript/typescript6` | npm-package | `6.0.2` | `6.0.2` | `CURRENT` | Apache-2.0 | 2026-07-06 | pinned by policy |
 | `vite` | npm-package | `8.3.4` | `8.3.5` | `BEHIND_PATCH` | MIT | 2026-10-08 | pinned by policy (1 newer rejected) |
 | `tailwindcss` | npm-package | `4.3.3` | `4.3.3` | `CURRENT` | MIT | 2026-07-16 | pinned by policy |
 | `zustand` | npm-package | `5.0.15` | `5.0.16` | `BEHIND_PATCH` | MIT | 2026-08-13 | pinned by policy (1 newer rejected) |
@@ -58,6 +59,20 @@ Generated at: `2026-10-28T19:21:47Z`
 | `@playwright/test` | npm-package | `1.64.1` | `1.64.1` | `CURRENT` | Apache-2.0 | 2026-10-14 | pinned by policy (1 newer rejected) |
 | `eslint` | npm-package | `10.12.0` | `10.13.0` | `BEHIND_MINOR` | MIT | 2026-10-02 | pinned by policy (1 newer rejected) |
 | `@cyclonedx/cyclonedx-npm` | npm-package | `6.0.1` | `6.0.1` | `CURRENT` | Apache-2.0 | 2026-08-11 | pinned by policy |
+| `@vitejs/plugin-react` | npm-package | `6.1.2` | `6.2.1` | `BEHIND_MINOR` | MIT | 2026-10-05 | pinned by policy (2 newer rejected) |
+| `@types/react` | npm-package | `19.3.0` | `19.3.0` | `CURRENT` | MIT | 2026-09-09 | pinned by policy |
+| `@types/react-dom` | npm-package | `19.3.0` | `19.3.0` | `CURRENT` | MIT | 2026-09-09 | pinned by policy |
+| `@types/node` | npm-package | `26.6.5` | `26.6.6` | `BEHIND_PATCH` | MIT | 2026-10-09 | pinned by policy (1 newer rejected) |
+| `typescript-eslint` | npm-package | `8.72.0` | `8.72.1` | `BEHIND_PATCH` | MIT | 2026-10-19 | pinned by policy (29 newer rejected) |
+| `eslint-plugin-react-hooks` | npm-package | `7.1.1` | `7.1.1` | `CURRENT` | MIT | 2026-04-17 | pinned by policy |
+| `eslint-plugin-jsx-a11y` | npm-package | `6.10.2` | `6.10.2` | `CURRENT` | MIT | 2024-10-26 | pinned by policy |
+| `jsdom` | npm-package | `30.1.3` | `31.0.0` | `BEHIND_MAJOR` | MIT | 2026-10-15 | pinned by policy (1 newer rejected) |
+| `@testing-library/react` | npm-package | `16.3.3` | `16.3.3` | `CURRENT` | MIT | 2026-08-27 | pinned by policy |
+| `@testing-library/user-event` | npm-package | `14.6.8` | `14.6.8` | `CURRENT` | MIT | 2026-10-13 | pinned by policy |
+| `@testing-library/jest-dom` | npm-package | `7.0.1` | `7.0.1` | `CURRENT` | MIT | 2026-08-09 | pinned by policy |
+| `autoprefixer` | npm-package | `10.6.1` | `10.6.2` | `BEHIND_PATCH` | MIT | 2026-09-15 | pinned by policy (1 newer rejected) |
+| `postcss` | npm-package | `8.5.31` | `8.5.32` | `BEHIND_PATCH` | MIT | 2026-10-18 | pinned by policy (1 newer rejected) |
+| `@tailwindcss/vite` | npm-package | `4.3.3` | `4.3.5` | `BEHIND_PATCH` | MIT | 2026-07-16 | pinned by policy (2 newer rejected) |
 | `python` | runtime | `3.15.2` | `3.15.2` | `CURRENT` | PSF-2.0 | 2026-10-25 | supported runtime cycle 3.15 |
 | `node` | runtime | `26.13.0` | `26.13.0` | `CURRENT` | MIT | 2026-10-28 | supported runtime cycle 26 |
 | `gitleaks` | tool | `v8.30.1` | `v8.30.1` | `CURRENT` | - | 2026-03-21 | pinned by policy |
@@ -233,6 +248,57 @@ Generated at: `2026-10-28T19:21:47Z`
 
 ### `eslint`
 - **`10.13.0`**: released 12 days ago (< 14)
+
+### `@vitejs/plugin-react`
+- **`6.2.1`**: released 6 days ago (< 14)
+- **`6.2.0`**: released 6 days ago (< 14)
+
+### `@types/node`
+- **`26.6.6`**: released 10 days ago (< 14)
+
+### `typescript-eslint`
+- **`8.72.2-alpha.11`**: pre-release
+- **`8.72.2-alpha.10`**: pre-release
+- **`8.72.2-alpha.9`**: pre-release
+- **`8.72.2-alpha.8`**: pre-release
+- **`8.72.2-alpha.7`**: pre-release
+- **`8.72.2-alpha.6`**: pre-release
+- **`8.72.2-alpha.5`**: pre-release
+- **`8.72.2-alpha.4`**: pre-release
+- **`8.72.2-alpha.3`**: pre-release
+- **`8.72.2-alpha.2`**: pre-release
+- **`8.72.2-alpha.1`**: pre-release
+- **`8.72.2-alpha.0`**: pre-release
+- **`8.72.1`**: released 12 days ago (< 14)
+- **`8.72.1-alpha.15`**: pre-release
+- **`8.72.1-alpha.14`**: pre-release
+- **`8.72.1-alpha.13`**: pre-release
+- **`8.72.1-alpha.12`**: pre-release
+- **`8.72.1-alpha.11`**: pre-release
+- **`8.72.1-alpha.10`**: pre-release
+- **`8.72.1-alpha.9`**: pre-release
+- **`8.72.1-alpha.8`**: pre-release
+- **`8.72.1-alpha.7`**: pre-release
+- **`8.72.1-alpha.6`**: pre-release
+- **`8.72.1-alpha.5`**: pre-release
+- **`8.72.1-alpha.4`**: pre-release
+- **`8.72.1-alpha.3`**: pre-release
+- **`8.72.1-alpha.2`**: pre-release
+- **`8.72.1-alpha.1`**: pre-release
+- **`8.72.1-alpha.0`**: pre-release
+
+### `jsdom`
+- **`31.0.0`**: released 2 days ago (< 14)
+
+### `autoprefixer`
+- **`10.6.2`**: released 12 days ago (< 14)
+
+### `postcss`
+- **`8.5.32`**: released 12 days ago (< 14)
+
+### `@tailwindcss/vite`
+- **`4.3.5`**: released 1 days ago (< 14)
+- **`4.3.4`**: released 5 days ago (< 14)
 
 ### `git-for-windows`
 - **`v2.56.0.windows.4`**: released 2 days ago (< 14)

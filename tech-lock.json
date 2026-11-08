@@ -1970,6 +1970,37 @@
       "adr": null
     },
     {
+      "id": "@typescript/typescript6",
+      "kind": "npm-package",
+      "pinned": "6.0.2",
+      "pinned_released_at": "2026-07-06T18:06:47Z",
+      "latest_stable": "6.0.2",
+      "latest_released_at": "2026-07-06T18:06:47Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@typescript%2Ftypescript6",
+          "retrieved_at": "2026-11-08T11:35:45Z",
+          "sha256": "463e19d2d831c5e094e5a15e17d34d788b0c51bd01552306eba5d0e2f2f64509"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:35:45Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
       "id": "vite",
       "kind": "npm-package",
       "pinned": "8.3.4",
@@ -2375,6 +2406,595 @@
         {
           "url": "https://api.osv.dev/v1/query",
           "retrieved_at": "2026-10-28T19:24:20Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@vitejs/plugin-react",
+      "kind": "npm-package",
+      "pinned": "6.1.2",
+      "pinned_released_at": "2026-10-05T10:08:27Z",
+      "latest_stable": "6.2.1",
+      "latest_released_at": "2026-11-02T09:18:16Z",
+      "status": "BEHIND_MINOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "6.2.1",
+          "reason": "released 6 days ago (< 14)"
+        },
+        {
+          "version": "6.2.0",
+          "reason": "released 6 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@vitejs%2Fplugin-react",
+          "retrieved_at": "2026-11-08T11:10:21Z",
+          "sha256": "93f6746efa93b0779bc0a4459932be1e80a606623e7973690ce6c4473a6742e8"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:23Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@types/react",
+      "kind": "npm-package",
+      "pinned": "19.3.0",
+      "pinned_released_at": "2026-09-09T18:08:49Z",
+      "latest_stable": "19.3.0",
+      "latest_released_at": "2026-09-09T18:08:49Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@types%2Freact",
+          "retrieved_at": "2026-11-08T11:10:23Z",
+          "sha256": "fa6601ce3bd3ef9a01c1a0ac9cc3f332dfb8c2c1129fe292fd74459ec275784f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:23Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@types/react-dom",
+      "kind": "npm-package",
+      "pinned": "19.3.0",
+      "pinned_released_at": "2026-09-09T18:07:51Z",
+      "latest_stable": "19.3.0",
+      "latest_released_at": "2026-09-09T18:07:51Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@types%2Freact-dom",
+          "retrieved_at": "2026-11-08T11:10:23Z",
+          "sha256": "8a72e8b6bbaaed672a276acc45e10400f73d9aefb2769c1d32a8b9051a7e3c0e"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:24Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@types/node",
+      "kind": "npm-package",
+      "pinned": "26.6.5",
+      "pinned_released_at": "2026-10-09T18:46:47Z",
+      "latest_stable": "26.6.6",
+      "latest_released_at": "2026-10-28T18:36:36Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "26.6.6",
+          "reason": "released 10 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@types%2Fnode",
+          "retrieved_at": "2026-11-08T11:10:24Z",
+          "sha256": "5ae26f5df775df3faccd44a5e97093e8b5633be610c6b0282b19392b13682494"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:25Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "typescript-eslint",
+      "kind": "npm-package",
+      "pinned": "8.72.0",
+      "pinned_released_at": "2026-10-19T17:08:09Z",
+      "latest_stable": "8.72.1",
+      "latest_released_at": "2026-10-26T17:09:43Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "8.72.2-alpha.11",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.10",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.9",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.8",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.7",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.6",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.5",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.4",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.3",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.2",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.1",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.2-alpha.0",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1",
+          "reason": "released 12 days ago (< 14)"
+        },
+        {
+          "version": "8.72.1-alpha.15",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.14",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.13",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.12",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.11",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.10",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.9",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.8",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.7",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.6",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.5",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.4",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.3",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.2",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.1",
+          "reason": "pre-release"
+        },
+        {
+          "version": "8.72.1-alpha.0",
+          "reason": "pre-release"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/typescript-eslint",
+          "retrieved_at": "2026-11-08T11:10:25Z",
+          "sha256": "979510270c2245f21bf4ca3c3cee449e51cd54f6ac4f88f03333ae50b31ce931"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:25Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "eslint-plugin-react-hooks",
+      "kind": "npm-package",
+      "pinned": "7.1.1",
+      "pinned_released_at": "2026-04-17T18:03:19Z",
+      "latest_stable": "7.1.1",
+      "latest_released_at": "2026-04-17T18:03:19Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/eslint-plugin-react-hooks",
+          "retrieved_at": "2026-11-08T11:10:26Z",
+          "sha256": "eca3060863c0dc7a540d96fb67c385d2647306b3dbf7e6c6037046d120952516"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:26Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "eslint-plugin-jsx-a11y",
+      "kind": "npm-package",
+      "pinned": "6.10.2",
+      "pinned_released_at": "2024-10-26T04:45:18Z",
+      "latest_stable": "6.10.2",
+      "latest_released_at": "2024-10-26T04:45:18Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/eslint-plugin-jsx-a11y",
+          "retrieved_at": "2026-11-08T11:10:26Z",
+          "sha256": "76697948c9693323db1a27e73c45675b0660ea0cbd67c769f824ff410b70b20a"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:27Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "jsdom",
+      "kind": "npm-package",
+      "pinned": "30.1.3",
+      "pinned_released_at": "2026-10-15T09:24:38Z",
+      "latest_stable": "31.0.0",
+      "latest_released_at": "2026-11-05T12:15:08Z",
+      "status": "BEHIND_MAJOR",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "31.0.0",
+          "reason": "released 2 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/jsdom",
+          "retrieved_at": "2026-11-08T11:10:27Z",
+          "sha256": "cb4e5cc324bf28f43d626433f447105533713c2ca6c27114f7362cde77a831d9"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:27Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@testing-library/react",
+      "kind": "npm-package",
+      "pinned": "16.3.3",
+      "pinned_released_at": "2026-08-27T17:41:18Z",
+      "latest_stable": "16.3.3",
+      "latest_released_at": "2026-08-27T17:41:18Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@testing-library%2Freact",
+          "retrieved_at": "2026-11-08T11:10:27Z",
+          "sha256": "3ed8c1478fbea0a6f07f9995595a86e848238f3868f02fff04faf4f7aef2592f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:27Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@testing-library/user-event",
+      "kind": "npm-package",
+      "pinned": "14.6.8",
+      "pinned_released_at": "2026-10-13T06:41:22Z",
+      "latest_stable": "14.6.8",
+      "latest_released_at": "2026-10-13T06:41:22Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@testing-library%2Fuser-event",
+          "retrieved_at": "2026-11-08T11:10:28Z",
+          "sha256": "c13076e18fb5b981e6c9594ad72130e5b2a089961a891fa7a13ec9fdcbaaf51f"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:28Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@testing-library/jest-dom",
+      "kind": "npm-package",
+      "pinned": "7.0.1",
+      "pinned_released_at": "2026-08-09T23:44:33Z",
+      "latest_stable": "7.0.1",
+      "latest_released_at": "2026-08-09T23:44:33Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@testing-library%2Fjest-dom",
+          "retrieved_at": "2026-11-08T11:10:28Z",
+          "sha256": "a15bf8b1246a448908d76ddd23357eb3e3a9f8442eeaaa5153d2499d55f6fb23"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:28Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "autoprefixer",
+      "kind": "npm-package",
+      "pinned": "10.6.1",
+      "pinned_released_at": "2026-09-15T13:48:16Z",
+      "latest_stable": "10.6.2",
+      "latest_released_at": "2026-10-26T21:34:23Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "10.6.2",
+          "reason": "released 12 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/autoprefixer",
+          "retrieved_at": "2026-11-08T11:10:28Z",
+          "sha256": "5b014324fd506e6624d1748ebe7cd89aac937a18995b646bfb2ed0a4db2fbe19"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:29Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "postcss",
+      "kind": "npm-package",
+      "pinned": "8.5.31",
+      "pinned_released_at": "2026-10-18T19:39:43Z",
+      "latest_stable": "8.5.32",
+      "latest_released_at": "2026-10-26T20:36:42Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "8.5.32",
+          "reason": "released 12 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/postcss",
+          "retrieved_at": "2026-11-08T11:10:29Z",
+          "sha256": "28e63937ff0af489c044e44408d4dbf955833632202c03eec970beb0a0998e88"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:29Z",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      ],
+      "decision": "pinned by policy",
+      "adr": null
+    },
+    {
+      "id": "@tailwindcss/vite",
+      "kind": "npm-package",
+      "pinned": "4.3.3",
+      "pinned_released_at": "2026-07-16T12:04:06Z",
+      "latest_stable": "4.3.5",
+      "latest_released_at": "2026-11-06T15:16:27Z",
+      "status": "BEHIND_PATCH",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [
+        {
+          "version": "4.3.5",
+          "reason": "released 1 days ago (< 14)"
+        },
+        {
+          "version": "4.3.4",
+          "reason": "released 5 days ago (< 14)"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/@tailwindcss%2Fvite",
+          "retrieved_at": "2026-11-08T11:10:29Z",
+          "sha256": "9934350c350439b5d1f0d3616e3b3d7d6a3587163d16bb14fa1127e05acdbe95"
+        },
+        {
+          "url": "https://api.osv.dev/v1/query",
+          "retrieved_at": "2026-11-08T11:10:30Z",
           "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
         }
       ],

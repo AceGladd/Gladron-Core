@@ -1,0 +1,782 @@
+/**
+ * Typed endpoint bindings wrapping all Gladron Core backend endpoints.
+ * Each method documents its OpenAPI path template in a one-line comment.
+ */
+
+import { request } from "./client";
+import {
+  isBudgetStatus,
+  isCommandResult,
+  isPlanResponse,
+  isRunStateResponse,
+  type AdrDetail,
+  type AdrDoc,
+  type ApproveProposalRequest,
+  type ArrActionRequest,
+  type ArrView,
+  type AttemptView,
+  type BrainFileResponse,
+  type BrainTreeResponse,
+  type BudgetStatus,
+  type CommandResult,
+  type ContextResponse,
+  type ContractTestGenRequest,
+  type ContractTestsResponse,
+  type CreateArrRequest,
+  type CreateProjectRequest,
+  type CreateRuleRequest,
+  type DecomposeResponse,
+  type ExplainRequestBody,
+  type GateResultView,
+  type HaltReportResponse,
+  type InceptionAnswerRequest,
+  type InceptionResultResponse,
+  type InceptionStartRequest,
+  type InceptionStatusResponse,
+  type MaintRequestBody,
+  type ModuleDiffResponse,
+  type ModulePatchRequest,
+  type PathRequestBody,
+  type PlanModuleSummary,
+  type PlanResponse,
+  type PreviewPromptResponse,
+  type PrivacyConfig,
+  type ProbeResult,
+  type ProjectItemResponse,
+  type ProposalKind,
+  type ProposalStatus,
+  type ProposalView,
+  type ProposeArchiveRequest,
+  type ProposeRequestBody,
+  type PutPriorityRequest,
+  type PutRoutesRequest,
+  type PutSecretRequest,
+  type QueryRequestBody,
+  type QueryResult,
+  type RefreshModelsRequest,
+  type RefreshRequestBody,
+  type RejectProposalRequest,
+  type RouteEntry,
+  type Rule,
+  type RulesResponse,
+  type RunStateResponse,
+  type SliceApplyRequest,
+  type SliceApplyResponse,
+  type SliceProposalResponse,
+  type SliceProposeRequest,
+  type TestLLMRequest,
+} from "./types";
+
+// ============================================================================
+// Health
+// ============================================================================
+
+export const health = {
+  // GET /api/health
+  async check(): Promise<{ status: string }> {
+    return request<{ status: string }>("GET", "/api/health");
+  },
+};
+
+// ============================================================================
+// WebSocket Ticket
+// ============================================================================
+
+async function issueWsTicket(): Promise<{ ticket: string }> {
+  // POST /api/ws-ticket
+  return request<{ ticket: string }>("POST", "/api/ws-ticket");
+}
+
+export const wsTicket = Object.assign(issueWsTicket, {
+  // POST /api/ws-ticket
+  create: issueWsTicket,
+});
+
+// ============================================================================
+// Projects
+// ============================================================================
+
+export const projects = {
+  // GET /api/projects
+  async list(): Promise<ProjectItemResponse[]> {
+    return request<ProjectItemResponse[]>("GET", "/api/projects");
+  },
+
+  // POST /api/projects
+  async create(body: CreateProjectRequest): Promise<ProjectItemResponse> {
+    return request<ProjectItemResponse>("POST", "/api/projects", { body });
+  },
+
+  // GET /api/projects/{pid}/state
+  async state(pid: string): Promise<RunStateResponse> {
+    return request<RunStateResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/state`,
+      { guard: isRunStateResponse },
+    );
+  },
+
+  // GET /api/projects/{pid}/events
+  async events(
+    pid: string,
+    sinceSeq?: number,
+    limit?: number,
+  ): Promise<unknown[]> {
+    return request<unknown[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/events`,
+      { query: { since_seq: sinceSeq, limit } },
+    );
+  },
+
+  // GET /api/projects/{pid}/modules/{mid}/diff
+  async diff(pid: string, mid: string): Promise<ModuleDiffResponse> {
+    return request<ModuleDiffResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/modules/${encodeURIComponent(mid)}/diff`,
+    );
+  },
+
+  // GET /api/projects/{pid}/halt-report
+  async haltReport(pid: string): Promise<HaltReportResponse> {
+    return request<HaltReportResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/halt-report`,
+    );
+  },
+};
+
+// ============================================================================
+// Control
+// ============================================================================
+
+export const control = {
+  // POST /api/projects/{pid}/control/{command}
+  async send(
+    projectId: string,
+    command: string,
+    body?: Record<string, unknown>,
+  ): Promise<CommandResult> {
+    return request<CommandResult>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/control/${encodeURIComponent(command)}`,
+      { body, guard: isCommandResult },
+    );
+  },
+};
+
+// ============================================================================
+// Planning
+// ============================================================================
+
+export const planning = {
+  // POST /api/projects/{project_id}/inception/start
+  async startInception(
+    projectId: string,
+    body: InceptionStartRequest,
+  ): Promise<InceptionResultResponse> {
+    return request<InceptionResultResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/inception/start`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/inception/status
+  async inceptionStatus(projectId: string): Promise<InceptionStatusResponse> {
+    return request<InceptionStatusResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/inception/status`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/inception/answer
+  async answerInception(
+    projectId: string,
+    body: InceptionAnswerRequest,
+  ): Promise<InceptionStatusResponse> {
+    return request<InceptionStatusResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/inception/answer`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/decompose
+  async decompose(projectId: string): Promise<DecomposeResponse> {
+    return request<DecomposeResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/decompose`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/plan
+  async getPlan(projectId: string): Promise<PlanResponse> {
+    return request<PlanResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/plan`,
+      { guard: isPlanResponse },
+    );
+  },
+
+  // PUT /api/projects/{project_id}/plan/modules/{module_id}
+  async putModule(
+    projectId: string,
+    moduleId: string,
+    body: ModulePatchRequest,
+  ): Promise<PlanModuleSummary> {
+    return request<PlanModuleSummary>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/plan/modules/${encodeURIComponent(moduleId)}`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/plan/approve
+  async approvePlan(projectId: string): Promise<{ ok: boolean; status: string }> {
+    return request<{ ok: boolean; status: string }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/plan/approve`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/arrs
+  async listArrs(projectId: string, status?: string): Promise<ArrView[]> {
+    return request<ArrView[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/arrs`,
+      { query: { status } },
+    );
+  },
+
+  // POST /api/projects/{project_id}/arrs
+  async createArr(projectId: string, body: CreateArrRequest): Promise<ArrView> {
+    return request<ArrView>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/arrs`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/arrs/{arr_id}/approve
+  async approveArr(
+    projectId: string,
+    arrId: string,
+    body?: ArrActionRequest,
+  ): Promise<ArrView> {
+    return request<ArrView>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/arrs/${encodeURIComponent(arrId)}/approve`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/arrs/{arr_id}/reject
+  async rejectArr(
+    projectId: string,
+    arrId: string,
+    body?: ArrActionRequest,
+  ): Promise<ArrView> {
+    return request<ArrView>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/arrs/${encodeURIComponent(arrId)}/reject`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/modules/{module_id}/slice/propose
+  async proposeSlice(
+    projectId: string,
+    moduleId: string,
+    body: SliceProposeRequest,
+  ): Promise<SliceProposalResponse> {
+    return request<SliceProposalResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/slice/propose`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/modules/{module_id}/slice/apply
+  async applySlice(
+    projectId: string,
+    moduleId: string,
+    body: SliceApplyRequest,
+  ): Promise<SliceApplyResponse> {
+    return request<SliceApplyResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/slice/apply`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/modules/{module_id}/preview-prompt
+  async previewPrompt(
+    projectId: string,
+    moduleId: string,
+    attempt?: number,
+    level?: number,
+  ): Promise<PreviewPromptResponse> {
+    return request<PreviewPromptResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/preview-prompt`,
+      { query: { attempt, level } },
+    );
+  },
+
+  // GET /api/projects/{project_id}/modules/{module_id}/contract-tests
+  async contractTests(
+    projectId: string,
+    moduleId: string,
+  ): Promise<ContractTestsResponse> {
+    return request<ContractTestsResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/contract-tests`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/modules/{module_id}/contract-tests/generate
+  async generateContractTests(
+    projectId: string,
+    moduleId: string,
+    body?: ContractTestGenRequest,
+  ): Promise<ContractTestsResponse> {
+    return request<ContractTestsResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/contract-tests/generate`,
+      { body },
+    );
+  },
+};
+
+// ============================================================================
+// Memory & Brain
+// ============================================================================
+
+export const memory = {
+  // GET /api/projects/{project_id}/brain/tree
+  async brainTree(projectId: string): Promise<BrainTreeResponse> {
+    return request<BrainTreeResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/tree`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/brain/file
+  async brainFile(projectId: string, path: string): Promise<BrainFileResponse> {
+    return request<BrainFileResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/file`,
+      { query: { path } },
+    );
+  },
+
+  // GET /api/projects/{project_id}/proposals
+  async listProposals(
+    projectId: string,
+    status?: ProposalStatus,
+    kind?: ProposalKind,
+  ): Promise<ProposalView[]> {
+    return request<ProposalView[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/proposals`,
+      { query: { status, kind } },
+    );
+  },
+
+  // POST /api/projects/{project_id}/proposals/{proposal_id}/approve
+  async approveProposal(
+    projectId: string,
+    proposalId: string,
+    body?: ApproveProposalRequest,
+  ): Promise<ProposalView> {
+    return request<ProposalView>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/approve`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/proposals/{proposal_id}/reject
+  async rejectProposal(
+    projectId: string,
+    proposalId: string,
+    body?: RejectProposalRequest,
+  ): Promise<ProposalView> {
+    return request<ProposalView>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/reject`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/brain/rules
+  async rules(projectId: string): Promise<RulesResponse> {
+    return request<RulesResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/rules`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/brain/rules
+  async createRule(projectId: string, body: CreateRuleRequest): Promise<Rule> {
+    return request<Rule>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/rules`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/proposals/propose-archive
+  async corrections(
+    projectId: string,
+    body: ProposeArchiveRequest,
+  ): Promise<{ count?: number }> {
+    return request<{ count?: number }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/propose-archive`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/adrs
+  async adrs(projectId: string, status?: string): Promise<AdrDoc[]> {
+    return request<AdrDoc[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/adrs`,
+      { query: { status } },
+    );
+  },
+
+  // GET /api/projects/{project_id}/adrs/{adr_key}
+  async adr(projectId: string, adrKey: string): Promise<AdrDetail> {
+    return request<AdrDetail>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/adrs/${encodeURIComponent(adrKey)}`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/adrs/{adr_key}/accept
+  async acceptAdr(projectId: string, adrKey: string): Promise<AdrDetail> {
+    return request<AdrDetail>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/adrs/${encodeURIComponent(adrKey)}/accept`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/adrs/{adr_key}/reject
+  async rejectAdr(projectId: string, adrKey: string): Promise<AdrDetail> {
+    return request<AdrDetail>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/adrs/${encodeURIComponent(adrKey)}/reject`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/context
+  async context(
+    projectId: string,
+    moduleId?: string,
+    purpose?: string,
+    budgetTokens?: number,
+  ): Promise<ContextResponse> {
+    return request<ContextResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/context`,
+      { query: { module_id: moduleId, purpose, budget_tokens: budgetTokens } },
+    );
+  },
+};
+
+// ============================================================================
+// Codemap
+// ============================================================================
+
+export const codemap = {
+  // GET /api/projects/{project_id}/codemap/status
+  async status(projectId: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/codemap/status`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/codemap/query
+  async query(projectId: string, body: QueryRequestBody): Promise<QueryResult> {
+    return request<QueryResult>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/codemap/query`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/codemap/path
+  async path(projectId: string, body: PathRequestBody): Promise<QueryResult> {
+    return request<QueryResult>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/codemap/path`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/codemap/explain
+  async explain(
+    projectId: string,
+    body: ExplainRequestBody,
+  ): Promise<QueryResult> {
+    return request<QueryResult>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/codemap/explain`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/codemap/report
+  async report(projectId: string): Promise<{ report: string }> {
+    return request<{ report: string }>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/codemap/report`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/codemap/refresh
+  async refresh(projectId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/codemap/refresh`,
+    );
+  },
+};
+
+// ============================================================================
+// Tech Intel
+// ============================================================================
+
+export const techintel = {
+  // GET /api/techintel/lock
+  async lock(projectId?: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>("GET", "/api/techintel/lock", {
+      query: { project_id: projectId },
+    });
+  },
+
+  // GET /api/techintel/components
+  async components(projectId?: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>("GET", "/api/techintel/components", {
+      query: { project_id: projectId },
+    });
+  },
+
+  // POST /api/techintel/refresh
+  async refresh(body?: RefreshRequestBody): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("POST", "/api/techintel/refresh", { body });
+  },
+
+  // GET /api/techintel/profiles
+  async profiles(projectId?: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>("GET", "/api/techintel/profiles", {
+      query: { project_id: projectId },
+    });
+  },
+
+  // POST /api/techintel/propose
+  async propose(body: ProposeRequestBody): Promise<ProposalView> {
+    return request<ProposalView>("POST", "/api/techintel/propose", { body });
+  },
+
+  // POST /api/techintel/maint
+  async maint(body: MaintRequestBody): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("POST", "/api/techintel/maint", { body });
+  },
+
+  // GET /api/techintel/updates
+  async updates(projectId?: string, status?: string): Promise<unknown[]> {
+    return request<unknown[]>("GET", "/api/techintel/updates", {
+      query: { project_id: projectId, status },
+    });
+  },
+};
+
+// ============================================================================
+// LLM
+// ============================================================================
+
+export const llm = {
+  // GET /api/llm/models
+  async models(provider?: string, tag?: string): Promise<string[]> {
+    return request<string[]>("GET", "/api/llm/models", {
+      query: { provider, tag },
+    });
+  },
+
+  // POST /api/llm/models/refresh
+  async refresh(body?: RefreshModelsRequest): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("POST", "/api/llm/models/refresh", { body });
+  },
+
+  // GET /api/projects/{project_id}/llm/routes
+  async routes(projectId: string): Promise<Record<string, RouteEntry>> {
+    return request<Record<string, RouteEntry>>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/llm/routes`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/llm/routes
+  async putRoutes(
+    projectId: string,
+    body: PutRoutesRequest,
+  ): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/llm/routes`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/llm/privacy
+  async getPrivacy(pid: string): Promise<PrivacyConfig> {
+    return request<PrivacyConfig>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/llm/privacy`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/llm/privacy
+  async putPrivacy(pid: string, body: PrivacyConfig): Promise<PrivacyConfig> {
+    return request<PrivacyConfig>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(pid)}/llm/privacy`,
+      { body },
+    );
+  },
+
+  // POST /api/llm/test
+  async test(body: TestLLMRequest): Promise<{ ok: boolean; response: string }> {
+    return request<{ ok: boolean; response: string }>("POST", "/api/llm/test", {
+      body,
+    });
+  },
+
+  // GET /api/projects/{project_id}/llm/budget
+  async budget(projectId: string): Promise<BudgetStatus> {
+    return request<BudgetStatus>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/llm/budget`,
+      { guard: isBudgetStatus },
+    );
+  },
+};
+
+// ============================================================================
+// Vault
+// ============================================================================
+
+export const vault = {
+  // GET /api/vault
+  async list(): Promise<string[]> {
+    return request<string[]>("GET", "/api/vault");
+  },
+
+  // PUT /api/vault/{name}
+  async put(name: string, body: PutSecretRequest): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      "PUT",
+      `/api/vault/${encodeURIComponent(name)}`,
+      { body },
+    );
+  },
+
+  // DELETE /api/vault/{name}
+  async delete(name: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      "DELETE",
+      `/api/vault/${encodeURIComponent(name)}`,
+    );
+  },
+};
+
+// ============================================================================
+// Workers
+// ============================================================================
+
+export const workers = {
+  // GET /api/workers/probe
+  async probe(): Promise<Record<string, ProbeResult>> {
+    return request<Record<string, ProbeResult>>("GET", "/api/workers/probe");
+  },
+
+  // GET /api/workers/priority
+  async priority(): Promise<string[]> {
+    return request<string[]>("GET", "/api/workers/priority");
+  },
+
+  // PUT /api/workers/priority
+  async putPriority(body: PutPriorityRequest): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("PUT", "/api/workers/priority", { body });
+  },
+
+  // GET /api/projects/{project_id}/hooks/status
+  async hooksStatus(projectId: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/hooks/status`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/hooks/install
+  async installHooks(projectId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/hooks/install`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/hooks/uninstall
+  async uninstallHooks(projectId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/hooks/uninstall`,
+    );
+  },
+};
+
+// ============================================================================
+// Verification
+// ============================================================================
+
+export const verification = {
+  // GET /api/projects/{pid}/modules/{mid}/attempts
+  async attempts(pid: string, mid: string): Promise<AttemptView[]> {
+    return request<AttemptView[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/modules/${encodeURIComponent(mid)}/attempts`,
+    );
+  },
+
+  // GET /api/attempts/{attempt_id}/gates
+  async gates(attemptId: string): Promise<GateResultView[]> {
+    return request<GateResultView[]>(
+      "GET",
+      `/api/attempts/${encodeURIComponent(attemptId)}/gates`,
+    );
+  },
+
+  // GET /api/attempts/{attempt_id}/report
+  async report(attemptId: string): Promise<{ report: string }> {
+    return request<{ report: string }>(
+      "GET",
+      `/api/attempts/${encodeURIComponent(attemptId)}/report`,
+    );
+  },
+};
+
+// ============================================================================
+// Doctor (guarded before M12.4)
+// ============================================================================
+
+export const doctor = {
+  // GET /api/doctor
+  async diagnose(): Promise<{ ok: boolean; checks: unknown[] }> {
+    return request<{ ok: boolean; checks: unknown[] }>("GET", "/api/doctor");
+  },
+};

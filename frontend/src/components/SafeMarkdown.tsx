@@ -35,7 +35,7 @@ const purifier =
     ? createDOMPurify
     : createDOMPurify(
         typeof window !== 'undefined'
-          ? (window as unknown as Parameters<typeof createDOMPurify>[0])
+          ? window
           : undefined
       );
 

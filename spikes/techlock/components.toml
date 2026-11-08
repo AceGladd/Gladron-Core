@@ -248,6 +248,12 @@ source = "npm"
 name = "typescript"
 
 [[component]]
+id = "@typescript/typescript6"
+kind = "npm-package"
+source = "npm"
+name = "@typescript/typescript6"
+
+[[component]]
 id = "vite"
 kind = "npm-package"
 source = "npm"
@@ -312,6 +318,90 @@ id = "@cyclonedx/cyclonedx-npm"
 kind = "npm-package"
 source = "npm"
 name = "@cyclonedx/cyclonedx-npm"
+
+[[component]]
+id = "@vitejs/plugin-react"
+kind = "npm-package"
+source = "npm"
+name = "@vitejs/plugin-react"
+
+[[component]]
+id = "@types/react"
+kind = "npm-package"
+source = "npm"
+name = "@types/react"
+
+[[component]]
+id = "@types/react-dom"
+kind = "npm-package"
+source = "npm"
+name = "@types/react-dom"
+
+[[component]]
+id = "@types/node"
+kind = "npm-package"
+source = "npm"
+name = "@types/node"
+
+[[component]]
+id = "typescript-eslint"
+kind = "npm-package"
+source = "npm"
+name = "typescript-eslint"
+
+[[component]]
+id = "eslint-plugin-react-hooks"
+kind = "npm-package"
+source = "npm"
+name = "eslint-plugin-react-hooks"
+
+[[component]]
+id = "eslint-plugin-jsx-a11y"
+kind = "npm-package"
+source = "npm"
+name = "eslint-plugin-jsx-a11y"
+
+[[component]]
+id = "jsdom"
+kind = "npm-package"
+source = "npm"
+name = "jsdom"
+
+[[component]]
+id = "@testing-library/react"
+kind = "npm-package"
+source = "npm"
+name = "@testing-library/react"
+
+[[component]]
+id = "@testing-library/user-event"
+kind = "npm-package"
+source = "npm"
+name = "@testing-library/user-event"
+
+[[component]]
+id = "@testing-library/jest-dom"
+kind = "npm-package"
+source = "npm"
+name = "@testing-library/jest-dom"
+
+[[component]]
+id = "autoprefixer"
+kind = "npm-package"
+source = "npm"
+name = "autoprefixer"
+
+[[component]]
+id = "postcss"
+kind = "npm-package"
+source = "npm"
+name = "postcss"
+
+[[component]]
+id = "@tailwindcss/vite"
+kind = "npm-package"
+source = "npm"
+name = "@tailwindcss/vite"
 
 [[component]]
 id = "python"

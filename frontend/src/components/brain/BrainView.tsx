@@ -136,6 +136,7 @@ export function isTextFile(path: string): boolean {
 }
 
 export function buildFileTree(files: string[]): FileNode[] {
+  if (!Array.isArray(files)) return [];
   interface IntermediateDir {
     name: string;
     path: string;
@@ -308,7 +309,7 @@ export function BrainExplorer({
         .brainTree(projectId)
         .then((res) => {
           if (!cancelled) {
-            setFetchedFiles(res.files);
+            setFetchedFiles(Array.isArray(res?.files) ? res.files : []);
             setLoadingTree(false);
           }
         })
@@ -634,8 +635,8 @@ export function AdrBrowser({
         .adrs(projectId)
         .then((res) => {
           if (!cancelled) {
-            setFetchedAdrs(res);
-            if (!selectedKey && res[0]) {
+            setFetchedAdrs(Array.isArray(res) ? res : []);
+            if (!selectedKey && Array.isArray(res) && res[0]) {
               setSelectedKey(res[0].key);
             }
             setLoading(false);
@@ -1129,7 +1130,7 @@ export function ProposalsInbox({
         .listProposals(projectId, "PENDING")
         .then((res) => {
           if (!cancelled) {
-            setFetchedProposals(res);
+            setFetchedProposals(Array.isArray(res) ? res : []);
             setLoading(false);
           }
         })

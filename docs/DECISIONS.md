@@ -37,6 +37,13 @@ Decision: We bundle `monaco-editor` locally and configure `@monaco-editor/react`
 Alternatives: Rely on default CDN unpkg/jsdelivr assets in `@monaco-editor/loader` (rejected: violates offline rule and U4 network isolation).
 Consequences: Self-contained, offline-capable code and diff editing with full syntax highlighting and language worker support.
 
+## D-012 Playwright routeWebSocket WebSocket mocking without external ws package
+Context: In Playwright E2E smoke tests (M11.18), we need to mock both `/api/**` HTTP endpoints and `/ws/stream` WebSocket connection. However, the `ws` npm package is not in `tech-lock.json`.
+Decision: We use Playwright's native `page.routeWebSocket` (documented at `https://playwright.dev/docs/mock#mock-web-sockets`) to intercept and simulate WebSocket traffic directly inside the browser context with zero additional dependencies.
+Alternatives: Introduce `ws` package (rejected: violates Rule F10 and tech lock freeze).
+Consequences: Self-contained, dependency-free Playwright test harness running against Vite preview.
+
+
 
 
 

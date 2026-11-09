@@ -43,8 +43,34 @@ Decision: We use Playwright's native `page.routeWebSocket` (documented at `https
 Alternatives: Introduce `ws` package (rejected: violates Rule F10 and tech lock freeze).
 Consequences: Self-contained, dependency-free Playwright test harness running against Vite preview.
 
+## D-013 Browser window launcher hierarchy and pywebview exclusion
+Context: Gladron Core requires an application window for the desktop UI panel on Windows 11.
+Decision: The launcher prioritizes Edge application mode (`msedge --app=...`), then Chrome application mode (`chrome --app=...`), falling back to the user's default browser. `pywebview` was rejected because it is not in `tech-lock.json` and introduces unpinned native DLLs.
+Alternatives: Include `pywebview` or Electron wrapper (rejected: violates Rule F10 and tech-lock freeze).
+Consequences: Zero-dependency lightweight app window leveraging existing system browser engines.
 
+## D-014 Authentication token delivery via URL fragment
+Context: The frontend single-page application requires the per-launch bearer token to authenticate REST and WebSocket requests immediately upon launch.
+Decision: The launcher passes the token via the URL fragment `#token=<secret>`. Fragments are never transmitted in HTTP request headers to the server, never logged in access logs, and can be read client-side via `window.location.hash` before immediately clearing the hash with `history.replaceState`.
+Alternatives: Query parameters (rejected: leaks into server access logs and browser history) or unauthenticated initial bootstrap endpoint (rejected: opens a local timing attack window).
+Consequences: Safe, ephemeral token bootstrapping for local desktop client.
 
+## D-015 Production flag in __main__.py
+Context: Running `python -m app` needs a clear distinction between development mode (with hot-reload) and production mode.
+Decision: The `--production` flag triggers `create_production_app` with full production lifespan, reconciliation, and static asset serving, while omitting the flag allows developer mode.
+Alternatives: Environment variable only (rejected: CLI flag is more explicit and discoverable).
+Consequences: Deterministic startup across automated scripts and interactive shells.
 
+## D-016 Doctor diagnostic catalog identification scheme
+Context: The diagnostic health check engine requires stable, unique identifiers across core, project, and tool categories.
+Decision: Catalog ids follow `<category>.<subsystem>` dot-delimited hierarchical naming (e.g. `runtime.python`, `brain.health`, `techlock.drift`, `tools.graphify`).
+Alternatives: Integer error codes (rejected: non-mnemonic and hard to filter via `--only`).
+Consequences: Predictable check targeting across CLI, API, and automated test runners.
+
+## D-017 System tray emergency stop two-step confirmation
+Context: The system tray icon provides an "Emergency Stop" action to halt all background workers and runners.
+Decision: Triggering emergency stop requires a two-step confirmation (first click prompts confirmation or switches tray state to confirm; second click executes kill) to prevent accidental halts.
+Alternatives: Single-click instant abort (rejected: accidental mouse clicks would abort long-running attempts).
+Consequences: Safe operational control from the Windows taskbar.
 
 

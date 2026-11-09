@@ -469,6 +469,16 @@
         "title": "BrainTreeResponse",
         "type": "object"
       },
+      "CheckStatus": {
+        "description": "Execution status outcome of a diagnostic check.",
+        "enum": [
+          "OK",
+          "WARN",
+          "FAIL"
+        ],
+        "title": "CheckStatus",
+        "type": "string"
+      },
       "CommandResponse": {
         "additionalProperties": false,
         "properties": {
@@ -595,6 +605,95 @@
         "title": "ContractTestsResponse",
         "type": "object"
       },
+      "CorrectionHitModel": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "language",
+          "statement"
+        ],
+        "title": "CorrectionHitModel",
+        "type": "object"
+      },
+      "CorrectionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "source_event": {
+            "title": "Source Event",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "source_event"
+        ],
+        "title": "CorrectionRequest",
+        "type": "object"
+      },
+      "CorrectionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "hit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrectionHitModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "CorrectionResponse",
+        "type": "object"
+      },
       "CreateArrRequest": {
         "additionalProperties": false,
         "description": "Payload to open a new Architecture Revision Request.",
@@ -716,6 +815,81 @@
           "plan"
         ],
         "title": "DecomposeResponse",
+        "type": "object"
+      },
+      "DoctorCheckResultView": {
+        "additionalProperties": false,
+        "description": "Sanitized view of a single diagnostic check result for the REST API.",
+        "properties": {
+          "cause": {
+            "title": "Cause",
+            "type": "string"
+          },
+          "fix_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix Command"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "group",
+          "status",
+          "cause"
+        ],
+        "title": "DoctorCheckResultView",
+        "type": "object"
+      },
+      "DoctorReportView": {
+        "additionalProperties": false,
+        "description": "Sanitized view of a diagnostic report for the REST API.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/CheckStatus"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheckResultView"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "overall",
+          "counts",
+          "results"
+        ],
+        "title": "DoctorReportView",
         "type": "object"
       },
       "EditModuleRequest": {
@@ -1235,6 +1409,35 @@
           }
         },
         "title": "InceptionStatusResponse",
+        "type": "object"
+      },
+      "LadderStatsModel": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "ladder_level": {
+            "title": "Ladder Level",
+            "type": "integer"
+          },
+          "pass_rate": {
+            "title": "Pass Rate",
+            "type": "number"
+          },
+          "passes": {
+            "title": "Passes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ladder_level",
+          "attempts",
+          "passes",
+          "pass_rate"
+        ],
+        "title": "LadderStatsModel",
         "type": "object"
       },
       "MaintRequestBody": {
@@ -2612,6 +2815,72 @@
         "title": "StackChallengeReport",
         "type": "object"
       },
+      "TelemetrySummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "by_ladder_level": {
+            "items": {
+              "$ref": "#/components/schemas/LadderStatsModel"
+            },
+            "title": "By Ladder Level",
+            "type": "array"
+          },
+          "by_template": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateStatsModel"
+            },
+            "title": "By Template",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by_template",
+          "by_ladder_level"
+        ],
+        "title": "TelemetrySummaryResponse",
+        "type": "object"
+      },
+      "TemplateStatsModel": {
+        "additionalProperties": false,
+        "properties": {
+          "mean_attempts_to_pass": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Attempts To Pass"
+          },
+          "mean_tokens": {
+            "title": "Mean Tokens",
+            "type": "number"
+          },
+          "modules": {
+            "title": "Modules",
+            "type": "integer"
+          },
+          "passed_modules": {
+            "title": "Passed Modules",
+            "type": "integer"
+          },
+          "template_version": {
+            "title": "Template Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_version",
+          "modules",
+          "passed_modules",
+          "mean_attempts_to_pass",
+          "mean_tokens"
+        ],
+        "title": "TemplateStatsModel",
+        "type": "object"
+      },
       "TestLLMRequest": {
         "additionalProperties": false,
         "description": "Payload to perform a lightweight connectivity test on a provider and model.",
@@ -2829,6 +3098,96 @@
         "summary": "Get Attempt Report",
         "tags": [
           "verification"
+        ]
+      }
+    },
+    "/api/doctor": {
+      "get": {
+        "description": "Run diagnostics and return JSON summary with status and fix commands.",
+        "operationId": "get_doctor_report_api_doctor_get",
+        "parameters": [
+          {
+            "description": "Run only fast diagnostic checks",
+            "in": "query",
+            "name": "quick",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Run only fast diagnostic checks",
+              "title": "Quick",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctorReportView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Doctor Report",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
+    "/api/doctor/table": {
+      "get": {
+        "description": "Run diagnostics and return aligned text/plain ASCII table.",
+        "operationId": "get_doctor_table_api_doctor_table_get",
+        "parameters": [
+          {
+            "description": "Run only fast diagnostic checks",
+            "in": "query",
+            "name": "quick",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Run only fast diagnostic checks",
+              "title": "Quick",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Doctor Table",
+        "tags": [
+          "doctor"
         ]
       }
     },
@@ -4832,6 +5191,55 @@
         "summary": "Get Context"
       }
     },
+    "/api/projects/{project_id}/corrections": {
+      "post": {
+        "operationId": "post_correction_api_projects__project_id__corrections_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Correction"
+      }
+    },
     "/api/projects/{project_id}/decompose": {
       "post": {
         "operationId": "decompose_plan_api_projects__project_id__decompose_post",
@@ -6147,6 +6555,45 @@
           }
         },
         "summary": "Slice Apply"
+      }
+    },
+    "/api/projects/{project_id}/telemetry/summary": {
+      "get": {
+        "operationId": "get_telemetry_summary_api_projects__project_id__telemetry_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry Summary"
       }
     },
     "/api/techintel/components": {

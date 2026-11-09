@@ -1,0 +1,589 @@
+"""Tests for launcher single-instance mutex, browser window, system tray, and shutdown."""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+import uvicorn
+from fastapi import FastAPI
+
+from app.bootstrap import Runtime
+from app.core.auth import TokenAuth
+from app.core.config import DataDirs, Settings, ensure_data_dirs
+from app.core.enums import RunState
+from app.core.errors import ValidationFailure
+from app.core.winapi import NamedMutex
+from app.launcher import (
+    ShutdownCoordinator,
+    build_panel_url,
+    build_window_command,
+    find_app_browser,
+    open_panel,
+    run,
+)
+from app.notify.tray import (
+    COLOR_MAP,
+    StateWatcher,
+    TrayController,
+    aggregate_color,
+    make_icon_image,
+)
+
+# --- 1. find_app_browser tests ---
+
+
+def test_find_app_browser_order_edge_path() -> None:
+    def fake_which(cmd: str) -> str | None:
+        return r"C:\Windows\System32\msedge.exe" if cmd == "msedge" else None
+
+    res = find_app_browser(env={}, which=fake_which, exists=lambda _: False)
+    assert res == Path(r"C:\Windows\System32\msedge.exe")
+
+
+def test_find_app_browser_order_edge_program_files(tmp_path: Path) -> None:
+    edge_exe = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    edge_exe.parent.mkdir(parents=True, exist_ok=True)
+    edge_exe.write_text("edge", encoding="utf-8")
+
+    env = {"ProgramFiles(x86)": str(tmp_path)}
+    res = find_app_browser(env=env, which=lambda _: None, exists=Path.exists)
+    assert res == edge_exe
+
+
+def test_find_app_browser_order_chrome_fallback(tmp_path: Path) -> None:
+    def fake_which(cmd: str) -> str | None:
+        return r"C:\Apps\chrome.exe" if cmd == "chrome" else None
+
+    res = find_app_browser(env={}, which=fake_which, exists=lambda _: False)
+    assert res == Path(r"C:\Apps\chrome.exe")
+
+
+def test_find_app_browser_none_found() -> None:
+    res = find_app_browser(env={}, which=lambda _: None, exists=lambda _: False)
+    assert res is None
+
+
+# --- 2. build_window_command & build_panel_url tests ---
+
+
+def test_build_window_command_valid(tmp_path: Path) -> None:
+    browser = tmp_path / "msedge.exe"
+    profile = tmp_path / "profile"
+    cmd = build_window_command(browser, "http://127.0.0.1:8000/#token=secret", profile)
+    assert cmd == [
+        str(browser),
+        "--app=http://127.0.0.1:8000/#token=secret",
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+    ]
+
+
+def test_build_window_command_rejects_non_loopback(tmp_path: Path) -> None:
+    browser = tmp_path / "msedge.exe"
+    profile = tmp_path / "profile"
+    with pytest.raises(ValidationFailure, match=re.escape("URL must start with 'http://127.0.0.1:'")):
+        build_window_command(browser, "http://example.com:8000/", profile)
+
+
+def test_build_panel_url() -> None:
+    url = build_panel_url(8080, "test_token_123", "/")
+    assert url == "http://127.0.0.1:8080/#token=test_token_123"
+
+    url_mini = build_panel_url(8080, "test_token_123", "/mini")
+    assert url_mini == "http://127.0.0.1:8080/mini#token=test_token_123"
+
+
+# --- 3. open_panel tests ---
+
+
+def test_open_panel_browser_app_window(tmp_path: Path) -> None:
+    edge = tmp_path / "edge.exe"
+    edge.write_text("bin", encoding="utf-8")
+    spawn_cmds: list[list[str]] = []
+    defaults: list[str] = []
+
+    def _fake_open(u: str) -> bool:
+        defaults.append(u)
+        return True
+
+    res = open_panel(
+        "http://127.0.0.1:9000/#token=xyz",
+        env={},
+        profile_dir=tmp_path / "p",
+        spawn=lambda c: spawn_cmds.append(list(c)),
+        open_default=_fake_open,
+    )
+    # When no browser is found with empty env, defaults to default browser
+    assert res == "default-browser"
+    assert len(defaults) == 1
+
+    # Now with browser on path
+    from unittest.mock import patch
+
+    with patch("app.launcher.find_app_browser", return_value=edge):
+        res3 = open_panel(
+            "http://127.0.0.1:9000/#token=xyz",
+            env={},
+            profile_dir=tmp_path / "p",
+            spawn=lambda c: spawn_cmds.append(list(c)),
+            open_default=_fake_open,
+        )
+        assert res3 == "app-window"
+        assert len(spawn_cmds) == 1
+        assert spawn_cmds[0][0] == str(edge)
+        assert "--app=http://127.0.0.1:9000/#token=xyz" in spawn_cmds[0]
+
+
+# --- 4. ShutdownCoordinator tests ---
+
+
+def test_shutdown_coordinator_runs_once_and_reports_failures() -> None:
+    executed: list[str] = []
+
+    def s1() -> None:
+        executed.append("s1")
+        raise OSError("s1 failed")
+
+    def s2() -> None:
+        executed.append("s2")
+
+    def s3() -> None:
+        executed.append("s3")
+        raise RuntimeError("s3 failed")
+
+    coord = ShutdownCoordinator([("step1", s1), ("step2", s2), ("step3", s3)])
+    failed = coord.run()
+    assert failed == ["step1", "step3"]
+    assert executed == ["s1", "s2", "s3"]
+
+    # Second call is a no-op
+    second_failed = coord.run()
+    assert second_failed == []
+    assert executed == ["s1", "s2", "s3"]
+
+
+# --- 5. aggregate_color & make_icon_image tests ---
+
+
+def test_aggregate_color_table_all_states() -> None:
+    assert aggregate_color([]) == "grey"
+
+    for state in RunState:
+        color = aggregate_color([state])
+        if state in {
+            RunState.HALTED_MAX_ATTEMPTS,
+            RunState.HALTED_STALLED,
+            RunState.HALTED_POLICY,
+            RunState.BLOCKED_INFRA,
+        }:
+            assert color == "red"
+        elif state in {
+            RunState.VERIFYING,
+            RunState.DIAGNOSING,
+            RunState.AWAITING_DECISION,
+            RunState.AWAITING_APPROVAL,
+            RunState.PAUSED,
+            RunState.INCEPTION,
+        }:
+            assert color == "yellow"
+        elif state in {
+            RunState.PREPARING,
+            RunState.DISPATCHED,
+            RunState.WORKING,
+        }:
+            assert color == "green"
+        elif state in {
+            RunState.IDLE,
+            RunState.COMPLETED,
+            RunState.ABORTED,
+        }:
+            assert color == "grey"
+        else:
+            pytest.fail(f"Uncovered RunState enum value in test table: {state}")
+
+    # Priority check: red > yellow > green > grey
+    assert (
+        aggregate_color([RunState.IDLE, RunState.WORKING, RunState.PAUSED, RunState.BLOCKED_INFRA])
+        == "red"
+    )
+    assert aggregate_color([RunState.IDLE, RunState.WORKING, RunState.PAUSED]) == "yellow"
+    assert aggregate_color([RunState.IDLE, RunState.WORKING]) == "green"
+
+
+def test_make_icon_image_pixel_colors() -> None:
+    for color in ["green", "yellow", "red", "grey"]:
+        img = make_icon_image(color, size=64)  # type: ignore[arg-type]  # literal str test
+        assert img.size == (64, 64)
+        # Transparent corner
+        corner = img.getpixel((0, 0))
+        assert isinstance(corner, tuple)
+        assert corner[3] == 0
+        # Center has design-token color
+        center = img.getpixel((32, 32))
+        assert isinstance(center, tuple)
+        assert center == COLOR_MAP[color]  # type: ignore[index]  # literal str test
+
+
+# --- 6. StateWatcher tests ---
+
+
+def test_state_watcher_run_once_only_fires_on_change() -> None:
+    events: list[str] = []
+    current_states = [RunState.IDLE]
+    watcher = StateWatcher(lambda: current_states, events.append)
+
+    assert watcher.run_once() == "grey"
+    assert events == ["grey"]
+
+    # No change -> no event
+    assert watcher.run_once() == "grey"
+    assert events == ["grey"]
+
+    # State changes to WORKING -> green
+    current_states = [RunState.WORKING]
+    assert watcher.run_once() == "green"
+    assert events == ["grey", "green"]
+
+
+# --- 7. TrayController tests ---
+
+
+def test_tray_controller_interactions() -> None:
+    clock_time = 100.0
+    opened: list[str] = []
+    paused: list[bool] = []
+    stopped: list[bool] = []
+    quitted: list[bool] = []
+
+    controller = TrayController(
+        open_panel=opened.append,
+        pause_all=lambda: paused.append(True),
+        stop_all=lambda: stopped.append(True),
+        quit=lambda: quitted.append(True),
+        read_states=lambda: [RunState.IDLE],
+        clock=lambda: clock_time,
+    )
+
+    # Menu labels
+    labels = [item.text for item in controller.items]
+    assert labels == ["Open panel", "Pause all", "Emergency stop all", "Quit"]
+
+    # Left click opens /mini
+    controller.on_left_click()
+    assert opened == ["/mini"]
+    controller.items[0](None)
+    assert opened == ["/mini", "/mini"]
+
+    # Pause all
+    controller.items[1](None)
+    assert paused == [True]
+
+    # Emergency stop two-step
+    controller.items[2](None)  # 1st click
+    assert stopped == []
+    assert controller.items[2].text == "Click again within 5 s to STOP ALL"
+
+    clock_time += 2.0  # inside 5s
+    controller.items[2](None)  # 2nd click
+    assert stopped == [True]
+    assert controller.items[2].text == "Emergency stop all"
+
+    # Emergency stop expire
+    controller.items[2](None)  # arm
+    assert controller.items[2].text == "Click again within 5 s to STOP ALL"
+    clock_time += 6.0  # > 5s elapsed
+    assert controller.items[2].text == "Emergency stop all"
+    # Clicking now disarms expired and re-arms
+    controller.items[2](None)
+    assert len(stopped) == 1
+    assert controller.items[2].text == "Click again within 5 s to STOP ALL"
+
+    # Quit
+    controller.items[3](None)
+    assert quitted == [True]
+
+
+def test_tray_controller_raising_callbacks_logged_and_do_not_escape(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock_time = 100.0
+
+    def raise_err() -> None:
+        raise RuntimeError("boom")
+
+    controller = TrayController(
+        open_panel=lambda _: raise_err(),
+        pause_all=raise_err,
+        stop_all=raise_err,
+        quit=raise_err,
+        read_states=lambda: [RunState.IDLE],
+        clock=lambda: clock_time,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        controller.items[0](None)
+        controller.items[1](None)
+        controller.items[2](None)  # arm
+        clock_time += 1.0
+        controller.items[2](None)  # confirm stop_all (raises)
+        controller.items[3](None)  # quit (raises)
+
+    assert "Tray callback open_panel failed (RuntimeError)" in caplog.text
+    assert "Tray callback pause_all failed (RuntimeError)" in caplog.text
+    assert "Tray callback stop_all failed (RuntimeError)" in caplog.text
+    assert "Tray callback quit failed (RuntimeError)" in caplog.text
+
+
+# --- 8. NamedMutex tests ---
+
+
+@pytest.mark.windows_only
+def test_named_mutex_single_instance_locking() -> None:
+    name = f"Local\\GladronTest_{uuid.uuid4().hex[:8]}"
+    m1 = NamedMutex(name)
+    m2 = NamedMutex(name)
+    try:
+        assert m1.acquire() is True
+        assert m2.acquire() is False
+        m1.release()
+        assert m2.acquire() is True
+    finally:
+        m1.release()
+        m2.release()
+
+
+def test_named_mutex_invalid_name() -> None:
+    with pytest.raises(ValueError, match="Invalid mutex name"):
+        NamedMutex("invalid_without_prefix")
+    with pytest.raises(ValueError, match="Invalid mutex name"):
+        NamedMutex("Local/")
+    with pytest.raises(ValueError, match="Invalid mutex name"):
+        NamedMutex(f"Local\\{'a' * 105}")
+
+
+@pytest.mark.windows_only
+def test_named_mutex_context_manager() -> None:
+    name = f"Local\\GladronCtx_{uuid.uuid4().hex[:8]}"
+    with NamedMutex(name) as m:
+        assert m.acquired
+    # After exit, another mutex with same name acquires
+    with NamedMutex(name) as m2:
+        assert m2.acquired
+
+
+# --- 9. Launcher run() full flow tests ---
+
+
+class _FakeMutex(NamedMutex):
+    def __init__(self, should_acquire: bool = True, on_release: Any = None) -> None:
+        self._name = r"Local\FakeMutex"
+        self._handle = 0
+        self._acquired = False
+        self._should_acquire = should_acquire
+        self._on_release = on_release
+
+    def acquire(self) -> bool:
+        self._acquired = self._should_acquire
+        return self._should_acquire
+
+    def release(self) -> None:
+        self._acquired = False
+        if self._on_release is not None:
+            self._on_release()
+
+
+class _FakeTray(TrayController):
+    def __init__(self, **kwargs: Any) -> None:
+        self._quit_cb = kwargs.get("quit")
+        self.was_stopped = False
+        self.on_stop: Any = kwargs.get("on_stop")
+
+    def run(self) -> None:
+        if self._quit_cb is not None:
+            self._quit_cb()
+
+    def stop(self) -> None:
+        self.was_stopped = True
+        if self.on_stop is not None:
+            self.on_stop()
+
+
+def test_launcher_run_second_instance_exit_3(capsys: pytest.CaptureFixture[str]) -> None:
+    fake_mutex = _FakeMutex(should_acquire=False)
+    exit_code = run(["--no-window", "--no-tray"], mutex_factory=lambda _: fake_mutex)
+    assert exit_code == 3
+    captured = capsys.readouterr()
+    assert captured.err == "Gladron is already running\n"
+
+
+def test_launcher_run_happy_path_shutdown_order_and_no_token_leak(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recording: list[str] = []
+    token_secret = "DISTINCTIVE_SECRET_TOKEN_4242_1234567890_ABCD"
+
+    # Fake FastAPI app with health endpoint
+    fake_app = FastAPI()
+
+    @fake_app.get("/api/health")
+    def _health() -> dict[str, bool]:
+        return {"ok": True}
+
+    fake_auth = TokenAuth(token_secret)
+
+    def _on_server_exit() -> None:
+        recording.append("server exit")
+
+    class _TrackingServer(uvicorn.Server):
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name == "should_exit" and value is True:
+                _on_server_exit()
+            super().__setattr__(name, value)
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = fake_auth
+            self.dirs = ensure_data_dirs(tmp_path)
+
+        def shutdown(self) -> None:
+            recording.append("runtime shutdown")
+
+    fake_rt = _FakeRuntime()
+
+    def fake_runtime_factory(
+        settings: Settings, dirs: DataDirs
+    ) -> tuple[Runtime, FastAPI]:
+        return cast(tuple[Runtime, FastAPI], (fake_rt, fake_app))
+
+    fake_mutex = _FakeMutex(
+        should_acquire=True,
+        on_release=lambda: recording.append("mutex release"),
+    )
+
+    from unittest.mock import patch
+
+    with patch("app.launcher.uvicorn.Server", _TrackingServer):
+        exit_code = run(
+            ["--port", "0"],
+            runtime_factory=fake_runtime_factory,
+            mutex_factory=lambda _: fake_mutex,
+            tray_factory=lambda **kw: _FakeTray(on_stop=lambda: recording.append("tray stop"), **kw),
+            spawn=lambda _: None,
+        )
+
+    assert exit_code == 0
+    # Verify exact shutdown order: tray stop -> server exit -> runtime shutdown -> mutex release
+    assert recording == [
+        "tray stop",
+        "server exit",
+        "runtime shutdown",
+        "mutex release",
+    ]
+
+    # Verify token never leaked in capsys or caplog
+    captured = capsys.readouterr()
+    assert token_secret not in captured.out
+    assert token_secret not in captured.err
+    assert token_secret not in caplog.text
+
+
+def test_launcher_run_no_window_skips_open_panel(tmp_path: Path) -> None:
+    fake_app = FastAPI()
+
+    @fake_app.get("/api/health")
+    def _health() -> dict[str, bool]:
+        return {"ok": True}
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("valid_length_token_1234567890_abcdefghij")
+            self.dirs = ensure_data_dirs(tmp_path)
+            self.was_shutdown = False
+
+        def shutdown(self) -> None:
+            self.was_shutdown = True
+
+    spawn_calls: list[list[str]] = []
+
+    exit_code = run(
+        ["--port", "0", "--no-window"],
+        runtime_factory=lambda s, d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        tray_factory=lambda **kw: _FakeTray(**kw),
+        spawn=lambda c: spawn_calls.append(list(c)),
+    )
+
+    assert exit_code == 0
+    assert len(spawn_calls) == 0
+
+
+def test_launcher_run_no_tray_waits_on_event(tmp_path: Path) -> None:
+    fake_app = FastAPI()
+
+    @fake_app.get("/api/health")
+    def _health() -> dict[str, bool]:
+        return {"ok": True}
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("valid_length_token_1234567890_abcdefghij")
+            self.dirs = ensure_data_dirs(tmp_path)
+            self.was_shutdown = False
+
+        def shutdown(self) -> None:
+            self.was_shutdown = True
+
+    exit_event = threading.Event()
+    # Timer sets event shortly after health starts
+    timer = threading.Timer(0.2, exit_event.set)
+    timer.start()
+
+    exit_code = run(
+        ["--port", "0", "--no-window", "--no-tray"],
+        runtime_factory=lambda s, d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        exit_event=exit_event,
+    )
+
+    assert exit_code == 0
+
+
+def test_launcher_run_health_timeout_exit_4(tmp_path: Path) -> None:
+    # App has no /api/health endpoint -> poll times out
+    fake_app = FastAPI()
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("valid_length_token_1234567890_abcdefghij")
+            self.dirs = ensure_data_dirs(tmp_path)
+            self.was_shutdown = False
+
+        def shutdown(self) -> None:
+            self.was_shutdown = True
+
+    time_box = [0.0]
+
+    def fast_sleep(s: float) -> None:
+        time_box[0] += 5.0
+
+    from unittest.mock import patch
+
+    with patch("time.monotonic", side_effect=lambda: time_box[0]):
+        exit_code = run(
+            ["--port", "0", "--no-window", "--no-tray"],
+            runtime_factory=lambda s, d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+            mutex_factory=lambda _: _FakeMutex(True),
+            sleep=fast_sleep,
+        )
+
+    assert exit_code == 4

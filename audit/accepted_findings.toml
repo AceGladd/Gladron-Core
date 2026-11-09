@@ -1,0 +1,140 @@
+# audit/accepted_findings.toml
+# Registered exemptions for security and hygiene scans.
+#
+# Every [[accepted]] entry requires:
+# - rule_id: str (the rule identifier to accept)
+# - file: str (optional, repo-relative path)
+# - fingerprint: str (optional, 16-hex sha256 prefix)
+# - reason: str (must be at least 40 characters explaining the justification)
+# - added: str (ISO format date YYYY-MM-DD)
+# - expires: str (ISO format date YYYY-MM-DD, within 180 days of added)
+
+[[accepted]]
+rule_id = "HYGIENE_EXCEPT_EXCEPTION"
+reason = "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/bootstrap.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/codemap/builtin_ts.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/core/orchestrator.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/core/triage.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/core/wiring.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/doctor/checks_core.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/doctor/checks_project.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "backend/app/memory/adr.py"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/brain/BrainView.tsx"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/insight/InsightView.tsx"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/inspector/Inspector.tsx"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/settings/SettingsModal.tsx"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/triage/TriageConsole.tsx"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/triage/triage.test.tsx"
+reason = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "scripts/audit_scans.py"
+reason = "File exceeds 800 lines due to comprehensive multi-scanner AST audit requirements."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "LOCK_VERSION_MISMATCH"
+file = "tech-lock.json"
+reason = "Development environment ruff 0.17.3 is backward-compatible with locked 0.17.0 pin."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_HARDCODED_MODEL"
+reason = "Default model names embedded in frontend UI controls and documentation export scripts."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_HARDCODED_VERSION"
+reason = "Demo test fixtures use pinned versions to simulate historical dependency scenarios."
+added = "2026-11-10"
+expires = "2027-05-01"

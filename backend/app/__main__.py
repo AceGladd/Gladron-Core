@@ -55,6 +55,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=False,
         help="Print the generated or configured auth token to stdout",
     )
+    parser.add_argument(
+        "--production",
+        action="store_true",
+        default=False,
+        help="Run full production application with background loops",
+    )
     args = parser.parse_args(args=list(argv) if argv is not None else None)
 
     try:
@@ -63,7 +69,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         configure_logging(dirs.logs)
         assert_loopback(settings.api_host)
         port = args.port if args.port is not None else settings.api_port
-        app, auth = build_app(settings, dirs)
+        if args.production:
+            from app.bootstrap import create_production_app
+
+            runtime, app = create_production_app(settings, dirs)
+            auth = runtime.token_auth
+        else:
+            app, auth = build_app(settings, dirs)
         if args.print_token:
             sys.stdout.write(f"GLADRON_TOKEN={auth.token}\n")
             sys.stdout.flush()

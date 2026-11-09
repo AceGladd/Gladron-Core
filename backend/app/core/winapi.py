@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import re
 import sys
 from typing import Final, Protocol, cast
 
@@ -12,6 +13,11 @@ from app.core.errors import ExecError
 
 def is_windows() -> bool:
     return sys.platform == "win32"
+
+
+_MUTEX_NAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(Local|Global)\\[A-Za-z0-9_.-]{1,100}$"
+)
 
 
 class _Kernel32(Protocol):
@@ -28,6 +34,10 @@ class _Kernel32(Protocol):
     def TerminateJobObject(self, hJob: int, uExitCode: int) -> int: ...
     def CloseHandle(self, hObject: int) -> int: ...
     def GetTickCount(self) -> int: ...
+    def CreateMutexW(
+        self, lpMutexAttributes: object, bInitialOwner: int | bool, lpName: str | None
+    ) -> int: ...
+    def ReleaseMutex(self, hMutex: int) -> int: ...
 
 
 class _User32(Protocol):
@@ -111,6 +121,10 @@ def _kernel32() -> ctypes.WinDLL:
         dll.CloseHandle.restype = wintypes.BOOL
         dll.GetTickCount.argtypes = []
         dll.GetTickCount.restype = wintypes.DWORD
+        dll.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        dll.CreateMutexW.restype = wintypes.HANDLE
+        dll.ReleaseMutex.argtypes = [wintypes.HANDLE]
+        dll.ReleaseMutex.restype = wintypes.BOOL
         _KERNEL32_CACHE = dll
     return _KERNEL32_CACHE
 
@@ -254,3 +268,73 @@ def get_idle_seconds() -> float:
     dw_time = int(lii.dwTime)
     idle_ms = (tick - dw_time) & 0xFFFFFFFF
     return float(idle_ms) / 1000.0
+
+
+class NamedMutex:
+    """Windows named mutex for single-instance application locking."""
+
+    def __init__(self, name: str) -> None:
+        if not _MUTEX_NAME_RE.match(name):
+            raise ValueError(f"Invalid mutex name: {name!r}")
+        if not is_windows():
+            raise OSError("named mutex requires Windows")
+        self._name: str = name
+        self._handle: int = 0
+        self._acquired: bool = False
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def acquired(self) -> bool:
+        return self._acquired
+
+    def acquire(self) -> bool:
+        if not is_windows():
+            raise OSError("named mutex requires Windows")
+        if self._acquired:
+            return True
+        k32 = cast(_Kernel32, _kernel32())
+        raw_handle = k32.CreateMutexW(None, True, self._name)
+        handle = int(raw_handle or 0)
+        if not handle:
+            err = ctypes.get_last_error()
+            raise OSError(f"CreateMutexW failed: winerror={err}")
+        err = ctypes.get_last_error()
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(handle)
+            return False
+        self._handle = handle
+        self._acquired = True
+        return True
+
+    def release(self) -> None:
+        if not self._acquired or not self._handle:
+            return
+        handle = self._handle
+        self._handle = 0
+        self._acquired = False
+        if is_windows():
+            k32 = cast(_Kernel32, _kernel32())
+            with contextlib.suppress(Exception):
+                k32.ReleaseMutex(handle)
+            with contextlib.suppress(Exception):
+                k32.CloseHandle(handle)
+
+    def __enter__(self) -> NamedMutex:
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: object,
+    ) -> None:
+        self.release()
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.release()
+

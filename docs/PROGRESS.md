@@ -37,3 +37,10 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | M2.9 | 2026-10-31 | 8ec2c54 | PASS | llm protocol, daily flush, knowledge compiler, and job scheduler |
 | M2.10 | 2026-10-31 | 568fbb7 | PASS | brain flush and compile scripts |
 | M2.11 | 2026-10-31 | c6cdc6f | PASS | memory api, routers hook, demo, closing |
+| M12.1 | 2026-11-08 | a410b09 | PASS | doctor engine and core checks |
+| M12.2 | 2026-11-08 | 9d3995e | PASS | doctor project and tool checks |
+| M12.3 | 2026-11-08 | db50e58 | PASS | doctor cli and api |
+| M12.4 | 2026-11-09 | 5fdc8da | PASS | composition root, lifespan, static frontend |
+| M12.5 | 2026-11-09 | 5f1ef1c | PASS | launcher, single-instance mutex, and system tray |
+| M12.6 | 2026-11-09 | 28c8d73 | PASS | startup script, hygiene, uninstall |
+| M12.7 | 2026-11-09 | pending | PASS | full e2e proof and documentation |

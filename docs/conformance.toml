@@ -1,0 +1,866 @@
+# Conformance audit matrix for Gladron Core
+# Auto-extracted and manually verified per flash protocol.
+
+[[requirement]]
+id = "E:attempt_started"
+title = "`attempt_started`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:command"
+title = "`command`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:cost_update"
+title = "`cost_update`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:decision_required"
+title = "`decision_required`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:finding"
+title = "`finding`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:gate_finished"
+title = "`gate_finished`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:gate_started"
+title = "`gate_started`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:halt_report_ready"
+title = "`halt_report_ready`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:map_status"
+title = "`map_status`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:module_status_changed"
+title = "`module_status_changed`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:notification"
+title = "`notification`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:preflight_result"
+title = "`preflight_result`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:project_created"
+title = "`project_created`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:project_updated"
+title = "`project_updated`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:proposal_created"
+title = "`proposal_created`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:run_state_changed"
+title = "`run_state_changed`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:runner_error"
+title = "`runner_error`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:slice_applied"
+title = "`slice_applied`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:telemetry_updated"
+title = "`telemetry_updated`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:verification_finished"
+title = "`verification_finished`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_all_21_event_types_registered"]
+note = ""
+
+[[requirement]]
+id = "E:worker_output"
+title = "`worker_output`"
+status = "OK"
+implemented_in = ["backend/app/core/event_schema.py", "backend/app/core/event_log.py"]
+tests = ["backend/tests/test_event_schema_control.py::test_worker_output_truncation_and_redaction"]
+note = ""
+
+[[requirement]]
+id = "F1"
+title = "F1 Single task.** Do only the current micro-prompt. Never anticipate or start the next one."
+status = "NA"
+implemented_in = []
+tests = []
+note = "Bootstrap operational guideline enforced by prompt orchestration and workflow governance."
+
+[[requirement]]
+id = "F2"
+title = "F2 Anti-stub (instant failure).** Any `TODO`, `FIXME`, `XXX`, `HACK`, `pass` as a function body, `...` as a function bod"
+status = "OK"
+implemented_in = ["scripts/check_stubs.py", "backend/app/pipeline/gates/g0.py"]
+tests = ["backend/tests/test_g0_stubs_arch.py::test_stub_scanner_parity_with_check_stubs"]
+note = ""
+
+[[requirement]]
+id = "F3"
+title = "F3 File budget.** Create or modify only the files listed under *Target Files* (at most three, plus empty `__init__.py` f"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g0_scope.py"]
+tests = ["backend/tests/test_g0_scope.py::test_check_scope_and_protected_exemptions"]
+note = ""
+
+[[requirement]]
+id = "F4"
+title = "F4 Windows rules.** `pathlib.Path` everywhere; explicit `encoding=\"utf-8\"` on every text open/read/write; generated text"
+status = "OK"
+implemented_in = ["backend/app/core/winapi.py", "backend/app/pipeline/gates/g1_build.py"]
+tests = ["backend/tests/test_winapi.py", "backend/tests/test_g1_g2.py"]
+note = ""
+
+[[requirement]]
+id = "F5"
+title = "F5 Typing.** `mypy --strict` clean; every function fully annotated; `from __future__ import annotations` at the top of e"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g1_build.py"]
+tests = ["backend/tests/test_g1_g2.py"]
+note = ""
+
+[[requirement]]
+id = "F6"
+title = "F6 Error handling.** No bare `except`; no silent swallowing; every external call (subprocess, network, file lock) has a"
+status = "OK"
+implemented_in = ["backend/app/core/errors.py"]
+tests = ["backend/tests/test_errors_types.py"]
+note = ""
+
+[[requirement]]
+id = "F7"
+title = "F7 Tests.** Every implementation file ships with tests in the same micro-prompt. Tests assert real behavior (no `assert"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g0_anticheat.py", "backend/app/pipeline/gates/g2_tests.py"]
+tests = ["backend/tests/test_g0_anticheat.py::test_cheat_empty_body", "backend/tests/test_g1_g2.py"]
+note = ""
+
+[[requirement]]
+id = "F8"
+title = "F8 Verification.** Run the exact VERIFY command(s) in the terminal and paste the real output. On failure fix and re-run,"
+status = "OK"
+implemented_in = ["backend/app/pipeline/verifier.py"]
+tests = ["backend/tests/test_verifier.py"]
+note = ""
+
+[[requirement]]
+id = "F9"
+title = "F9 No architecture decisions.** Use the exact names, signatures and layouts of the prompt and `docs/INTERFACES.md`. Neve"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g6_audit.py"]
+tests = ["backend/tests/test_g6_audit.py"]
+note = ""
+
+[[requirement]]
+id = "F10"
+title = "F10 Versions.** From `tech-lock.json` only (after Module 0 creates it). During Module 0 the spike tooling is exempt beca"
+status = "OK"
+implemented_in = ["backend/app/techintel/tech_lock.py", "backend/app/pipeline/gates/g5_sca.py"]
+tests = ["backend/tests/test_tech_lock.py", "backend/tests/test_g5_sca.py"]
+note = ""
+
+[[requirement]]
+id = "F11"
+title = "F11 Security.** Never print or log secrets; no real network in tests; never push; no installs outside the project virtua"
+status = "OK"
+implemented_in = ["backend/app/core/redactor.py", "backend/app/core/git_guard.py"]
+tests = ["backend/tests/test_redactor.py", "backend/tests/test_git_guard.py"]
+note = ""
+
+[[requirement]]
+id = "F12"
+title = "F12 Commit.** After green verification: `git add` only the target files; commit message `[BOOT M<id>] <title>`; never pu"
+status = "OK"
+implemented_in = ["backend/app/git/repo.py", "backend/app/core/git_guard.py"]
+tests = ["backend/tests/test_git_guard.py", "backend/tests/test_git_repo.py"]
+note = ""
+
+[[requirement]]
+id = "F13"
+title = "F13 Report.** End with the CHECKPOINT REPORT (26.2) and then STOP."
+status = "NA"
+implemented_in = []
+tests = []
+note = "Bootstrap operational guideline governing terminal checkpoint report format."
+
+[[requirement]]
+id = "F14"
+title = "F14 Context hygiene.** Read only the files listed under *Read first*; do not scan the whole repository; do not paste who"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Bootstrap operational guideline governing context window hygiene and file reading."
+
+[[requirement]]
+id = "G0"
+title = "**G0 Policy/anti-cheat/architecture**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g0.py", "backend/app/pipeline/gates/g0_anticheat.py", "backend/app/pipeline/gates/g0_scope.py"]
+tests = ["backend/tests/test_g0_anticheat.py", "backend/tests/test_g0_scope.py", "backend/tests/test_g0_stubs_arch.py"]
+note = ""
+
+[[requirement]]
+id = "G1"
+title = "**G1 Build/lint/types**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g1_build.py"]
+tests = ["backend/tests/test_g1_g2.py"]
+note = ""
+
+[[requirement]]
+id = "G2"
+title = "**G2 Tests**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g2_tests.py"]
+tests = ["backend/tests/test_g1_g2.py"]
+note = ""
+
+[[requirement]]
+id = "G2M"
+title = "**G2M Mutation check**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g2m_mutation.py"]
+tests = ["backend/tests/test_g2m.py"]
+note = ""
+
+[[requirement]]
+id = "G2R"
+title = "**G2R Regression shield**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g2r_regression.py"]
+tests = ["backend/tests/test_g2r.py"]
+note = ""
+
+[[requirement]]
+id = "G3"
+title = "**G3 SAST**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g3_sast.py"]
+tests = ["backend/tests/test_g3_sast.py"]
+note = ""
+
+[[requirement]]
+id = "G4"
+title = "**G4 Secrets**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g4_secrets.py"]
+tests = ["backend/tests/test_g4_secrets.py"]
+note = ""
+
+[[requirement]]
+id = "G5"
+title = "**G5 SCA + supply chain**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g5_sca.py"]
+tests = ["backend/tests/test_g5_sca.py"]
+note = ""
+
+[[requirement]]
+id = "G6"
+title = "**G6 Spec/ADR audit**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g6_audit.py"]
+tests = ["backend/tests/test_g6_audit.py"]
+note = ""
+
+[[requirement]]
+id = "G6R"
+title = "**G6R Red team**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g6r_redteam.py"]
+tests = ["backend/tests/test_g6r.py"]
+note = ""
+
+[[requirement]]
+id = "G7"
+title = "**G7 UI visual**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g7_ui.py"]
+tests = ["backend/tests/test_g7_ui.py", "backend/tests/test_ui_visual.py"]
+note = ""
+
+[[requirement]]
+id = "G8"
+title = "**G8 SBOM & license**"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g8_sbom.py"]
+tests = ["backend/tests/test_g8_sbom.py"]
+note = ""
+
+[[requirement]]
+id = "P0"
+title = "**P0 Preflight**"
+status = "OK"
+implemented_in = ["backend/app/llm/preflight.py"]
+tests = ["backend/tests/test_preflight.py"]
+note = ""
+
+[[requirement]]
+id = "S0"
+title = "0. Glossary (use these exact words everywhere: code, DB, UI, prompts)"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Terminology definitions across spec; verified in domain model types and enums."
+
+[[requirement]]
+id = "S1"
+title = "1. Product summary"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Informational product overview and goals; verified across system components."
+
+[[requirement]]
+id = "S2"
+title = "2. Technology policy (dynamic, never from memory)"
+status = "OK"
+implemented_in = ["backend/app/techintel/tech_lock.py", "backend/app/techintel/dependency_profile.py"]
+tests = ["backend/tests/test_tech_lock.py", "backend/tests/test_dependency_profile.py"]
+note = ""
+
+[[requirement]]
+id = "S3"
+title = "3. Architecture"
+status = "NA"
+implemented_in = []
+tests = []
+note = "High-level architecture description; realized across backend, frontend, and cli modules."
+
+[[requirement]]
+id = "S4"
+title = "4. Two phases of existence"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Conceptual definition of Bootstrap and Operational phases governing development flow."
+
+[[requirement]]
+id = "S5"
+title = "5. Project lifecycle"
+status = "OK"
+implemented_in = ["backend/app/core/orchestrator.py"]
+tests = ["backend/tests/test_orchestrator.py", "backend/tests/e2e/test_full_flow.py"]
+note = ""
+
+[[requirement]]
+id = "S6"
+title = "6. Canonical state model (these names are final — do not invent synonyms)"
+status = "OK"
+implemented_in = ["backend/app/core/state_machine.py", "backend/app/core/fsm_store.py"]
+tests = ["backend/tests/test_state_machine.py", "backend/tests/test_fsm_store.py"]
+note = ""
+
+[[requirement]]
+id = "S6.1"
+title = "6.1 RunState (per project, owned by the orchestrator)"
+status = "OK"
+implemented_in = ["backend/app/core/state_machine.py", "backend/app/core/enums.py"]
+tests = ["backend/tests/test_state_machine.py", "backend/tests/test_enums_ids.py"]
+note = ""
+
+[[requirement]]
+id = "S6.2"
+title = "6.2 ModuleStatus"
+status = "OK"
+implemented_in = ["backend/app/core/state_machine.py", "backend/app/core/enums.py"]
+tests = ["backend/tests/test_state_machine.py", "backend/tests/test_enums_ids.py"]
+note = ""
+
+[[requirement]]
+id = "S6.3"
+title = "6.3 Allowed transitions (anything else raises `IllegalTransition`)"
+status = "OK"
+implemented_in = ["backend/app/core/state_machine.py"]
+tests = ["backend/tests/test_state_machine.py"]
+note = ""
+
+[[requirement]]
+id = "S6.4"
+title = "6.4 Counters (never conflate them)"
+status = "OK"
+implemented_in = ["backend/app/core/orchestrator.py", "backend/app/core/state_machine.py"]
+tests = ["backend/tests/test_orchestrator.py", "backend/tests/test_state_machine.py"]
+note = ""
+
+[[requirement]]
+id = "S7"
+title = "7. Worker Adapter contract"
+status = "OK"
+implemented_in = ["backend/app/workers/base.py", "backend/app/workers/registry.py"]
+tests = ["backend/tests/test_workers_base_registry.py"]
+note = ""
+
+[[requirement]]
+id = "S8"
+title = "8. Context injection protocol"
+status = "OK"
+implemented_in = ["backend/app/memory/context_builder.py", "backend/app/memory/rules.py"]
+tests = ["backend/tests/test_context_builder.py", "backend/tests/test_rules.py"]
+note = ""
+
+[[requirement]]
+id = "S9"
+title = "9. Code Intelligence Engine (the Code Map)"
+status = "OK"
+implemented_in = ["backend/app/codemap/service.py", "backend/app/codemap/provider.py"]
+tests = ["backend/tests/test_codemap_service.py", "backend/tests/test_codemap_provider.py"]
+note = ""
+
+[[requirement]]
+id = "S9.1"
+title = "9.1 Provider abstraction"
+status = "OK"
+implemented_in = ["backend/app/codemap/provider.py"]
+tests = ["backend/tests/test_codemap_provider.py"]
+note = ""
+
+[[requirement]]
+id = "S9.2"
+title = "9.2 Hardening (non-negotiable)"
+status = "OK"
+implemented_in = ["backend/app/codemap/graphify_provider.py", "backend/app/codemap/service.py"]
+tests = ["backend/tests/test_graphify_provider.py"]
+note = ""
+
+[[requirement]]
+id = "S9.3"
+title = "9.3 Trusted vs Worker Map"
+status = "OK"
+implemented_in = ["backend/app/codemap/service.py"]
+tests = ["backend/tests/test_codemap_service.py"]
+note = ""
+
+[[requirement]]
+id = "S9.4"
+title = "9.4 What the Brain does with the map (all deterministic)"
+status = "OK"
+implemented_in = ["backend/app/codemap/service.py", "backend/app/codemap/selection.py"]
+tests = ["backend/tests/test_codemap_service.py", "backend/tests/test_selection.py"]
+note = ""
+
+[[requirement]]
+id = "S9.5"
+title = "9.5 Worker-facing instructions (inside the generated rules block)"
+status = "OK"
+implemented_in = ["backend/app/memory/mirror.py"]
+tests = ["backend/tests/test_mirror.py"]
+note = ""
+
+[[requirement]]
+id = "S10"
+title = "10. Version Intelligence & Supply Chain"
+status = "OK"
+implemented_in = ["backend/app/techintel/research.py", "backend/app/techintel/tech_lock.py"]
+tests = ["backend/tests/test_research.py", "backend/tests/test_tech_lock.py"]
+note = ""
+
+[[requirement]]
+id = "S10.1"
+title = "10.1 Live data sources (allowlisted domains, caching with TTL/ETag, offline mode flags staleness)"
+status = "OK"
+implemented_in = ["backend/app/techintel/research.py"]
+tests = ["backend/tests/test_research.py"]
+note = ""
+
+[[requirement]]
+id = "S10.2"
+title = "10.2 `tech-lock.json` (schema v1)"
+status = "OK"
+implemented_in = ["backend/app/techintel/tech_lock.py"]
+tests = ["backend/tests/test_tech_lock.py"]
+note = ""
+
+[[requirement]]
+id = "S10.3"
+title = "10.3 Dependency Profile and verdict"
+status = "OK"
+implemented_in = ["backend/app/techintel/dependency_profile.py"]
+tests = ["backend/tests/test_dependency_profile.py"]
+note = ""
+
+[[requirement]]
+id = "S10.4"
+title = "10.4 Dependency flow (the Worker cannot add dependencies silently)"
+status = "OK"
+implemented_in = ["backend/app/techintel/flow.py"]
+tests = ["backend/tests/test_dependency_flow.py"]
+note = ""
+
+[[requirement]]
+id = "S10.5"
+title = "10.5 Research client"
+status = "OK"
+implemented_in = ["backend/app/techintel/research.py"]
+tests = ["backend/tests/test_research.py"]
+note = ""
+
+[[requirement]]
+id = "S10.6"
+title = "10.6 Technology radar (keeps everything current)"
+status = "OK"
+implemented_in = ["backend/app/techintel/radar.py"]
+tests = ["backend/tests/test_radar.py"]
+note = ""
+
+[[requirement]]
+id = "S11"
+title = "11. Inception phase"
+status = "OK"
+implemented_in = ["backend/app/llm/inception.py", "backend/app/llm/inception_interview.py"]
+tests = ["backend/tests/test_inception.py", "backend/tests/test_inception_interview.py"]
+note = ""
+
+[[requirement]]
+id = "S12"
+title = "12. Contract-first freeze and ARR"
+status = "OK"
+implemented_in = ["backend/app/llm/contracts.py", "backend/app/llm/contract_tests.py"]
+tests = ["backend/tests/test_contracts.py", "backend/tests/test_contract_tests.py"]
+note = ""
+
+[[requirement]]
+id = "S13"
+title = "13. Handoff contract and completion detection"
+status = "OK"
+implemented_in = ["backend/app/git/completion.py", "backend/app/core/steps_work.py"]
+tests = ["backend/tests/test_completion.py"]
+note = ""
+
+[[requirement]]
+id = "S14"
+title = "14. Git workflow and push policy"
+status = "OK"
+implemented_in = ["backend/app/git/repo.py", "backend/app/core/git_guard.py"]
+tests = ["backend/tests/test_git_repo.py", "backend/tests/test_git_guard.py"]
+note = ""
+
+[[requirement]]
+id = "S15"
+title = "15. Verification pipeline (DevSecOps inner loop)"
+status = "OK"
+implemented_in = ["backend/app/pipeline/verifier.py", "backend/app/pipeline/devsecops.py"]
+tests = ["backend/tests/test_verifier.py", "backend/tests/test_default_gates.py"]
+note = ""
+
+[[requirement]]
+id = "S16"
+title = "16. Retry ladder and circuit breaker"
+status = "OK"
+implemented_in = ["backend/app/core/ladder.py"]
+tests = ["backend/tests/test_ladder.py"]
+note = ""
+
+[[requirement]]
+id = "S17"
+title = "17. Dynamic auto-slice"
+status = "OK"
+implemented_in = ["backend/app/llm/slicer.py"]
+tests = ["backend/tests/test_slicer.py"]
+note = ""
+
+[[requirement]]
+id = "S18"
+title = "18. Human triage console and override"
+status = "OK"
+implemented_in = ["backend/app/core/triage.py", "backend/app/core/halt_report.py"]
+tests = ["backend/tests/test_triage.py", "backend/tests/test_halt_report.py"]
+note = ""
+
+[[requirement]]
+id = "S19"
+title = "19. Memory system (`.gladron_brain`)"
+status = "OK"
+implemented_in = ["backend/app/memory/brain_store.py", "backend/app/memory/rules.py"]
+tests = ["backend/tests/test_brain_store.py", "backend/tests/test_rules.py"]
+note = ""
+
+[[requirement]]
+id = "S20"
+title = "20. Security model"
+status = "OK"
+implemented_in = ["backend/app/core/security.py", "backend/app/core/redactor.py"]
+tests = ["backend/tests/test_middleware.py", "backend/tests/test_redactor.py"]
+note = ""
+
+[[requirement]]
+id = "S21"
+title = "21. Cost and quota governance"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.4"
+
+[[requirement]]
+id = "S22"
+title = "22. Reliability and recovery"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.3"
+
+[[requirement]]
+id = "S23"
+title = "23. UX principles"
+status = "NA"
+implemented_in = []
+tests = []
+note = "User interface and experience design principles; realized across frontend components."
+
+[[requirement]]
+id = "S24"
+title = "24. Standing Orders (Operational-phase module tasks; during Bootstrap `[BOOT M<id>]` micro-prompts, section 26 F1–F14 go"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Standing orders for operational phase; during bootstrap Flash Protocol F1-F14 governs."
+
+[[requirement]]
+id = "S25"
+title = "25. Settings (`settings.toml` + `policy.toml`, safe defaults)"
+status = "OK"
+implemented_in = ["backend/app/core/config.py"]
+tests = ["backend/tests/test_config.py"]
+note = ""
+
+[[requirement]]
+id = "S26"
+title = "26. Constrained-Worker Operating Protocol (the FLASH PROTOCOL)"
+status = "OK"
+implemented_in = ["scripts/check_stubs.py", "AGENTS.md"]
+tests = ["scripts/tests/test_check_stubs.py"]
+note = ""
+
+[[requirement]]
+id = "S26.1"
+title = "26.1 Rules F1–F14 (they apply to every micro-prompt, verbatim)"
+status = "OK"
+implemented_in = ["scripts/check_stubs.py", "AGENTS.md"]
+tests = ["scripts/tests/test_check_stubs.py"]
+note = ""
+
+[[requirement]]
+id = "S26.2"
+title = "26.2 Checkpoint report (exact format)"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Specification of terminal checkpoint report format emitted at completion of micro-prompts."
+
+[[requirement]]
+id = "S26.3"
+title = "26.3 Micro-prompt contract (what every micro-prompt in the pack contains)"
+status = "NA"
+implemented_in = []
+tests = []
+note = "Specification of micro-prompt structure and contract followed throughout bootstrap."
+
+[[requirement]]
+id = "S26.4"
+title = "26.4 Anti-weakening guards"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g0_anticheat.py"]
+tests = ["backend/tests/test_g0_anticheat.py"]
+note = ""
+
+[[requirement]]
+id = "T1"
+title = "**T1 Prompt injection** (diffs, logs, web pages, comments, research pages, graph content)"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T2"
+title = "**T2 Reward hacking**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T3"
+title = "**T3 Secret leakage**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T4"
+title = "**T4 Local web attacks**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T5"
+title = "**T5 Memory poisoning**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T6"
+title = "**T6 Supply chain**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T7"
+title = "**T7 Runaway cost/loops**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T8"
+title = "**T8 Destructive Worker actions**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T9"
+title = "**T9 Path traversal / command injection**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T10"
+title = "**T10 SSRF via custom endpoints / research fetcher**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T11"
+title = "**T11 History tampering**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T12"
+title = "**T12 Code Map poisoning / tool supply chain**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T13"
+title = "**T13 Hallucinated facts about the world**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"
+
+[[requirement]]
+id = "T14"
+title = "**T14 Malicious install scripts / native builds**"
+status = "PARTIAL"
+implemented_in = []
+tests = []
+note = "proof pending M13.2"

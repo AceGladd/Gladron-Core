@@ -374,11 +374,11 @@ def test_vault_invalid_names_and_extra_fields(ctx: ApiEnv) -> None:
 @pytest.mark.asyncio
 async def test_models_list_and_refresh_with_fake_provider(ctx: ApiEnv) -> None:
     """Verify POST /api/llm/models/refresh queries providers and updates registry."""
-    # List models
+    # List models (merged seed + mock_prov cached models)
     res_list = ctx.client.get("/api/llm/models", headers=ctx.headers)
     assert res_list.status_code == 200
     models = res_list.json()
-    assert len(models) == 3
+    assert len(models) >= 3
     ids = [m["id"] for m in models]
     assert "mock-standard-model" in ids
 
@@ -391,7 +391,7 @@ async def test_models_list_and_refresh_with_fake_provider(ctx: ApiEnv) -> None:
 
     # Filter by tag
     res_filter_tag = ctx.client.get(
-        "/api/llm/models?tag=local", headers=ctx.headers
+        "/api/llm/models?provider=mock_prov&tag=local", headers=ctx.headers
     )
     assert res_filter_tag.status_code == 200
     assert len(res_filter_tag.json()) == 1

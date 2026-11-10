@@ -40,17 +40,18 @@ from app.core.types import make_fingerprint
 from app.core.winapi import JobObject, get_idle_seconds
 from app.db.base import Base
 from app.db.migrate import alembic_config, current_revision, run_migrations
+from app.db.models_chat import ChatMessage, ChatSession
 from app.db.models_core import Module, Project
 from app.db.session import make_engine, make_session_factory, sqlite_url
 
 
 def test_run_migrations_creates_tables_and_sets_revision(tmp_path: Path) -> None:
-    """run_migrations creates all 18 tables + alembic_version, sets revision 0001, and is idempotent."""
+    """run_migrations creates all 19 tables + alembic_version, sets revision 0002, and is idempotent."""
     db_path = tmp_path / "m.db"
     assert current_revision(db_path) is None
 
     run_migrations(db_path)
-    assert current_revision(db_path) == "0001"
+    assert current_revision(db_path) == "0002"
 
     engine = make_engine(db_path)
     try:
@@ -58,14 +59,14 @@ def test_run_migrations_creates_tables_and_sets_revision(tmp_path: Path) -> None
             tables = set(conn.dialect.get_table_names(conn))
             expected = set(Base.metadata.tables.keys()) | {"alembic_version"}
             assert tables == expected
-            assert len(tables) == 19
-            assert len(Base.metadata.tables) == 18
+            assert len(tables) == 20
+            assert len(Base.metadata.tables) == 19
     finally:
         engine.dispose()
 
     # Running migrations again is a no-op
     run_migrations(db_path)
-    assert current_revision(db_path) == "0001"
+    assert current_revision(db_path) == "0002"
 
 
 def test_no_drift_between_migrated_db_and_metadata(tmp_path: Path) -> None:
@@ -87,7 +88,7 @@ def test_downgrade_to_base_leaves_only_alembic_version(tmp_path: Path) -> None:
     """command.downgrade to 'base' removes all application tables leaving only alembic_version."""
     db_path = tmp_path / "downgrade.db"
     run_migrations(db_path)
-    assert current_revision(db_path) == "0001"
+    assert current_revision(db_path) == "0002"
 
     cfg = alembic_config(sqlite_url(db_path))
     command.downgrade(cfg, "base")
@@ -109,7 +110,7 @@ def test_migration_with_percent_in_path(tmp_path: Path) -> None:
     db_path = percent_dir / "mig.db"
 
     run_migrations(db_path)
-    assert current_revision(db_path) == "0001"
+    assert current_revision(db_path) == "0002"
 
 
 def test_migrated_database_accepts_inserts_and_enforces_check_constraints(tmp_path: Path) -> None:
@@ -148,6 +149,170 @@ def test_migrated_database_accepts_inserts_and_enforces_check_constraints(tmp_pa
 def test_current_revision_nonexistent_file(tmp_path: Path) -> None:
     """current_revision returns None for a nonexistent database file without raising."""
     assert current_revision(tmp_path / "does_not_exist.db") is None
+
+
+def test_upgrade_0001_to_0002_preserves_data_and_downgrades_to_0001(tmp_path: Path) -> None:
+    """Upgrading 0001 -> 0002 preserves existing rows and downgrading to 0001 drops chat_messages."""
+    import sqlalchemy as sa
+
+    db_path = tmp_path / "upgrade_path.db"
+    cfg = alembic_config(sqlite_url(db_path))
+    command.upgrade(cfg, "0001")
+    assert current_revision(db_path) == "0001"
+
+    engine = make_engine(db_path)
+    factory_0001 = make_session_factory(engine)
+    try:
+        with factory_0001() as session:
+            proj = Project(
+                id="proj_existing_01",
+                name="ExistingProj",
+                target_repo_path="/repo/ex",
+            )
+            session.add(proj)
+            session.commit()
+
+        now_iso = "2026-04-20 00:00:00"
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_sessions ("
+                    "id, project_id, title, provider, model, created_at, updated_at"
+                    ") VALUES ("
+                    ":id, :pid, :title, 'anthropic', 'claude-sonnet-4-6', :ts, :ts"
+                    ")"
+                ),
+                {
+                    "id": "sess_existing_01",
+                    "pid": "proj_existing_01",
+                    "title": "Legacy Chat",
+                    "ts": now_iso,
+                },
+            )
+    finally:
+        engine.dispose()
+
+    command.upgrade(cfg, "0002")
+    assert current_revision(db_path) == "0002"
+
+    engine = make_engine(db_path)
+    factory = make_session_factory(engine)
+    try:
+        with factory() as session:
+            proj = session.query(Project).filter_by(id="proj_existing_01").one()
+            assert proj.name == "ExistingProj"
+            chat_sess = session.query(ChatSession).filter_by(id="sess_existing_01").one()
+            assert chat_sess.title == "Legacy Chat"
+            assert chat_sess.archived is False
+
+            msg = ChatMessage(
+                session_id=chat_sess.id,
+                project_id=proj.id,
+                role="user",
+                content="Hello after upgrade",
+                tokens_in=10,
+                tokens_out=0,
+            )
+            session.add(msg)
+            session.commit()
+            assert session.query(ChatMessage).count() == 1
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "0001")
+    assert current_revision(db_path) == "0001"
+
+    engine = make_engine(db_path)
+    try:
+        with engine.connect() as conn:
+            tables = set(conn.dialect.get_table_names(conn))
+            assert "chat_messages" not in tables
+            assert "chat_sessions" in tables
+            row = conn.execute(
+                sa.text("SELECT title FROM chat_sessions WHERE id = 'sess_existing_01'")
+            ).fetchone()
+            assert row is not None
+            assert row[0] == "Legacy Chat"
+    finally:
+        engine.dispose()
+
+
+def test_chat_messages_cascade_delete_and_role_check(tmp_path: Path) -> None:
+    """Deleting a ChatSession or Project cascades to ChatMessage rows; invalid role is rejected."""
+    db_path = tmp_path / "chat_cascade.db"
+    run_migrations(db_path)
+
+    engine = make_engine(db_path)
+    factory = make_session_factory(engine)
+    try:
+        with factory() as session:
+            p1 = Project(name="ChatProj1", target_repo_path="/repos/cp1")
+            p2 = Project(name="ChatProj2", target_repo_path="/repos/cp2")
+            session.add_all([p1, p2])
+            session.flush()
+
+            s1 = ChatSession(project_id=p1.id, title="Session 1")
+            s2 = ChatSession(project_id=p2.id, title="Session 2", archived=True)
+            session.add_all([s1, s2])
+            session.flush()
+
+            m1 = ChatMessage(
+                session_id=s1.id,
+                project_id=p1.id,
+                role="user",
+                content="Question 1",
+                tokens_in=12,
+            )
+            m2 = ChatMessage(
+                session_id=s1.id,
+                project_id=p1.id,
+                role="assistant",
+                content="Answer 1",
+                provider="anthropic",
+                model="claude-sonnet-4-6",
+                used_fallback=True,
+                tokens_in=12,
+                tokens_out=34,
+            )
+            m3 = ChatMessage(
+                session_id=s2.id,
+                project_id=p2.id,
+                role="system",
+                content="System prompt",
+            )
+            session.add_all([m1, m2, m3])
+            session.commit()
+
+            assert session.query(ChatMessage).count() == 3
+
+            # Delete session s1 -> cascades m1 and m2
+            session.delete(s1)
+            session.commit()
+            remaining = session.query(ChatMessage).all()
+            assert len(remaining) == 1
+            assert remaining[0].id == m3.id
+
+            # Delete project p2 -> cascades s2 and m3
+            session.delete(p2)
+            session.commit()
+            assert session.query(ChatSession).count() == 0
+            assert session.query(ChatMessage).count() == 0
+
+        with factory() as session, pytest.raises(IntegrityError):
+            p_check = session.query(Project).filter_by(name="ChatProj1").one()
+            s_check = ChatSession(project_id=p_check.id, title="Bad Role Session")
+            session.add(s_check)
+            session.flush()
+            bad_msg = ChatMessage(
+                session_id=s_check.id,
+                project_id=p_check.id,
+                role="invalid_role",
+                content="Should fail CHECK",
+            )
+            session.add(bad_msg)
+            session.flush()
+    finally:
+        engine.dispose()
 
 
 def test_migrations_coverage_support(tmp_path: Path) -> None:

@@ -28,6 +28,8 @@ from app.core.enums import (
     RunState,
 )
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime, str_enum
+from app.db.models_chat import ChatMessage as ChatMessage
+from app.db.models_chat import ChatSession as ChatSession
 
 
 class Project(Base, IdMixin, TimestampMixin):
@@ -145,22 +147,6 @@ class ModuleFile(Base, TimestampMixin):
     )
     path: Mapped[str] = mapped_column(String(1000), primary_key=True)
     last_commit: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
-
-
-class ChatSession(Base, IdMixin, TimestampMixin):
-    """Interactive conversation history associated with a project."""
-
-    __tablename__ = "chat_sessions"
-
-    project_id: Mapped[str] = mapped_column(
-        String(32),
-        ForeignKey("projects.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    title: Mapped[str] = mapped_column(String(300), nullable=False, default="New chat")
-    provider: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)
-    model: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
 
 
 class Attempt(Base, IdMixin, TimestampMixin):

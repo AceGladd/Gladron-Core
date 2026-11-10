@@ -9,6 +9,7 @@ from alembic.autogenerate.api import AutogenContext
 from sqlalchemy import engine_from_config, pool
 
 from app.db import (
+    models_chat,  # noqa: F401
     models_core,  # noqa: F401
     models_ext,  # noqa: F401
 )

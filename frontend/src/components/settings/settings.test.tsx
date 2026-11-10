@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import {
   codemap as codemapApi,
@@ -13,12 +13,14 @@ import {
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
+import type { CatalogResponse, RouteEntry } from "../../api/types";
 import {
   MiniWidget,
   Onboarding,
   SettingsModal,
   validateCustomEndpoint,
 } from "./SettingsModal";
+import { ModelsPanel, PURPOSE_KEYS } from "./ModelsPanel";
 
 // Polyfill native HTMLDialogElement methods and Clipboard for JSDOM
 beforeAll(() => {
@@ -607,3 +609,248 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
     });
   });
 });
+
+const BRAND_IDS = [
+  "anthropic",
+  "openai",
+  "gemini",
+  "deepseek",
+  "xai",
+  "mistral",
+  "qwen",
+  "groq",
+  "openrouter",
+  "ollama",
+] as const;
+
+function makeCatalog(
+  statuses: Partial<Record<string, string>> = {},
+): CatalogResponse {
+  return {
+    brands: BRAND_IDS.map((id, index) => ({
+      id,
+      label: id.toUpperCase(),
+      keyless: id === "ollama",
+      local: id === "ollama",
+      key_set: id !== "ollama" && index % 2 === 0,
+      models: 2,
+      status: statuses[id] ?? "cached",
+      fetched_at: "2026-11-10T10:00:00.000Z",
+    })),
+    models: BRAND_IDS.flatMap((provider) => [
+      {
+        id: `${provider}-large`,
+        provider,
+        context_window: 128000,
+        input_price_per_mtok: 3,
+        output_price_per_mtok: 15,
+        tags: ["coding", "chat"],
+      },
+      {
+        id: `${provider}-mini`,
+        provider,
+        context_window: 32000,
+        input_price_per_mtok: 0.5,
+        output_price_per_mtok: 1.5,
+        tags: ["cheap"],
+      },
+    ]),
+  };
+}
+
+const MODEL_USAGE = {
+  by_model: [
+    {
+      provider: "openai",
+      model: "openai-large",
+      tokens_in: 120,
+      tokens_out: 30,
+      calls: 4,
+      cost_usd: 0.12,
+      last_used_at: null,
+    },
+  ],
+  items: [],
+  totals: { tokens_in: 120, tokens_out: 30, calls: 4, cost_usd: 0.12 },
+  spent_today_usd: 0.12,
+  daily_budget_usd: 5,
+};
+
+describe("ModelsPanel and project-scoped settings", () => {
+  let putRoutesSpy: MockInstance;
+
+  beforeEach(() => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "test-proj",
+          repo_path: "C:/test",
+          base_branch: "master",
+          created_at: "2026-11-08",
+        },
+      ],
+      activeProjectId: "p1",
+    });
+    const catalog = makeCatalog();
+    const defaultRoute: RouteEntry = {
+      provider: "anthropic",
+      model: "anthropic-large",
+      fallback_provider: "groq",
+      fallback_model: "groq-large",
+    };
+    useSettingsStore.setState({
+      catalog,
+      models: catalog.models.map((model) => model.id),
+      routesByProject: {
+        p1: { default: defaultRoute },
+        p2: {
+          default: { provider: "openai", model: "openai-mini" },
+        },
+      },
+      routes: { default: defaultRoute },
+      usageByProject: { p1: MODEL_USAGE },
+      error: { ...useSettingsStore.getState().error, routes: null },
+    });
+    vi.spyOn(useSettingsStore.getState(), "loadCatalog").mockResolvedValue();
+    vi.spyOn(useSettingsStore.getState(), "loadUsage").mockResolvedValue();
+    putRoutesSpy = vi.spyOn(llmApi, "putRoutes").mockResolvedValue({ ok: true });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("lists all 10 brands on the left", () => {
+    render(<ModelsPanel projectId="p1" />);
+
+    expect(screen.getAllByTestId(/^brand-row-/)).toHaveLength(10);
+    expect(screen.getByTestId("brand-row-ollama")).toHaveTextContent("Local");
+    expect(screen.getByTestId("brand-row-anthropic")).toHaveTextContent("Key set");
+    expect(screen.getByTestId("brand-row-groq")).toHaveTextContent("No key");
+  });
+
+  it("lists the selected brand models with project usage numbers", () => {
+    render(<ModelsPanel projectId="p1" />);
+
+    fireEvent.click(screen.getByTestId("brand-row-openai"));
+
+    expect(screen.getByTestId("model-row-openai-large")).toBeInTheDocument();
+    expect(screen.getByTestId("model-usage-openai-large")).toHaveTextContent(
+      "120 in · 30 out · 4 calls · $0.12",
+    );
+    expect(screen.getByTestId("model-row-openai-large")).toHaveTextContent(
+      "$3/M in · $15/M out",
+    );
+    expect(screen.getByTestId("model-row-openai-mini")).toBeInTheDocument();
+  });
+
+  it("sync calls refresh and updates per-brand statuses", async () => {
+    const refreshSpy = vi
+      .spyOn(llmApi, "refresh")
+      .mockResolvedValue({ ok: true });
+    const catalogSpy = vi
+      .spyOn(llmApi, "catalog")
+      .mockResolvedValue(makeCatalog({ anthropic: "ok", openai: "ok" }));
+
+    render(<ModelsPanel projectId="p1" />);
+    expect(screen.getByTestId("brand-row-anthropic")).toHaveTextContent("cached");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync models" }));
+
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledWith({ force: true });
+    });
+    await waitFor(() => {
+      expect(catalogSpy).toHaveBeenCalled();
+      expect(screen.getByTestId("brand-row-anthropic")).toHaveTextContent("ok");
+    });
+  });
+
+  it("saves default primary and fallback for project A without touching project B", async () => {
+    vi.useFakeTimers();
+    render(<ModelsPanel projectId="p1" />);
+
+    fireEvent.change(screen.getByLabelText("Default primary brand"), {
+      target: { value: "openai" },
+    });
+    fireEvent.change(screen.getByLabelText("Default fallback brand"), {
+      target: { value: "gemini" },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+
+    expect(putRoutesSpy).toHaveBeenCalledWith("p1", {
+      routes: {
+        default: {
+          provider: "openai",
+          model: "openai-large",
+          fallback_provider: "gemini",
+          fallback_model: "gemini-large",
+        },
+      },
+    });
+    expect(useSettingsStore.getState().routesByProject["p2"]?.default).toEqual({
+      provider: "openai",
+      model: "openai-mini",
+    });
+    vi.useRealTimers();
+  });
+
+  it("shows exactly the 9 real purposes and rejects fallback equal to primary inline", async () => {
+    vi.useFakeTimers();
+    render(<ModelsPanel projectId="p1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Per-purpose overrides" }));
+
+    expect(PURPOSE_KEYS).toEqual([
+      "chat",
+      "decompose",
+      "inception",
+      "diagnose",
+      "audit",
+      "red_team",
+      "research",
+      "preflight",
+      "summarize",
+    ]);
+    expect(screen.getAllByTestId(/^purpose-row-/)).toHaveLength(9);
+
+    fireEvent.change(screen.getByLabelText("Default fallback brand"), {
+      target: { value: "anthropic" },
+    });
+    fireEvent.change(screen.getByLabelText("Default fallback model"), {
+      target: { value: "anthropic-large" },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+
+    expect(screen.getByTestId("route-validation-error")).toHaveTextContent(
+      "Fallback must differ from the primary model.",
+    );
+    expect(putRoutesSpy).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("API keys section lists the 10 catalog brands", () => {
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
+
+    expect(screen.getAllByTestId(/^provider-row-/)).toHaveLength(10);
+    expect(screen.getByTestId("provider-row-anthropic")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-row-ollama")).toBeInTheDocument();
+  });
+
+  it("defaults the project scope to the active project", () => {
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="models" />);
+
+    expect(screen.getByLabelText("Project scope")).toHaveValue("p1");
+    expect(screen.getByTestId("models-panel")).toBeInTheDocument();
+  });
+});
+

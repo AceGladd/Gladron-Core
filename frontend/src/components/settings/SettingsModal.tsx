@@ -21,9 +21,9 @@ import {
   llm as llmApi,
 } from "../../api/endpoints";
 import type {
+  CatalogModel,
   PrivacyConfig,
   ProbeResult,
-  RouteEntry,
 } from "../../api/types";
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
@@ -34,7 +34,8 @@ import {
   Card,
   EmptyState,
 } from "../ui/primitives";
-import { Modal, Tabs, type TabItem } from "../ui/primitives2";
+import { Modal } from "../ui/primitives2";
+import { ModelsPanel } from "./ModelsPanel";
 
 // ============================================================================
 // Types & Interfaces
@@ -178,13 +179,12 @@ export function validateCustomEndpoint(
   };
 }
 
-function defaultModelForProvider(provider: string): string {
-  if (provider === "anthropic") return "claude-3-5-sonnet-20241022";
-  if (provider === "openai") return "gpt-4o";
-  if (provider === "groq") return "llama-3.3-70b-versatile";
-  if (provider === "gemini") return "gemini-1.5-pro";
-  if (provider === "ollama") return "llama3.1";
-  return "default";
+function defaultModelForProvider(provider: string, models: CatalogModel[]): string {
+  return models.find((model) => model.provider === provider)?.id ?? "default";
+}
+
+function monotonicNow(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
 // ============================================================================
@@ -194,7 +194,7 @@ function defaultModelForProvider(provider: string): string {
 export function SettingsModal({
   open,
   onClose,
-  projectId = "default",
+  projectId,
   defaultTab = "providers",
   hasCustomEndpointApi = false,
   hasSafetyModesApi = false,
@@ -202,12 +202,16 @@ export function SettingsModal({
   hasDoctorEndpoint = false,
   className,
 }: SettingsModalProps): ReactElement | null {
+  const activeProjectId = useProjectsStore((s) => s.activeProjectId);
+  const projects = useProjectsStore((s) => s.projects);
+  const initialProjectId = projectId ?? activeProjectId ?? "default";
+
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const [scopeProjectId, setScopeProjectId] = useState<string>(initialProjectId);
 
   // Settings Store bindings
   const vaultKeys = useSettingsStore((s) => s.vaultKeys);
-  const models = useSettingsStore((s) => s.models);
-  const routes = useSettingsStore((s) => s.routes);
+  const catalog = useSettingsStore((s) => s.catalog);
   const privacy = useSettingsStore((s) => s.privacy);
   const budget = useSettingsStore((s) => s.budget);
   const workersProbe = useSettingsStore((s) => s.workersProbe);
@@ -218,12 +222,12 @@ export function SettingsModal({
   const loadVault = useSettingsStore((s) => s.loadVault);
   const putKey = useSettingsStore((s) => s.putKey);
   const deleteKey = useSettingsStore((s) => s.deleteKey);
-  const loadModels = useSettingsStore((s) => s.loadModels);
+  const loadCatalog = useSettingsStore((s) => s.loadCatalog);
   const loadRoutes = useSettingsStore((s) => s.loadRoutes);
-  const saveRoutes = useSettingsStore((s) => s.saveRoutes);
   const loadPrivacy = useSettingsStore((s) => s.loadPrivacy);
   const savePrivacy = useSettingsStore((s) => s.savePrivacy);
   const loadBudget = useSettingsStore((s) => s.loadBudget);
+  const loadUsage = useSettingsStore((s) => s.loadUsage);
   const loadWorkersProbe = useSettingsStore((s) => s.loadWorkersProbe);
   const loadWorkersPriority = useSettingsStore((s) => s.loadWorkersPriority);
   const saveWorkersPriority = useSettingsStore((s) => s.saveWorkersPriority);
@@ -252,7 +256,7 @@ export function SettingsModal({
   const [customFormSuccess, setCustomFormSuccess] = useState(false);
 
   // Models & Routing state
-  const [isRefreshingModels, setIsRefreshingModels] = useState(false);
+  // (ModelsPanel owns catalog browsing, usage, and routing drafts.)
 
   // Safety Modes state
   const [safetyModes, setSafetyModes] = useState<SafetyModesConfig>({
@@ -283,21 +287,23 @@ export function SettingsModal({
   useEffect(() => {
     if (!open) return;
     void loadVault();
-    void loadModels();
-    void loadRoutes(projectId);
-    void loadPrivacy(projectId);
-    void loadBudget(projectId);
+    void loadCatalog();
+    void loadRoutes(scopeProjectId);
+    void loadPrivacy(scopeProjectId);
+    void loadBudget(scopeProjectId);
+    void loadUsage(scopeProjectId);
     void loadWorkersProbe();
     void loadWorkersPriority();
-    void loadHooksStatus(projectId);
+    void loadHooksStatus(scopeProjectId);
   }, [
     open,
-    projectId,
+    scopeProjectId,
     loadVault,
-    loadModels,
+    loadCatalog,
     loadRoutes,
     loadPrivacy,
     loadBudget,
+    loadUsage,
     loadWorkersProbe,
     loadWorkersPriority,
     loadHooksStatus,
@@ -315,6 +321,16 @@ export function SettingsModal({
     );
   };
 
+  const keyProviders =
+    catalog && catalog.brands.length > 0
+      ? catalog.brands
+      : BUILTIN_PROVIDERS.map((id) => ({
+          id,
+          label: id,
+          keyless: false,
+          key_set: false,
+        }));
+
   // 1. Submit password key (clears and unmounts immediately)
   const handleSaveKey = async (providerName: string): Promise<void> => {
     const valueToSubmit = secretInput;
@@ -330,13 +346,13 @@ export function SettingsModal({
   // 2. Test Connection
   const handleTestConnection = async (providerName: string): Promise<void> => {
     setTestingProvider(providerName);
-    const start = performance.now();
+    const start = monotonicNow();
     try {
       const res = await llmApi.test({
         provider: providerName,
-        model: defaultModelForProvider(providerName),
+        model: defaultModelForProvider(providerName, catalog?.models ?? []),
       });
-      const latencyMs = Math.round(performance.now() - start);
+      const latencyMs = Math.round(monotonicNow() - start);
       setTestResults((prev) => ({
         ...prev,
         [providerName]: {
@@ -345,7 +361,7 @@ export function SettingsModal({
         },
       }));
     } catch (err: unknown) {
-      const latencyMs = Math.round(performance.now() - start);
+      const latencyMs = Math.round(monotonicNow() - start);
       let errCode = "FAILED";
       if (err && typeof err === "object" && "status" in err) {
         const statusVal = err.status;
@@ -424,15 +440,16 @@ export function SettingsModal({
     }
   };
 
-  const tabs: TabItem[] = [
-    { id: "providers", label: "Providers" },
-    { id: "custom", label: "Custom Endpoint" },
-    { id: "models", label: "Models & Routing" },
+  const navItems: { id: string; label: string }[] = [
+    { id: "models", label: "Project models" },
+    { id: "providers", label: "API keys" },
+    { id: "custom", label: "Custom endpoint" },
     { id: "workers", label: "Workers" },
-    { id: "safety", label: "Safety Modes" },
+    { id: "safety", label: "Safety" },
     { id: "budget", label: "Budget" },
     { id: "doctor", label: "Doctor" },
   ];
+  const projectScoped = ["models", "workers", "safety", "budget"].includes(activeTab);
 
   return (
     <Modal
@@ -448,8 +465,54 @@ export function SettingsModal({
         </div>
       }
     >
-      <div className={`space-y-4 ${className ?? ""}`} data-testid="settings-modal">
-        <Tabs tabs={tabs} activeId={activeTab} onChange={setActiveTab}>
+      <div
+        className={`flex h-[78vh] min-h-[520px] flex-col ${className ?? ""}`}
+        data-testid="settings-modal"
+      >
+        <div className="flex min-h-0 flex-1">
+          <nav
+            aria-label="Settings sections"
+            className="w-48 shrink-0 space-y-1 border-r border-border pr-2"
+          >
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`settings-nav-${item.id}`}
+                aria-current={activeTab === item.id ? "page" : undefined}
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full rounded px-2 py-1.5 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  activeTab === item.id
+                    ? "bg-muted-bg font-medium text-foreground"
+                    : "text-muted hover:bg-muted-bg hover:text-foreground"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="min-w-0 flex-1 space-y-3 overflow-y-auto pl-4">
+            {projectScoped && (
+              <label className="flex items-center gap-2 text-xs text-muted">
+                Project scope
+                <select
+                  aria-label="Project scope"
+                  value={scopeProjectId}
+                  onChange={(event) => setScopeProjectId(event.target.value)}
+                  className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                >
+                  {projects.length === 0 && (
+                    <option value={scopeProjectId}>{scopeProjectId}</option>
+                  )}
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           {/* ================================================================
               TAB 1: PROVIDERS
               ================================================================ */}
@@ -460,8 +523,9 @@ export function SettingsModal({
               </div>
 
               <div className="space-y-3">
-                {BUILTIN_PROVIDERS.map((provider) => {
-                  const configured = isKeyConfigured(provider);
+                {keyProviders.map((brand) => {
+                  const provider = brand.id;
+                  const configured = Boolean(brand.key_set) || isKeyConfigured(provider);
                   const isSettingThis = activeInputProvider === provider;
                   const testRes = testResults[provider];
 
@@ -473,8 +537,8 @@ export function SettingsModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-3">
-                          <span className="font-medium text-sm text-[var(--color-fg)] capitalize">
-                            {provider}
+                          <span className="font-medium text-sm text-[var(--color-fg)]">
+                            {brand.label}
                           </span>
                           <span
                             data-testid={`key-state-${provider}`}
@@ -749,107 +813,8 @@ export function SettingsModal({
               ================================================================ */}
           {activeTab === "models" && (
             <div className="space-y-4 text-xs" data-testid="tab-models">
-              <div className="flex items-center justify-between p-3 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md">
-                <div>
-                  <div className="font-semibold text-sm text-[var(--color-fg)]">Model Registry</div>
-                  <div className="text-[var(--color-fg-muted)]">
-                    {models.length} model(s) available across configured providers.
-                  </div>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={isRefreshingModels}
-                  disabled={isRefreshingModels}
-                  onClick={() => {
-                    setIsRefreshingModels(true);
-                    void (async () => {
-                      try {
-                        await llmApi.refresh({});
-                        await loadModels();
-                      } finally {
-                        setIsRefreshingModels(false);
-                      }
-                    })();
-                  }}
-                >
-                  Refresh models
-                </Button>
-              </div>
+              <ModelsPanel key={scopeProjectId} projectId={scopeProjectId} />
 
-              {/* Purpose Routing Table */}
-              <Card title="Purpose Model Routes">
-                <div className="space-y-3">
-                  {["chat", "code", "architect", "review", "diagnose"].map((purpose) => {
-                    const currentRoute: RouteEntry = routes[purpose] ?? {
-                      provider: "anthropic",
-                      model: "claude-3-5-sonnet-20241022",
-                    };
-
-                    return (
-                      <div
-                        key={purpose}
-                        data-testid={`route-row-${purpose}`}
-                        className="flex flex-wrap items-center justify-between gap-3 p-2 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded"
-                      >
-                        <div className="font-mono font-medium text-[var(--color-fg)] uppercase">
-                          {purpose}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <select
-                            aria-label={`Provider for ${purpose}`}
-                            value={currentRoute.provider}
-                            onChange={(e) => {
-                              const nextRoutes = {
-                                ...routes,
-                                [purpose]: {
-                                  ...currentRoute,
-                                  provider: e.target.value,
-                                },
-                              };
-                              void saveRoutes(projectId, nextRoutes);
-                            }}
-                            className="px-2 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                          >
-                            {BUILTIN_PROVIDERS.map((p) => (
-                              <option key={p} value={p}>
-                                {p}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            aria-label={`Model for ${purpose}`}
-                            value={currentRoute.model}
-                            onChange={(e) => {
-                              const nextRoutes = {
-                                ...routes,
-                                [purpose]: {
-                                  ...currentRoute,
-                                  model: e.target.value,
-                                },
-                              };
-                              void saveRoutes(projectId, nextRoutes);
-                            }}
-                            className="px-2 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                          >
-                            {models.length > 0 ? (
-                              models.map((m) => (
-                                <option key={m} value={m}>
-                                  {m}
-                                </option>
-                              ))
-                            ) : (
-                              <option value={currentRoute.model}>{currentRoute.model}</option>
-                            )}
-                          </select>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-
-              {/* Privacy Policies */}
               <Card title="Privacy Settings">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between p-2.5 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
@@ -869,7 +834,7 @@ export function SettingsModal({
                           ...privacy,
                           local_only: e.target.checked,
                         };
-                        void savePrivacy(projectId, updated);
+                        void savePrivacy(scopeProjectId, updated);
                       }}
                       className="w-4 h-4"
                     />
@@ -897,7 +862,7 @@ export function SettingsModal({
                                 const nextAck = e.target.checked
                                   ? [...ackList, p]
                                   : ackList.filter((item) => item !== p);
-                                void savePrivacy(projectId, {
+                                void savePrivacy(scopeProjectId, {
                                   ...privacy,
                                   acknowledged_providers: nextAck,
                                 });
@@ -947,7 +912,7 @@ export function SettingsModal({
                               void handleMovePriority(idx, "up");
                             }}
                           >
-                            ▲
+                            â–²
                           </Button>
                           <Button
                             variant="ghost"
@@ -958,7 +923,7 @@ export function SettingsModal({
                               void handleMovePriority(idx, "down");
                             }}
                           >
-                            ▼
+                            â–¼
                           </Button>
                         </div>
                       </div>
@@ -1015,7 +980,7 @@ export function SettingsModal({
                     variant="primary"
                     size="sm"
                     onClick={() => {
-                      void installHooks(projectId);
+                      void installHooks(scopeProjectId);
                     }}
                   >
                     Install/Repair hooks
@@ -1298,7 +1263,8 @@ export function SettingsModal({
               )}
             </div>
           )}
-        </Tabs>
+          </div>
+        </div>
       </div>
     </Modal>
   );
@@ -1602,7 +1568,7 @@ export function Onboarding({
       {/* Step 6: Done */}
       {currentStep === 6 && (
         <div className="space-y-4 text-center py-4" data-testid="onboarding-done">
-          <div className="text-2xl">🎉</div>
+          <div className="text-2xl">ðŸŽ‰</div>
           <div className="space-y-1">
             <div className="text-sm font-semibold text-[var(--color-fg)]">Setup Completed</div>
             <p className="text-[var(--color-fg-muted)]">
@@ -1767,3 +1733,4 @@ export function MiniWidget({
     </div>
   );
 }
+

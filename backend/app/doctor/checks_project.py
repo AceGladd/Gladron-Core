@@ -30,6 +30,8 @@ from app.doctor.engine import Check, CheckResult, CheckStatus, DoctorContext, Fi
 from app.memory.brain_store import BrainStore
 from app.techintel.tech_lock import load_lock
 
+SEED_CATALOG_PATH: Final[Path] = Path(__file__).resolve().parents[1] / "llm" / "models.toml"
+
 logger = logging.getLogger(__name__)
 
 SCAFFOLD_FILES: Final[tuple[str, ...]] = (
@@ -261,6 +263,15 @@ def check_llm_registry(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
         apply=None,
     )
     if age is None:
+        if SEED_CATALOG_PATH.is_file():
+            return CheckResult(
+                id="llm.registry",
+                title="LLM model registry freshness",
+                group="llm",
+                status=CheckStatus.OK,
+                cause="seeded catalog available",
+                data={"seeded": True},
+            )
         return CheckResult(
             id="llm.registry",
             title="LLM model registry freshness",

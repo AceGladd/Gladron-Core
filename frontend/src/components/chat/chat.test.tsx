@@ -185,7 +185,9 @@ describe("ChatPane (chat workspace, approval, and specification drawer)", () => 
         expect(decomposeSpy).toHaveBeenCalledWith("p1");
       });
 
-      expect(screen.getByText(/Decomposition executed/)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.getByText(/Decomposition executed/)).toBeInTheDocument();
+      });
     });
   });
 

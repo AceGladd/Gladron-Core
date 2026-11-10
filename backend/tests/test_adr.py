@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -1003,5 +1003,5 @@ def test_adr_service_error_handling(
     # Corrupted brain mirror file falls back to row.created_at.date() in get()
     brain.write_text("knowledge/adr/ADR-001-title.md", "corrupted front matter")
     fetched = service.get(PID, "ADR-001")
-    assert fetched.date == date.today()
+    assert fetched.date == datetime.now(UTC).date()
 

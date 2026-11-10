@@ -81,13 +81,18 @@ function New-GladronShortcut {
         return
     }
 
-    $shell = New-Object -ComObject WScript.Shell    $shortcut = $shell.CreateShortcut($Path)
-    $shortcut.TargetPath = $pythonwExe
-    $shortcut.Arguments = "-m app.launcher"
-    $shortcut.WorkingDirectory = $backendDir
-    $shortcut.IconLocation = "$IconPath,0"
-    $shortcut.Description = "Launch Gladron Core"
-    $shortcut.Save()
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $shortcut = $shell.CreateShortcut($Path)
+        $shortcut.TargetPath = $pythonwExe
+        $shortcut.Arguments = "-m app.launcher"
+        $shortcut.WorkingDirectory = $backendDir
+        $shortcut.IconLocation = "$IconPath,0"
+        $shortcut.Description = "Launch Gladron Core"
+        $shortcut.Save()
+    } finally {
+        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+    }
     Write-Host "Created: $Path"
 }
 

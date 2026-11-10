@@ -322,13 +322,12 @@ def test_check_llm_registry(tmp_path: Path) -> None:
     deps_ok = _make_dummy_deps(tmp_path, model_age=timedelta(days=1))
     assert check_llm_registry(ctx, deps_ok).status == CheckStatus.OK
 
-    # Never refreshed -> WARN
+    # Never refreshed but seeded catalog (M14.3) -> OK
     deps_none = _make_dummy_deps(tmp_path, model_age=None)
     res_none = check_llm_registry(ctx, deps_none)
-    assert res_none.status == CheckStatus.WARN
-    assert "model catalog never refreshed" in res_none.cause
-    assert res_none.fix is not None
-    assert "POST /api/llm/models/refresh" in res_none.fix.command
+    assert res_none.status == CheckStatus.OK
+    assert "seeded catalog" in res_none.cause
+    assert res_none.data.get("seeded") is True
 
     # Stale (> 7 days) -> WARN
     deps_stale = _make_dummy_deps(tmp_path, model_age=timedelta(days=10))

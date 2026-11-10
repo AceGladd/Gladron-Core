@@ -28,6 +28,7 @@ from app.core.enums import (
     RunState,
 )
 from app.core.errors import PathEscapeError, ValidationFailure
+from app.core.safe_exec import safe_run
 from app.db.base import Base
 from app.db.models_core import (
     Attempt,
@@ -486,28 +487,21 @@ def test_hygiene_main_subcommands(tmp_path: Path, capsys: pytest.CaptureFixture[
 @pytest.mark.windows_only
 def test_powershell_scripts_parse_cleanly() -> None:
     repo_root = Path(__file__).resolve().parent.parent.parent
-    start_script = repo_root / "scripts" / "start_gladron.ps1"
-    uninstall_script = repo_root / "scripts" / "uninstall.ps1"
-    shortcut_script = repo_root / "scripts" / "install_shortcut.ps1"
-
-    assert start_script.is_file()
-    assert uninstall_script.is_file()
-    assert shortcut_script.is_file()
-
-    for ps_file in [start_script, uninstall_script, shortcut_script]:
+    scripts = sorted((repo_root / "scripts").glob("*.ps1"))
+    assert scripts, "expected PowerShell scripts in scripts/"
+    for ps_file in scripts:
         target_path = ps_file.as_posix()
         ps_code = (
             "$errors = $null; $tokens = $null;\n"
             f"[System.Management.Automation.Language.Parser]::ParseFile('{target_path}', "
-            "[ref]$tokens, [ref]$errors);\n"
+            "[ref]$tokens, [ref]$errors) | Out-Null;\n"
             "if ($errors.Count -gt 0) { foreach ($e in $errors) { Write-Error $e }; exit 1 } "
             "else { exit 0 }"
         )
-        res = subprocess.run(
+        res = safe_run(
             ["powershell", "-NoProfile", "-Command", ps_code],
-            capture_output=True,
-            text=True,
-            check=False,
+            cwd=repo_root,
+            timeout_s=60.0,
         )
         assert res.returncode == 0, f"Parse error in {ps_file}: {res.stderr}"
 
@@ -540,7 +534,7 @@ def test_start_gladron_dry_run_output_and_safety(tmp_path: Path) -> None:
     assert "Start-Process" in stdout
     assert "-WindowStyle Hidden" in stdout
     assert "http://127.0.0.1:8420/api/health" in stdout
-    assert "20 seconds" in stdout
+    assert "60 seconds" in stdout
     assert "--force-dark-mode" not in stdout
     assert "--app-id" not in stdout
     assert "token" not in stdout.lower()
@@ -588,6 +582,25 @@ def test_install_shortcut_whatif_and_repo_guard(tmp_path: Path) -> None:
     assert "Desktop" in out or "Desktop.lnk" in out
     assert "Start Menu" in out
     assert "token" not in out.lower()
+
+    uninstall_res = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(shortcut_script),
+            "-Uninstall",
+            "-WhatIf",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert uninstall_res.returncode == 0, uninstall_res.stderr
+    assert "Would remove" in uninstall_res.stdout
+    assert "Gladron Core.lnk" in uninstall_res.stdout
 
     # Refuses to run outside the repository.
     outside = tmp_path / "scripts"
@@ -691,14 +704,15 @@ def test_uninstall_powershell_safety_and_whatif(tmp_path: Path) -> None:
     assert not fake_data.exists()
 
 
-def test_start_gladron_bat_exact_content() -> None:
+def test_start_gladron_bat_keeps_window_open_on_failure() -> None:
     repo_root = Path(__file__).resolve().parent.parent.parent
     bat_file = repo_root / "scripts" / "start_gladron.bat"
     assert bat_file.is_file()
-    lines = bat_file.read_bytes().split(b"\r\n")
-    if lines[-1] == b"":
-        lines = lines[:-1]
-    assert len(lines) == 3
-    assert lines[0] == b"@echo off"
-    assert lines[1] == b'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start_gladron.ps1" %*'
-    assert lines[2] == b"exit /b %ERRORLEVEL%"
+    raw = bat_file.read_bytes()
+    assert b"\r\n" in raw
+    text = raw.decode("utf-8")
+    assert 'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start_gladron.ps1" %*' in text
+    assert "if not \"%GLADRON_EXIT%\"==\"0\"" in text
+    assert "%CMDCMDLINE%" in text
+    assert "pause" in text
+    assert "exit /b %GLADRON_EXIT%" in text

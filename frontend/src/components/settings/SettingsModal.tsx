@@ -25,6 +25,8 @@ import type {
   PrivacyConfig,
   ProbeResult,
 } from "../../api/types";
+import { ChevronDown, ChevronUp, PartyPopper } from "lucide-react";
+
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
@@ -288,16 +290,25 @@ export function SettingsModal({
   useEffect(() => {
     if (!open) return;
     void loadVault();
-    void loadCatalog();
-    void loadRoutes(scopeProjectId);
-    void loadPrivacy(scopeProjectId);
-    void loadBudget(scopeProjectId);
-    void loadUsage(scopeProjectId);
-    void loadWorkersProbe();
-    void loadWorkersPriority();
-    void loadHooksStatus(scopeProjectId);
+    if (activeTab === "providers" || activeTab === "models") {
+      void loadCatalog();
+    }
+    if (activeTab === "models") {
+      void loadRoutes(scopeProjectId);
+      void loadPrivacy(scopeProjectId);
+      void loadUsage(scopeProjectId);
+    }
+    if (activeTab === "budget") {
+      void loadBudget(scopeProjectId);
+    }
+    if (activeTab === "workers") {
+      void loadWorkersProbe();
+      void loadWorkersPriority();
+      void loadHooksStatus(scopeProjectId);
+    }
   }, [
     open,
+    activeTab,
     scopeProjectId,
     loadVault,
     loadCatalog,
@@ -916,7 +927,7 @@ export function SettingsModal({
                               void handleMovePriority(idx, "up");
                             }}
                           >
-                            â–²
+                            <ChevronUp size={14} aria-hidden="true" />
                           </Button>
                           <Button
                             variant="ghost"
@@ -927,7 +938,7 @@ export function SettingsModal({
                               void handleMovePriority(idx, "down");
                             }}
                           >
-                            â–¼
+                            <ChevronDown size={14} aria-hidden="true" />
                           </Button>
                         </div>
                       </div>
@@ -1572,7 +1583,7 @@ export function Onboarding({
       {/* Step 6: Done */}
       {currentStep === 6 && (
         <div className="space-y-4 text-center py-4" data-testid="onboarding-done">
-          <div className="text-2xl">ðŸŽ‰</div>
+          <PartyPopper size={28} aria-hidden="true" className="mx-auto text-primary" />
           <div className="space-y-1">
             <div className="text-sm font-semibold text-[var(--color-fg)]">Setup Completed</div>
             <p className="text-[var(--color-fg-muted)]">

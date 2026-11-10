@@ -272,6 +272,14 @@ describe("Application Shell & Navigation", () => {
       expect(onOpenSettings).toHaveBeenCalledWith("models");
     });
 
+    it("opens the ProjectHub instead of the legacy wizard from New project", () => {
+      render(<Sidebar />);
+
+      expect(screen.queryByText("Create New Project")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "New project" }));
+      expect(useProjectsStore.getState().activeProjectId).toBeNull();
+    });
+
     it("renders collapsed initials and never renders an in-memory chat list", () => {
       render(<Sidebar collapsed />);
 
@@ -471,7 +479,7 @@ describe("Application Shell & Navigation", () => {
   });
 
   describe("Status Bar", () => {
-    it("shows project, branch, run state, models, air-gapped marker, and connection", () => {
+    it("shows project, branch, run state, models, local backend and remote LLM provider", () => {
       render(<StatusBar />);
 
       expect(screen.getByTestId("status-project")).toHaveTextContent("Project Alpha");
@@ -480,7 +488,10 @@ describe("Application Shell & Navigation", () => {
       expect(screen.getByTestId("status-model")).toHaveTextContent(
         "claude-sonnet-4-5 +gpt-4o-mini",
       );
-      expect(screen.getByTestId("status-local")).toHaveTextContent("Local Â· air-gapped");
+      expect(screen.getByTestId("status-local")).toHaveTextContent("Local backend");
+      expect(screen.getByTestId("status-remote")).toHaveTextContent(
+        "Remote LLM: anthropic",
+      );
       expect(screen.getByTestId("status-connection")).toHaveTextContent(
         "Backend: Connected",
       );

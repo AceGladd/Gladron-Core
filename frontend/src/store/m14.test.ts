@@ -175,6 +175,7 @@ describe("Per-project stores (M14)", () => {
             },
             hasMore: { c1: true },
             sending: false,
+            error: null,
           },
         },
       });
@@ -203,6 +204,7 @@ describe("Per-project stores (M14)", () => {
             messages: { c1: [] },
             hasMore: { c1: false },
             sending: false,
+            error: null,
           },
         },
       });
@@ -238,6 +240,7 @@ describe("Per-project stores (M14)", () => {
             messages: { c1: [] },
             hasMore: { c1: false },
             sending: false,
+            error: null,
           },
         },
       });

@@ -21,6 +21,7 @@ export interface ChatProjectState {
   messages: Record<string, ChatMessage[]>;
   hasMore: Record<string, boolean>;
   sending: boolean;
+  error: string | null;
 }
 
 export interface ChatsState {
@@ -41,6 +42,7 @@ export function emptyChatProjectState(): ChatProjectState {
     messages: {},
     hasMore: {},
     sending: false,
+    error: null,
   };
 }
 
@@ -79,7 +81,21 @@ export const useChatsStore = create<ChatsState>((set, get) => {
     byProject: {},
 
     load: async (pid: string): Promise<void> => {
-      const sessions = await chatsApi.list(pid);
+      let response: unknown;
+      try {
+        response = await chatsApi.list(pid);
+      } catch (err: unknown) {
+        updateBucket(pid, (previous) => ({
+          ...previous,
+          sessions: [],
+          activeId: null,
+          error: err instanceof Error ? err.message : "Failed to load chats",
+        }));
+        return;
+      }
+
+      const malformed = !Array.isArray(response);
+      const sessions = Array.isArray(response) ? (response as ChatSession[]) : [];
       const current = bucket(pid);
       const preserved =
         current.activeId !== null &&
@@ -90,6 +106,7 @@ export const useChatsStore = create<ChatsState>((set, get) => {
         ...previous,
         sessions,
         activeId,
+        error: malformed ? "Invalid chat list response" : null,
       }));
 
       if (activeId !== null) {

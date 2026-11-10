@@ -12,14 +12,30 @@ import {
   type ReactNode,
 } from "react";
 
+import {
+  Brain,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Coins,
+  FolderTree,
+  MessageSquare,
+  OctagonX,
+  Pause,
+  Play,
+  Radar as RadarIcon,
+  Settings as SettingsIcon,
+  SkipForward,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
+
 import { control as controlApi } from "../../api/endpoints";
-import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
 import { selectBadge, useRunStore } from "../../store/run";
 import { useSessionStore } from "../../store/session";
 import { useSettingsStore } from "../../store/settings";
 import { Badge, Button } from "../ui/primitives";
-import { Modal } from "../ui/primitives2";
 
 const ACTIVITY_BAR_WIDTH = 48;
 const STATUS_BAR_HEIGHT = 24;
@@ -204,7 +220,7 @@ export function Layout({
               title="Expand sidebar"
               className="flex h-6 w-5 items-center justify-center rounded text-muted hover:bg-muted-bg hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
-              Â»
+              <ChevronRight size={14} aria-hidden="true" />
             </button>
           </div>
         ) : (
@@ -226,7 +242,7 @@ export function Layout({
                   title="Collapse sidebar"
                   className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-muted-bg hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
-                  Â«
+                  <ChevronLeft size={14} aria-hidden="true" />
                 </button>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">{sidebar}</div>
@@ -335,17 +351,17 @@ export type ShellSettingsTab = "providers" | "models";
 interface ActivityItem {
   id: ActivityView;
   label: string;
-  glyph: string;
+  icon: LucideIcon;
 }
 
 const ACTIVITY_ITEMS: readonly ActivityItem[] = [
-  { id: "explorer", label: "Explorer", glyph: "â–¤" },
-  { id: "chat", label: "Chat", glyph: "âœ¦" },
-  { id: "pipeline", label: "Pipeline", glyph: "â‘ƒ" },
-  { id: "brain", label: "Brain", glyph: "â—ˆ" },
-  { id: "codemap", label: "Code map", glyph: "âŒ—" },
-  { id: "radar", label: "Radar", glyph: "â—‰" },
-  { id: "cost", label: "Cost", glyph: "$" },
+  { id: "explorer", label: "Explorer", icon: FolderTree },
+  { id: "chat", label: "Chat", icon: MessageSquare },
+  { id: "pipeline", label: "Pipeline", icon: Workflow },
+  { id: "brain", label: "Brain", icon: Brain },
+  { id: "codemap", label: "Code map", icon: Code2 },
+  { id: "radar", label: "Radar", icon: RadarIcon },
+  { id: "cost", label: "Cost", icon: Coins },
 ];
 
 export interface ActivityBarProps {
@@ -410,7 +426,7 @@ export function ActivityBar({
                   : "text-muted hover:bg-muted-bg hover:text-foreground"
               } disabled:cursor-not-allowed disabled:opacity-35`}
             >
-              <span aria-hidden="true">{item.glyph}</span>
+              <item.icon size={18} aria-hidden="true" />
             </button>
           );
         })}
@@ -423,7 +439,7 @@ export function ActivityBar({
         onClick={onOpenSettings}
         className="flex h-9 w-9 items-center justify-center rounded text-base text-muted transition-colors hover:bg-muted-bg hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
-        <span aria-hidden="true">âš™</span>
+        <SettingsIcon size={18} aria-hidden="true" />
       </button>
     </nav>
   );
@@ -460,39 +476,13 @@ export function Sidebar({ collapsed = false, onOpenSettings }: SidebarProps): Re
   const projects = useProjectsStore((s) => s.projects);
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const select = useProjectsStore((s) => s.select);
-  const create = useProjectsStore((s) => s.create);
   const byProject = useRunStore((s) => s.byProject);
-  const startInception = usePlanningStore((s) => s.startInception);
   const routesByProject = useSettingsStore((s) => s.routesByProject);
-
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [wizardName, setWizardName] = useState("");
-  const [wizardRepoPath, setWizardRepoPath] = useState("");
-  const [wizardBranch, setWizardBranch] = useState("master");
-  const [wizardSubmitting, setWizardSubmitting] = useState(false);
 
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const activeRoutes =
     activeProjectId !== null ? (routesByProject[activeProjectId] ?? {}) : {};
   const model = routeSummary(activeRoutes);
-
-  const handleCreateProject = async (): Promise<void> => {
-    if (!wizardName || !wizardRepoPath) return;
-    setWizardSubmitting(true);
-    try {
-      const created = await create({
-        name: wizardName,
-        repo_path: wizardRepoPath,
-        base_branch: wizardBranch || "master",
-      });
-      await startInception(created.id, { spec: wizardName });
-      setWizardOpen(false);
-      setWizardName("");
-      setWizardRepoPath("");
-    } finally {
-      setWizardSubmitting(false);
-    }
-  };
 
   return (
     <div className="flex h-full min-h-0 flex-col justify-between p-2">
@@ -505,7 +495,7 @@ export function Sidebar({ collapsed = false, onOpenSettings }: SidebarProps): Re
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setWizardOpen(true)}
+              onClick={() => void select(null)}
               aria-label="New project"
             >
               New project
@@ -589,78 +579,12 @@ export function Sidebar({ collapsed = false, onOpenSettings }: SidebarProps): Re
               variant="secondary"
               onClick={() => onOpenSettings?.("models")}
             >
-              Configure modelsâ€¦
+              Configure models...
             </Button>
           </div>
         )}
       </div>
 
-      <Modal
-        open={wizardOpen}
-        title="Create New Project"
-        onClose={() => setWizardOpen(false)}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setWizardOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              loading={wizardSubmitting}
-              onClick={() => void handleCreateProject()}
-            >
-              Create & Start
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3 p-1">
-          <div>
-            <label htmlFor="wizard-name" className="block text-xs font-medium text-foreground pb-1">
-              Project Name
-            </label>
-            <input
-              id="wizard-name"
-              name="name"
-              type="text"
-              value={wizardName}
-              onChange={(e) => setWizardName(e.target.value)}
-              className="w-full rounded border border-border bg-card px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              placeholder="e.g. Acme Web"
-              required
-            />
-          </div>
-          <div>
-            <label htmlFor="wizard-repo-path" className="block text-xs font-medium text-foreground pb-1">
-              Repository Path
-            </label>
-            <input
-              id="wizard-repo-path"
-              name="repo_path"
-              type="text"
-              value={wizardRepoPath}
-              onChange={(e) => setWizardRepoPath(e.target.value)}
-              className="w-full rounded border border-border bg-card px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              placeholder="e.g. C:/repos/acme"
-              required
-            />
-          </div>
-          <div>
-            <label htmlFor="wizard-branch" className="block text-xs font-medium text-foreground pb-1">
-              Base Branch
-            </label>
-            <input
-              id="wizard-branch"
-              name="base_branch"
-              type="text"
-              value={wizardBranch}
-              onChange={(e) => setWizardBranch(e.target.value)}
-              className="w-full rounded border border-border bg-card px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              placeholder="master"
-            />
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }
@@ -791,36 +715,40 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
         <Button
           size="sm"
           variant="primary"
+          icon={<Play size={14} aria-hidden="true" />}
           disabled={!isStartResumeEnabled}
           loading={loadingCommand === "start" || loadingCommand === "resume"}
           onClick={handleStartResume}
         >
-          â–¶ Start / Resume
+          Start / Resume
         </Button>
 
         <Button
           size="sm"
           variant="secondary"
+          icon={<SkipForward size={14} aria-hidden="true" />}
           disabled={!isApproveEnabled}
           loading={loadingCommand === "approve"}
           onClick={() => void sendCommand("approve")}
         >
-          â­ Approve & next
+          Approve & next
         </Button>
 
         <Button
           size="sm"
           variant="secondary"
+          icon={<Pause size={14} aria-hidden="true" />}
           disabled={!isPauseEnabled}
           loading={loadingCommand === "pause"}
           onClick={() => void sendCommand("pause")}
         >
-          â¸ Pause
+          Pause
         </Button>
 
         <Button
           size="sm"
           variant="danger"
+          icon={<OctagonX size={14} aria-hidden="true" />}
           disabled={!isStopEnabled}
           loading={loadingCommand === "abort"}
           confirm={{
@@ -829,7 +757,7 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
           }}
           onClick={() => void sendCommand("abort")}
         >
-          ðŸ›‘ Emergency stop
+          Emergency stop
         </Button>
 
         <div
@@ -856,12 +784,20 @@ export function StatusBar(): ReactElement {
     activeProjectId ? s.byProject[activeProjectId] : null,
   );
   const routesByProject = useSettingsStore((s) => s.routesByProject);
+  const catalog = useSettingsStore((s) => s.catalog);
   const sessionStatus = useSessionStore((s) => s.status);
   const wsStatus = useSessionStore((s) => s.wsStatus);
 
   const activeRoutes =
     activeProjectId !== null ? (routesByProject[activeProjectId] ?? {}) : {};
   const model = routeSummary(activeRoutes);
+  const primaryRoute = activeRoutes["chat"] ?? Object.values(activeRoutes)[0];
+  const providerId = primaryRoute?.provider ?? null;
+  const providerBrand = catalog?.brands.find((brand) => brand.id === providerId);
+  const remoteProvider =
+    providerId !== null && providerId !== "ollama" && providerBrand?.local !== true
+      ? (providerBrand?.label ?? providerId)
+      : null;
 
   const connection =
     sessionStatus !== "ready"
@@ -878,7 +814,7 @@ export function StatusBar(): ReactElement {
         {activeProject?.name ?? "No project"}
       </span>
       <span data-testid="status-branch" className="font-mono">
-        {activeProject?.base_branch ?? "â€”"}
+        {activeProject?.base_branch ?? "\u2014"}
       </span>
       <span data-testid="status-run-state">
         {activeRun?.runState ?? "IDLE"}
@@ -887,9 +823,10 @@ export function StatusBar(): ReactElement {
         {model.label}
       </span>
       <span className="ml-auto flex items-center gap-3">
-        <span data-testid="status-local" title="No network calls leave this machine">
-          Local Â· air-gapped
-        </span>
+        <span data-testid="status-local">Local backend</span>
+        {remoteProvider && (
+          <span data-testid="status-remote">Remote LLM: {remoteProvider}</span>
+        )}
         <span
           data-testid="status-connection"
           className={connection === "Connected" ? "text-success" : "text-muted"}

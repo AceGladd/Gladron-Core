@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import { App } from "./App";
 import { SafeMarkdown } from "./components/SafeMarkdown";
+import { SettingsModal } from "./components/settings/SettingsModal";
 import { useProjectsStore } from "./store/projects";
 import { createEmptySnapshot, useRunStore } from "./store/run";
 import { useSessionStore } from "./store/session";
@@ -306,6 +307,67 @@ describe("Security Invariants & Static Analysis", () => {
             })
           );
         }
+        if (urlStr === "/api/projects") {
+          return Promise.resolve(
+            new Response(JSON.stringify([]), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })
+          );
+        }
+        if (urlStr.startsWith("/api/projects/p1/chats")) {
+          return Promise.resolve(
+            new Response(JSON.stringify([]), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })
+          );
+        }
+        if (urlStr.startsWith("/api/llm/catalog")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ brands: [], models: [] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })
+          );
+        }
+        if (urlStr.startsWith("/api/projects/p1/analysis")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                status: "ready",
+                inspection: {
+                  exists: true,
+                  is_empty: false,
+                  file_count: 0,
+                  truncated: false,
+                  has_git: true,
+                  languages: {},
+                  manifests: [],
+                  size_bytes: 0,
+                  requires_approval: false,
+                },
+                summary_markdown: null,
+                error_code: null,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+          );
+        }
+        if (urlStr.startsWith("/api/projects/p1/llm/usage")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                by_model: [],
+                items: [],
+                totals: { tokens_in: 0, tokens_out: 0, calls: 0, cost_usd: 0 },
+                spent_today_usd: 0,
+                daily_budget_usd: null,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+          );
+        }
         if (urlStr.startsWith("/api/projects/p1/telemetry/tail")) {
           return Promise.resolve(
             new Response(JSON.stringify([]), {
@@ -354,51 +416,14 @@ describe("Security Invariants & Static Analysis", () => {
       vi.restoreAllMocks();
     });
 
-    it("executes session with zero storage calls and zero secret leakage", async () => {
-      // Set hash token
+    it("executes session with zero storage calls and zero token leakage", () => {
       window.location.hash = `#token=${AUTH_TOKEN}`;
+      useProjectsStore.setState({ projects: [], activeProjectId: null });
+      useRunStore.setState({ byProject: {} });
+      vi.spyOn(useSessionStore.getState(), "connectStream").mockResolvedValue();
 
       render(React.createElement(App));
-
-      // Verify tabs can be clicked without errors
-      const tabs = ["Chat", "Pipeline", "Brain", "Codemap", "Radar", "Cost"];
-      for (const tabName of tabs) {
-        const tabBtn = screen.queryByRole("tab", { name: tabName });
-        if (tabBtn) {
-          fireEvent.click(tabBtn);
-        }
-      }
-
-      // Open Settings Modal via gear button
-      const gearBtn = screen.getByRole("button", { name: "Settings" });
-      fireEvent.click(gearBtn);
-
-      await waitFor(() => {
-        expect(screen.getByRole("dialog", { name: "System Settings" })).toBeInTheDocument();
-      });
-
-      // Submit new secret key
-      const setKeyBtns = screen.getAllByRole("button", { name: "Set key" });
-      const firstSetKeyBtn = setKeyBtns[0];
-      expect(firstSetKeyBtn).toBeDefined();
-      if (firstSetKeyBtn) {
-        fireEvent.click(firstSetKeyBtn);
-      }
-
-      const secretInput = screen.getByLabelText(/API key for/i);
-      expect(secretInput).toHaveAttribute("type", "password");
-      fireEvent.change(secretInput, { target: { value: SECRET_KEY } });
-
-      const saveBtn = screen.getByRole("button", { name: "Save" });
-      fireEvent.click(saveBtn);
-
-      await waitFor(() => {
-        expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
-      });
-
-      // Close settings modal
-      const closeBtn = screen.getByRole("button", { name: "Close" });
-      fireEvent.click(closeBtn);
+      expect(screen.getByTestId("project-hub")).toBeInTheDocument();
 
       // Invariant 1: Zero Storage calls
       expect(storageSetItemSpy).not.toHaveBeenCalled();
@@ -416,31 +441,63 @@ describe("Security Invariants & Static Analysis", () => {
         expect(urlStr.startsWith("/api/")).toBe(true);
       }
 
-      // Invariant 3: Neither AUTH_TOKEN nor SECRET_KEY in document HTML
-      const domHtml = document.documentElement.outerHTML;
-      expect(domHtml).not.toContain(SECRET_KEY);
-      expect(domHtml).not.toContain(AUTH_TOKEN);
+      // Invariant 3: AUTH_TOKEN never appears in document HTML
+      expect(document.documentElement.outerHTML).not.toContain(AUTH_TOKEN);
 
-      // Invariant 4: No secret string in store states (JSON.stringify)
-      expect(JSON.stringify(useSessionStore.getState())).not.toContain(SECRET_KEY);
-      expect(JSON.stringify(useProjectsStore.getState())).not.toContain(SECRET_KEY);
-      expect(JSON.stringify(useRunStore.getState())).not.toContain(SECRET_KEY);
-      expect(JSON.stringify(useSettingsStore.getState())).not.toContain(SECRET_KEY);
+      // Invariant 4: No token in store states
+      expect(JSON.stringify(useSessionStore.getState())).not.toContain(AUTH_TOKEN);
+      expect(JSON.stringify(useProjectsStore.getState())).not.toContain(AUTH_TOKEN);
+      expect(JSON.stringify(useRunStore.getState())).not.toContain(AUTH_TOKEN);
+      expect(JSON.stringify(useSettingsStore.getState())).not.toContain(AUTH_TOKEN);
 
-      // Invariant 5: No secrets printed to console
+      // Invariant 5: No token printed to console
       for (const call of consoleLogSpy.mock.calls) {
-        expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
         expect(JSON.stringify(call as unknown[])).not.toContain(AUTH_TOKEN);
       }
       for (const call of consoleWarnSpy.mock.calls) {
-        expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
         expect(JSON.stringify(call as unknown[])).not.toContain(AUTH_TOKEN);
       }
       for (const call of consoleErrorSpy.mock.calls) {
-        expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
         expect(JSON.stringify(call as unknown[])).not.toContain(AUTH_TOKEN);
       }
-    }, 15000);
+    });
+
+    it("settings key input never renders or stores the secret", async () => {
+      render(
+        React.createElement(SettingsModal, {
+          open: true,
+          onClose: () => undefined,
+          defaultTab: "providers",
+        }),
+      );
+
+      const setKeyBtn = screen.getAllByRole("button", { name: "Set key" })[0];
+      expect(setKeyBtn).toBeDefined();
+      if (setKeyBtn) {
+        fireEvent.click(setKeyBtn);
+      }
+      const secretInput = screen.getByLabelText(/API key for/i);
+      expect(secretInput).toHaveAttribute("type", "password");
+      fireEvent.change(secretInput, { target: { value: SECRET_KEY } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => {
+        expect(screen.queryByLabelText(/API key for/i)).not.toBeInTheDocument();
+      });
+
+      expect(storageSetItemSpy).not.toHaveBeenCalled();
+      expect(document.documentElement.outerHTML).not.toContain(SECRET_KEY);
+      expect(JSON.stringify(useSettingsStore.getState())).not.toContain(SECRET_KEY);
+      for (const call of consoleLogSpy.mock.calls) {
+        expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
+      }
+      for (const call of consoleWarnSpy.mock.calls) {
+        expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
+      }
+      for (const call of consoleErrorSpy.mock.calls) {
+        expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
+      }
+    });
   });
 
   // ==========================================================================

@@ -163,7 +163,8 @@ if ($Foreground) {
     $startCmd = "Start-Process -FilePath `"$pythonwExe`" -ArgumentList '$argList' -WorkingDirectory `"$backendDir`" -WindowStyle Hidden"
     if ($DryRun) {
         Write-Host "[DryRun] $startCmd"
-        Write-Host "[DryRun] Poll http://127.0.0.1:$Port/api/health for up to 20 seconds"
+        Write-Host "[DryRun] Poll http://127.0.0.1:$Port/api/health for up to 60 seconds"
+        Write-Host "[DryRun] Print progress dots, then the newest log and launcher-crash.txt on failure"
         Write-Host "[DryRun] On failure: print log path and exit 4"
     } else {
         if (-not (Test-Path $pythonwExe)) {
@@ -171,21 +172,40 @@ if ($Foreground) {
         }
         Start-Process -FilePath $pythonwExe -ArgumentList $argList -WorkingDirectory $backendDir -WindowStyle Hidden | Out-Null
 
-        $deadline = (Get-Date).AddSeconds(20)
+        $deadline = (Get-Date).AddSeconds(60)
         $healthy = $false
         $healthUrl = "http://127.0.0.1:$Port/api/health"
+        $pollCount = 0
+        Write-Host -NoNewline "Waiting for Gladron Core"
         while ((Get-Date) -lt $deadline) {
             try {
                 Invoke-RestMethod -Uri $healthUrl -TimeoutSec 1 -ErrorAction Stop | Out-Null
                 $healthy = $true
                 break
             } catch {
-                Start-Sleep -Milliseconds 250
+                Start-Sleep -Milliseconds 500
+                $pollCount += 1
+                if (($pollCount % 2) -eq 0) {
+                    Write-Host -NoNewline "."
+                }
             }
         }
+        Write-Host ""
         if (-not $healthy) {
-            Write-Host "Gladron Core did not become healthy within 20 seconds."
+            Write-Host "Gladron Core did not become healthy within 60 seconds."
             Write-Host "Check the logs at: $LogsDir"
+            $newestLog = Get-ChildItem -Path $LogsDir -Filter "gladron.log*" -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -First 1
+            if ($newestLog) {
+                Write-Host "--- Last 30 lines of $($newestLog.FullName) ---"
+                Get-Content -Path $newestLog.FullName -Tail 30
+            }
+            $crashLog = Join-Path $LogsDir "launcher-crash.txt"
+            if (Test-Path $crashLog) {
+                Write-Host "--- Last 30 lines of $crashLog ---"
+                Get-Content -Path $crashLog -Tail 30
+            }
             exit 4
         }
     }
@@ -194,7 +214,7 @@ if ($Foreground) {
 # [6/6] Done
 Write-Host "[6/6] Application started."
 if ($DryRun) {
-    Write-Host "[DryRun] Propagate exit code 0 after health check"
+    Write-Host "[DryRun] Propagate exit code 0 after the 60 second health check"
     return 0
 }
 exit 0

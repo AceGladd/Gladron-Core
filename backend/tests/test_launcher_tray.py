@@ -469,16 +469,15 @@ class _FakeTray(TrayController):
             self.on_stop()
 
 
-def test_launcher_run_second_instance_exit_3(
+def test_launcher_run_second_instance_exits_zero_quietly(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("app.launcher.find_top_window", lambda *_args, **_kwargs: None)
     fake_mutex = _FakeMutex(should_acquire=False)
     exit_code = run(["--no-window", "--no-tray"], mutex_factory=lambda _: fake_mutex)
-    assert exit_code == 3
-    captured = capsys.readouterr()
-    assert captured.err == "Gladron is already running\n"
+    assert exit_code == 0
+    assert capsys.readouterr().err == ""
 
 
 def test_launcher_run_second_instance_focuses_existing_window(
@@ -497,7 +496,7 @@ def test_launcher_run_second_instance_focuses_existing_window(
         ["--no-window", "--no-tray"],
         mutex_factory=lambda _: _FakeMutex(should_acquire=False),
     )
-    assert exit_code == 3
+    assert exit_code == 0
     assert focused == [4242]
     assert capsys.readouterr().err == ""
 
@@ -513,8 +512,74 @@ def test_launcher_pythonw_without_stderr_does_not_crash(
             ["--no-window", "--no-tray"],
             mutex_factory=lambda _: _FakeMutex(should_acquire=False),
         )
-    assert exit_code == 3
+    assert exit_code == 0
     assert "Gladron is already running" in caplog.text
+
+
+def test_uvicorn_config_accepts_none_streams(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    config = uvicorn.Config(
+        app=FastAPI(),
+        host="127.0.0.1",
+        port=0,
+        log_level="warning",
+        log_config=None,
+    )
+    assert config.log_config is None
+
+
+def test_launcher_crash_writes_redacted_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "crash-data"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+
+    def exploding_factory(_settings: Settings, _dirs: DataDirs) -> tuple[Runtime, FastAPI]:
+        raise RuntimeError("boom during runtime build")
+
+    exit_code = run(
+        ["--no-window", "--no-tray"],
+        runtime_factory=exploding_factory,
+        mutex_factory=lambda _: _FakeMutex(True),
+    )
+    assert exit_code == 5
+    crash_file = data_dir / "logs" / "launcher-crash.txt"
+    assert crash_file.is_file()
+    crash_text = crash_file.read_text(encoding="utf-8")
+    assert "RuntimeError: boom during runtime build" in crash_text
+
+
+def test_launcher_configures_logging_without_console_for_pythonw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "pythonw-data"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+    calls: list[bool] = []
+
+    def fake_configure(logs_dir: Path, *, console: bool = True) -> None:
+        assert logs_dir == data_dir / "logs"
+        calls.append(console)
+
+    def exploding_factory(_settings: Settings, _dirs: DataDirs) -> tuple[Runtime, FastAPI]:
+        raise RuntimeError("expected failure")
+
+    monkeypatch.setattr("app.launcher.configure_logging", fake_configure)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(sys, "stdout", None)
+
+    exit_code = run(
+        ["--no-window", "--no-tray"],
+        runtime_factory=exploding_factory,
+        mutex_factory=lambda _: _FakeMutex(True),
+    )
+
+    assert exit_code == 5
+    assert calls == [False]
 
 
 def test_launcher_run_happy_path_shutdown_order_and_no_token_leak(

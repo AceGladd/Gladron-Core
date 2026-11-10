@@ -22,6 +22,7 @@ import subprocess  # nosec B404
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -34,6 +35,8 @@ from app.bootstrap import create_production_app
 from app.core.config import default_data_dir, ensure_data_dirs, load_settings
 from app.core.enums import RunState
 from app.core.errors import ExecError, GladronError, ValidationFailure
+from app.core.logging_setup import configure_logging
+from app.core.redactor import get_redactor
 from app.core.state_machine import is_terminal
 from app.core.winapi import (
     NamedMutex,
@@ -293,7 +296,7 @@ def _check_health(port: int) -> bool:
         return False
 
 
-def run(
+def _run_impl(
     argv: Sequence[str] | None = None,
     *,
     runtime_factory: Callable[[Settings, DataDirs], tuple[Runtime, FastAPI]] | None = None,
@@ -315,15 +318,16 @@ def run(
     # 1. Single instance mutex check
     mutex = _make_mutex(mutex_factory, MUTEX_NAME)
     if not mutex.acquire():
-        if _focus_existing_window():
-            logger.info("Gladron is already running; focused the existing window")
-        else:
-            _write_console("Gladron is already running\n")
-        return 3
+        focused = _focus_existing_window()
+        logger.info(
+            "Gladron is already running; focused existing window: %s", focused
+        )
+        return 0
 
     # 2. Configuration & directories
     settings = load_settings()
     dirs = ensure_data_dirs(default_data_dir())
+    configure_logging(dirs.logs, console=sys.stderr is not None)
     assert_loopback(settings.api_host)
     port = args.port if args.port is not None else settings.api_port
 
@@ -338,6 +342,7 @@ def run(
         host="127.0.0.1",
         port=port,
         log_level="warning",
+        log_config=None,
     )
     server = uvicorn.Server(config)
     server_thread = threading.Thread(
@@ -528,6 +533,58 @@ def run(
     coordinator.run()
     server_thread.join(timeout=10.0)
     return 0
+
+
+
+def _write_launcher_crash(traceback_text: str) -> Path | None:
+    """Persist a redacted traceback for silent pythonw launches."""
+    try:
+        dirs = ensure_data_dirs(default_data_dir())
+        path = dirs.logs / "launcher-crash.txt"
+        path.write_text(
+            get_redactor().redact(traceback_text),
+            encoding="utf-8",
+            newline="\n",
+        )
+        return path
+    except Exception:
+        return None
+
+
+def run(
+    argv: Sequence[str] | None = None,
+    *,
+    runtime_factory: Callable[[Settings, DataDirs], tuple[Runtime, FastAPI]] | None = None,
+    mutex_factory: Callable[..., NamedMutex] | None = None,
+    tray_factory: Callable[..., TrayController] | None = None,
+    spawn: Callable[[Sequence[str]], None] = default_spawn,
+    open_default: Callable[[str], bool] = webbrowser.open,
+    sleep: Callable[[float], None] = time.sleep,
+    exit_event: threading.Event | None = None,
+    window_styler: Callable[[Path], object] = start_window_styling,
+) -> int:
+    """Run the launcher, persisting any unexpected crash instead of dying silently."""
+    try:
+        return _run_impl(
+            argv,
+            runtime_factory=runtime_factory,
+            mutex_factory=mutex_factory,
+            tray_factory=tray_factory,
+            spawn=spawn,
+            open_default=open_default,
+            sleep=sleep,
+            exit_event=exit_event,
+            window_styler=window_styler,
+        )
+    except Exception:
+        traceback_text = traceback.format_exc()
+        crash_path = _write_launcher_crash(traceback_text)
+        if sys.stderr is not None:
+            sys.stderr.write(traceback_text)
+            sys.stderr.flush()
+        logger.error("Launcher crashed. Details: %s", crash_path)
+        _write_console(f"Gladron crashed. Details: {crash_path}\n")
+        return 5
 
 
 if __name__ == "__main__":

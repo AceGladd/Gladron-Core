@@ -76,6 +76,9 @@ export function ChatWorkspace({
   });
 
   useEffect(() => {
+    if (useChatsStore.getState().byProject[projectId]) {
+      return;
+    }
     void load(projectId).catch(() => undefined);
   }, [projectId, load]);
 

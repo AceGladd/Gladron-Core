@@ -473,7 +473,7 @@ async def test_job_scheduler_in_running_loop(
     task = next(iter(scheduler.tasks))
     await task
 
-    assert brain.exists(f"daily/{date.today().isoformat()}.md")
+    assert brain.exists(f"daily/{datetime.now(UTC).date().isoformat()}.md")
     assert brain.exists("knowledge/index.md")
 
 

@@ -8,7 +8,7 @@ import random
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final, TypeVar
 
 from pydantic import BaseModel
@@ -29,6 +29,7 @@ from app.llm.types import (
     LLMBadRequest,
     LLMMessage,
     LLMProviderDown,
+    LLMQuotaExhausted,
     LLMRateLimited,
     LLMTimeout,
     PrivacyBlocked,
@@ -45,13 +46,48 @@ RETRIABLE_EXCEPTIONS: Final[tuple[type[Exception], ...]] = (
     LLMProviderDown,
 )
 
+DEFAULT_QUOTA_COOLDOWN_S: Final[float] = 300.0
+
+QUOTA_KEYWORDS: Final[tuple[str, ...]] = (
+    "insufficient_quota",
+    "quota",
+    "resource_exhausted",
+    "credit",
+    "billing_hard_limit",
+    "429",
+)
+
+NON_QUOTA_EXCEPTIONS: Final[tuple[type[Exception], ...]] = (
+    LLMAuthError,
+    LLMBadRequest,
+    PrivacyBlocked,
+    PolicyViolation,
+    BudgetExceeded,
+    LLMTimeout,
+    LLMProviderDown,
+)
+
+
+def classify_quota(exc: Exception) -> bool:
+    """Return True if exc represents a provider rate-limit or quota/credit exhaustion."""
+    if isinstance(exc, LLMRateLimited):
+        return True
+    if isinstance(exc, NON_QUOTA_EXCEPTIONS):
+        return False
+    code_str = str(getattr(exc, "code", "")).lower()
+    msg_str = str(exc).lower()
+    combined = f"{code_str} {msg_str}"
+    return any(kw in combined for kw in QUOTA_KEYWORDS)
+
 
 @dataclass(frozen=True, slots=True)
 class Route:
-    """Designation of provider and model assigned to a specific LLM task purpose."""
+    """Designation of provider, model, and optional quota fallback assigned to a purpose."""
 
     provider: str
     model: str
+    fallback_provider: str | None = None
+    fallback_model: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +148,7 @@ class LLMRouter:
         self.clock = clock
         self.sleep = sleep
         self.rng = rng
+        self._cooldowns: dict[tuple[str, str], datetime] = {}
 
     def _get_spent_today(self, session: Session, project_id: str, now: datetime) -> float:
         """Sum cost ledger rows for the specified project occurring today in UTC."""
@@ -124,6 +161,193 @@ class LLMRouter:
         )
         return float(session.scalar(query) or 0.0)
 
+    def _check_route_policies(
+        self,
+        *,
+        project_id: str,
+        purpose: Purpose,
+        provider_name: str,
+        model_id: str,
+        settings: RouterSettings,
+        now: datetime,
+    ) -> ProviderClient:
+        """Validate provider availability, local_only, free_tier, red_team family, and daily budget."""
+        provider_client = self.providers.get(provider_name)
+        if provider_client is None:
+            raise ConfigError(f"provider {provider_name!r} not configured")
+
+        if settings.local_only and not self.registry.has_tag(provider_name, model_id, "local"):
+            raise PrivacyBlocked(
+                f"local_only policy active; model {provider_name}/{model_id} is not tagged 'local'"
+            )
+
+        if self.registry.has_tag(provider_name, model_id, "free_tier_may_train"):
+            with self.session_factory() as session:
+                proj = session.get(Project, project_id)
+                s_json = proj.settings_json if proj and isinstance(proj.settings_json, dict) else {}
+                llm_cfg = s_json.get("llm", {}) if isinstance(s_json, dict) else {}
+                priv_cfg = llm_cfg.get("privacy", {}) if isinstance(llm_cfg, dict) else {}
+                ack_list = priv_cfg.get("acknowledged_providers", [])
+                if not ack_list or not isinstance(ack_list, (list, tuple)):
+                    ack_list = s_json.get("privacy_ack", []) if isinstance(s_json, dict) else []
+
+                if not isinstance(ack_list, (list, tuple)) or provider_name not in ack_list:
+                    raise PrivacyBlocked(
+                        "free-tier provider may train on data; acknowledge in settings"
+                    )
+
+        if (
+            purpose == "red_team"
+            and settings.worker_family is not None
+            and provider_name == settings.worker_family
+        ):
+            raise PolicyViolation("red_team must use a different model family than the worker")
+
+        with self.session_factory() as session:
+            spent_today = self._get_spent_today(session, project_id, now)
+
+        if settings.daily_budget_usd is not None and spent_today >= settings.daily_budget_usd:
+            raise BudgetExceeded(
+                f"Daily budget exceeded for project {project_id}: "
+                f"spent ${spent_today:.4f} >= ${settings.daily_budget_usd:.4f}",
+                details={"spent": spent_today, "budget": settings.daily_budget_usd},
+            )
+
+        return provider_client
+
+    async def _invoke_with_retries(
+        self,
+        provider_client: ProviderClient,
+        req: CompletionRequest,
+        settings: RouterSettings,
+    ) -> CompletionResponse:
+        for attempt in range(settings.max_retries + 1):
+            try:
+                return await provider_client.complete(req)
+            except (LLMAuthError, LLMBadRequest):
+                raise
+            except Exception as exc:
+                if not isinstance(exc, RETRIABLE_EXCEPTIONS) and classify_quota(exc):
+                    exc = LLMQuotaExhausted(str(exc))
+                if not isinstance(exc, RETRIABLE_EXCEPTIONS) or attempt == settings.max_retries:
+                    raise exc
+
+                delay = min(settings.max_delay_s, settings.base_delay_s * (2**attempt)) * (
+                    0.5 + self.rng() / 2
+                )
+                if isinstance(exc, LLMRateLimited) and exc.retry_after_s is not None:
+                    delay = max(exc.retry_after_s, delay)
+
+                delay = min(300.0, delay)
+                if delay > settings.max_delay_s:
+                    raise exc
+
+                await self.sleep(delay)
+
+        raise LLMProviderDown("Exhausted retries without completion response")
+
+    def _record_ledger(
+        self,
+        *,
+        project_id: str,
+        provider_name: str,
+        model_id: str,
+        purpose: Purpose,
+        resp: CompletionResponse,
+    ) -> None:
+        in_p, out_p = self.registry.price_for(provider_name, model_id)
+        cost = 0.0
+        if in_p is not None:
+            cost += (resp.usage.tokens_in / 1_000_000.0) * in_p
+        if out_p is not None:
+            cost += (resp.usage.tokens_out / 1_000_000.0) * out_p
+
+        with self.session_factory() as session:
+            entry = CostLedger(
+                project_id=project_id,
+                provider=provider_name,
+                model=model_id,
+                purpose=str(purpose),
+                tokens_in=resp.usage.tokens_in,
+                tokens_out=resp.usage.tokens_out,
+                estimated_cost_usd=cost,
+            )
+            session.add(entry)
+            session.commit()
+
+    def _is_in_cooldown(self, provider_name: str, model_id: str, now: datetime) -> bool:
+        key = (provider_name, model_id)
+        until = self._cooldowns.get(key)
+        if until is None:
+            return False
+        if now < until:
+            return True
+        self._cooldowns.pop(key, None)
+        return False
+
+    def _set_cooldown(
+        self, provider_name: str, model_id: str, now: datetime, exc: Exception
+    ) -> None:
+        cooldown_s = DEFAULT_QUOTA_COOLDOWN_S
+        if isinstance(exc, LLMRateLimited) and exc.retry_after_s is not None and exc.retry_after_s > 0:
+            cooldown_s = float(exc.retry_after_s)
+        self._cooldowns[(provider_name, model_id)] = now + timedelta(seconds=cooldown_s)
+
+    async def _run_fallback(
+        self,
+        *,
+        project_id: str,
+        purpose: Purpose,
+        fb_provider: str,
+        fb_model: str,
+        messages: Sequence[LLMMessage],
+        max_tokens: int,
+        temperature: float,
+        json_schema: Mapping[str, object] | None,
+        timeout_s: float,
+        settings: RouterSettings,
+        now: datetime,
+        original_exc: Exception,
+    ) -> CompletionResponse:
+        try:
+            fb_client = self._check_route_policies(
+                project_id=project_id,
+                purpose=purpose,
+                provider_name=fb_provider,
+                model_id=fb_model,
+                settings=settings,
+                now=now,
+            )
+            fb_req = CompletionRequest(
+                model=fb_model,
+                messages=list(messages),
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_schema=dict(json_schema) if json_schema is not None else None,
+                timeout_s=timeout_s,
+            )
+            fb_resp = await self._invoke_with_retries(fb_client, fb_req, settings)
+        except PolicyViolation:
+            raise
+        except Exception:
+            raise original_exc from None
+
+        final_resp = fb_resp.model_copy(
+            update={
+                "provider": fb_provider,
+                "model": fb_model,
+                "used_fallback": True,
+            }
+        )
+        self._record_ledger(
+            project_id=project_id,
+            provider_name=fb_provider,
+            model_id=fb_model,
+            purpose=purpose,
+            resp=final_resp,
+        )
+        return final_resp
+
     async def complete(
         self,
         project_id: str,
@@ -135,61 +359,53 @@ class LLMRouter:
         json_schema: Mapping[str, object] | None = None,
         timeout_s: float = 60.0,
     ) -> CompletionResponse:
-        """Route completion request with policy enforcement, retry backoff, and cost logging."""
-        # 1. Resolve route
+        """Route completion request with policies, retries, quota fallback, and cost logging."""
         routes = self.routes_for(project_id)
         route = routes.get(purpose)
         if route is None:
             raise ConfigError(f"no model configured for purpose {purpose}")
 
-        provider_client = self.providers.get(route.provider)
-        if provider_client is None:
-            raise ConfigError(f"provider {route.provider!r} not configured")
-
         settings = self.settings_for(project_id)
-
-        # 2. Privacy enforcement
-        if settings.local_only and not self.registry.has_tag(route.provider, route.model, "local"):
-            raise PrivacyBlocked(
-                f"local_only policy active; model {route.provider}/{route.model} is not tagged 'local'"
-            )
-
-        if self.registry.has_tag(route.provider, route.model, "free_tier_may_train"):
-            with self.session_factory() as session:
-                proj = session.get(Project, project_id)
-                s_json = proj.settings_json if proj and isinstance(proj.settings_json, dict) else {}
-                llm_cfg = s_json.get("llm", {}) if isinstance(s_json, dict) else {}
-                priv_cfg = llm_cfg.get("privacy", {}) if isinstance(llm_cfg, dict) else {}
-                ack_list = priv_cfg.get("acknowledged_providers", [])
-                if not ack_list or not isinstance(ack_list, (list, tuple)):
-                    ack_list = s_json.get("privacy_ack", []) if isinstance(s_json, dict) else []
-
-                if not isinstance(ack_list, (list, tuple)) or route.provider not in ack_list:
-                    raise PrivacyBlocked(
-                        "free-tier provider may train on data; acknowledge in settings"
-                    )
-
-        # 3. Model family separation for red teaming
-        if (
-            purpose == "red_team"
-            and settings.worker_family is not None
-            and route.provider == settings.worker_family
-        ):
-            raise PolicyViolation("red_team must use a different model family than the worker")
-
-        # 4. Budget check
         now = self.clock()
-        with self.session_factory() as session:
-            spent_today = self._get_spent_today(session, project_id, now)
 
-        if settings.daily_budget_usd is not None and spent_today >= settings.daily_budget_usd:
-            raise BudgetExceeded(
-                f"Daily budget exceeded for project {project_id}: "
-                f"spent ${spent_today:.4f} >= ${settings.daily_budget_usd:.4f}",
-                details={"spent": spent_today, "budget": settings.daily_budget_usd},
+        has_fallback = bool(
+            route.fallback_provider is not None
+            and route.fallback_provider.strip()
+            and route.fallback_model is not None
+            and route.fallback_model.strip()
+        )
+
+        # If primary is in quota cooldown and route has a fallback, skip primary
+        if has_fallback and self._is_in_cooldown(route.provider, route.model, now):
+            fb_prov = str(route.fallback_provider)
+            fb_mod = str(route.fallback_model)
+            cooldown_exc = LLMQuotaExhausted(
+                f"Primary route {route.provider}/{route.model} is in quota cooldown"
+            )
+            return await self._run_fallback(
+                project_id=project_id,
+                purpose=purpose,
+                fb_provider=fb_prov,
+                fb_model=fb_mod,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                json_schema=json_schema,
+                timeout_s=timeout_s,
+                settings=settings,
+                now=now,
+                original_exc=cooldown_exc,
             )
 
-        # 5. Call provider with retries
+        provider_client = self._check_route_policies(
+            project_id=project_id,
+            purpose=purpose,
+            provider_name=route.provider,
+            model_id=route.model,
+            settings=settings,
+            now=now,
+        )
+
         req = CompletionRequest(
             model=route.model,
             messages=list(messages),
@@ -199,53 +415,39 @@ class LLMRouter:
             timeout_s=timeout_s,
         )
 
-        resp: CompletionResponse | None = None
-        for attempt in range(settings.max_retries + 1):
-            try:
-                resp = await provider_client.complete(req)
-                break
-            except (LLMAuthError, LLMBadRequest):
+        try:
+            resp = await self._invoke_with_retries(provider_client, req, settings)
+        except Exception as exc:
+            if not classify_quota(exc):
                 raise
-            except Exception as exc:
-                if not isinstance(exc, RETRIABLE_EXCEPTIONS) or attempt == settings.max_retries:
-                    raise
-
-                delay = min(settings.max_delay_s, settings.base_delay_s * (2**attempt)) * (
-                    0.5 + self.rng() / 2
-                )
-                if isinstance(exc, LLMRateLimited) and exc.retry_after_s is not None:
-                    delay = max(exc.retry_after_s, delay)
-
-                delay = min(300.0, delay)
-                if delay > settings.max_delay_s:
-                    raise
-
-                await self.sleep(delay)
-
-        if resp is None:
-            raise LLMProviderDown("Exhausted retries without completion response")
-
-        # 6. Record CostLedger row
-        in_p, out_p = self.registry.price_for(route.provider, route.model)
-        cost = 0.0
-        if in_p is not None:
-            cost += (resp.usage.tokens_in / 1_000_000.0) * in_p
-        if out_p is not None:
-            cost += (resp.usage.tokens_out / 1_000_000.0) * out_p
-
-        with self.session_factory() as session:
-            entry = CostLedger(
+            now_after = self.clock()
+            self._set_cooldown(route.provider, route.model, now_after, exc)
+            if not has_fallback:
+                raise
+            fb_prov = str(route.fallback_provider)
+            fb_mod = str(route.fallback_model)
+            return await self._run_fallback(
                 project_id=project_id,
-                provider=route.provider,
-                model=route.model,
-                purpose=str(purpose),
-                tokens_in=resp.usage.tokens_in,
-                tokens_out=resp.usage.tokens_out,
-                estimated_cost_usd=cost,
+                purpose=purpose,
+                fb_provider=fb_prov,
+                fb_model=fb_mod,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                json_schema=json_schema,
+                timeout_s=timeout_s,
+                settings=settings,
+                now=now_after,
+                original_exc=exc,
             )
-            session.add(entry)
-            session.commit()
 
+        self._record_ledger(
+            project_id=project_id,
+            provider_name=route.provider,
+            model_id=route.model,
+            purpose=purpose,
+            resp=resp,
+        )
         return resp
 
     async def complete_structured(

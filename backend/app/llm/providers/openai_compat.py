@@ -24,10 +24,35 @@ from app.llm.types import (
 
 PRESETS: Final[Mapping[str, str]] = {
     "openai": "https://api.openai.com/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "xai": "https://api.x.ai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "groq": "https://api.groq.com/openai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
     "ollama": "http://localhost:11434/v1",
     "lmstudio": "http://localhost:1234/v1",
 }
+
+NON_CHAT_SUBSTRINGS: Final[tuple[str, ...]] = (
+    "embed",
+    "embedding",
+    "tts",
+    "whisper",
+    "transcribe",
+    "audio",
+    "dall-e",
+    "image",
+    "moderation",
+    "rerank",
+    "search",
+)
+
+
+def is_chat_model_id(model_id: str) -> bool:
+    """Return True if model_id does not contain any non-chat capability substring."""
+    lower_id = model_id.lower()
+    return not any(sub in lower_id for sub in NON_CHAT_SUBSTRINGS)
 
 CANONICAL_LOOPBACK: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -168,7 +193,7 @@ class OpenAICompatProvider(ProviderClient):
         )
 
     async def list_models(self) -> list[ModelInfo]:
-        """Fetch available models from GET /models, skipping malformed entries."""
+        """Fetch available chat/completion models from GET /models, deduplicated and sorted."""
         res = await self._http.request_json("GET", "/models")
         data_items = res.get("data")
         if not isinstance(data_items, list):
@@ -176,14 +201,16 @@ class OpenAICompatProvider(ProviderClient):
         if not isinstance(data_items, list):
             return []
 
-        models: list[ModelInfo] = []
+        seen: dict[str, ModelInfo] = {}
         for item in data_items:
             if not isinstance(item, dict):
                 continue
             mid = item.get("id")
             if isinstance(mid, str) and mid.strip():
-                models.append(ModelInfo(id=mid.strip(), provider=self.name))
-        return models
+                clean_id = mid.strip()
+                if is_chat_model_id(clean_id) and clean_id not in seen:
+                    seen[clean_id] = ModelInfo(id=clean_id, provider=self.name)
+        return sorted(seen.values(), key=lambda m: m.id)
 
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
         """Execute chat completion request via POST /chat/completions."""

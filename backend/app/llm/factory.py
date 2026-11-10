@@ -23,15 +23,95 @@ from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route, RouterSettings
 from app.llm.types import ProviderClient
 
+
+@dataclass(frozen=True, slots=True)
+class ProviderBrand:
+    id: str
+    label: str
+    vault_key: str | None
+    keyless: bool
+    local: bool
+
+
+PROVIDER_BRANDS: Final[tuple[ProviderBrand, ...]] = (
+    ProviderBrand(
+        id="anthropic",
+        label="Anthropic · Claude",
+        vault_key="llm.anthropic",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="openai",
+        label="OpenAI",
+        vault_key="llm.openai",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="gemini",
+        label="Google · Gemini",
+        vault_key="llm.gemini",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="deepseek",
+        label="DeepSeek",
+        vault_key="llm.deepseek",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="xai",
+        label="xAI · Grok",
+        vault_key="llm.xai",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="mistral",
+        label="Mistral AI",
+        vault_key="llm.mistral",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="qwen",
+        label="Alibaba · Qwen",
+        vault_key="llm.qwen",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="groq",
+        label="Groq",
+        vault_key="llm.groq",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="openrouter",
+        label="OpenRouter",
+        vault_key="llm.openrouter",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="ollama",
+        label="Ollama · local",
+        vault_key=None,
+        keyless=True,
+        local=True,
+    ),
+)
+
 VAULT_KEY_NAMES: Final[Mapping[str, str]] = {
-    "openai": "llm.openai",
-    "groq": "llm.groq",
-    "gemini": "llm.gemini",
-    "anthropic": "llm.anthropic",
+    b.id: b.vault_key for b in PROVIDER_BRANDS if b.vault_key is not None
 }
 
 BUILTIN_PROVIDERS: Final[frozenset[str]] = frozenset(
-    {"openai", "groq", "gemini", "anthropic", "ollama"}
+    b.id for b in PROVIDER_BRANDS
 )
 
 CUSTOM_ENDPOINT_RE: Final[re.Pattern[str]] = re.compile(
@@ -76,48 +156,48 @@ def build_providers(
     """Construct standard LLM providers and custom endpoints reading keys dynamically from vault."""
     providers: dict[str, ProviderClient] = {}
 
-    def _make_key_getter(key_name: str) -> Callable[[], str | None]:
-        return lambda: vault.get(key_name) if vault.has(key_name) else None
+    def _make_key_getter(key_name: str, legacy_name: str | None = None) -> Callable[[], str | None]:
+        def _get() -> str | None:
+            if vault.has(key_name):
+                return vault.get(key_name)
+            if legacy_name is not None and vault.has(legacy_name):
+                val = vault.get(legacy_name)
+                vault.set(key_name, val)
+                vault.delete(legacy_name)
+                return val
+            return None
 
-    # 1. OpenAI
-    providers["openai"] = OpenAICompatProvider(
-        name="openai",
-        base_url=PRESETS["openai"],
-        key_getter=_make_key_getter(VAULT_KEY_NAMES["openai"]),
-        confirmed_remote=True,
-        transport=transport,
-    )
+        return _get
 
-    # 2. Groq
-    providers["groq"] = OpenAICompatProvider(
-        name="groq",
-        base_url=PRESETS["groq"],
-        key_getter=_make_key_getter(VAULT_KEY_NAMES["groq"]),
-        confirmed_remote=True,
-        transport=transport,
-    )
-
-    # 3. Gemini
-    providers["gemini"] = GeminiProvider(
-        key_getter=_make_key_getter(VAULT_KEY_NAMES["gemini"]),
-        transport=transport,
-    )
-
-    # 4. Anthropic
-    providers["anthropic"] = AnthropicProvider(
-        key_getter=_make_key_getter(VAULT_KEY_NAMES["anthropic"]),
-        transport=transport,
-    )
-
-    # 5. Local Ollama (keyless preset)
-    providers["ollama"] = OpenAICompatProvider(
-        name="ollama",
-        base_url=PRESETS["ollama"],
-        key_getter=_nil_key_getter,
-        keyless=True,
-        confirmed_remote=False,
-        transport=transport,
-    )
+    for brand in PROVIDER_BRANDS:
+        if brand.id == "anthropic":
+            providers[brand.id] = AnthropicProvider(
+                key_getter=_make_key_getter(brand.vault_key or "llm.anthropic", brand.id),
+                transport=transport,
+            )
+        elif brand.id == "gemini":
+            providers[brand.id] = GeminiProvider(
+                key_getter=_make_key_getter(brand.vault_key or "llm.gemini", brand.id),
+                transport=transport,
+            )
+        elif brand.keyless or brand.vault_key is None:
+            providers[brand.id] = OpenAICompatProvider(
+                name=brand.id,
+                base_url=PRESETS[brand.id],
+                key_getter=_nil_key_getter,
+                keyless=True,
+                confirmed_remote=not brand.local,
+                transport=transport,
+            )
+        else:
+            providers[brand.id] = OpenAICompatProvider(
+                name=brand.id,
+                base_url=PRESETS[brand.id],
+                key_getter=_make_key_getter(brand.vault_key, brand.id),
+                keyless=False,
+                confirmed_remote=True,
+                transport=transport,
+            )
 
     # Custom endpoints
     for ep in custom_endpoints:
@@ -131,7 +211,8 @@ def build_providers(
             kg = _nil_key_getter
         else:
             vk = ep.vault_key
-            kg = _make_key_getter(vk)
+            legacy = vk[4:] if vk.startswith("llm.") and len(vk) > 4 else None
+            kg = _make_key_getter(vk, legacy)
 
         providers[ep.name] = OpenAICompatProvider(
             name=ep.name,

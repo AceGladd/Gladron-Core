@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState, type ReactElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../../App";
@@ -6,7 +7,15 @@ import { control as controlApi } from "../../api/endpoints";
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSessionStore } from "../../store/session";
-import { Layout, Sidebar, TopBar } from "./shell";
+import { useSettingsStore } from "../../store/settings";
+import {
+  ActivityBar,
+  Layout,
+  Sidebar,
+  StatusBar,
+  TopBar,
+  type ActivityView,
+} from "./shell";
 
 beforeAll(() => {
   if (typeof HTMLDialogElement !== "undefined") {
@@ -24,6 +33,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function ActivityHarness({
+  onOpenSettings,
+}: {
+  onOpenSettings?: () => void;
+}): ReactElement {
+  const [view, setView] = useState<ActivityView>("chat");
+  return (
+    <ActivityBar activeView={view} onSelect={setView} onOpenSettings={onOpenSettings} />
+  );
+}
+
 describe("Application Shell & Navigation", () => {
   beforeEach(() => {
     useSessionStore.setState({
@@ -38,19 +58,24 @@ describe("Application Shell & Navigation", () => {
         {
           id: "p1",
           name: "Project Alpha",
-          repo_path: "C:/alpha",
+          repo_path: "C:/work/alpha",
           base_branch: "master",
           created_at: "2026-11-08T00:00:00Z",
+          onboarding_status: "pending_approval",
+          is_existing_codebase: true,
         },
         {
           id: "p2",
           name: "Project Beta",
-          repo_path: "C:/beta",
-          base_branch: "master",
+          repo_path: "C:/work/beta",
+          base_branch: "main",
           created_at: "2026-11-08T00:00:00Z",
+          onboarding_status: "ready",
+          is_existing_codebase: false,
         },
       ],
       activeProjectId: "p1",
+      analysis: {},
       loading: false,
       error: null,
     });
@@ -91,6 +116,27 @@ describe("Application Shell & Navigation", () => {
       },
       loading: false,
       error: null,
+    });
+
+    useSettingsStore.setState({
+      routesByProject: {
+        p1: {
+          chat: {
+            provider: "anthropic",
+            model: "claude-sonnet-4-5",
+            fallback_provider: "openai",
+            fallback_model: "gpt-4o-mini",
+          },
+        },
+      },
+      routes: {
+        chat: {
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          fallback_provider: "openai",
+          fallback_model: "gpt-4o-mini",
+        },
+      },
     });
   });
 
@@ -138,7 +184,60 @@ describe("Application Shell & Navigation", () => {
     });
   });
 
-  describe("Sidebar Project Selection & Collapse", () => {
+  describe("Activity Bar Navigation", () => {
+    it("marks the active view and navigates on click", () => {
+      render(<ActivityHarness />);
+
+      expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(screen.getByRole("button", { name: "Pipeline" })).not.toHaveAttribute(
+        "aria-current",
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Pipeline" }));
+
+      expect(screen.getByRole("button", { name: "Pipeline" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(screen.getByRole("button", { name: "Chat" })).not.toHaveAttribute(
+        "aria-current",
+      );
+    });
+
+    it("renders all views, moves focus with arrow keys, and opens settings", () => {
+      const onOpenSettings = vi.fn();
+      render(<ActivityHarness onOpenSettings={onOpenSettings} />);
+
+      for (const label of [
+        "Explorer",
+        "Chat",
+        "Pipeline",
+        "Brain",
+        "Code map",
+        "Radar",
+        "Cost",
+        "Settings",
+      ]) {
+        expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+      }
+
+      const chatButton = screen.getByRole("button", { name: "Chat" });
+      const pipelineButton = screen.getByRole("button", { name: "Pipeline" });
+      chatButton.focus();
+      fireEvent.keyDown(chatButton, { key: "ArrowDown" });
+      expect(pipelineButton).toHaveFocus();
+      fireEvent.keyDown(pipelineButton, { key: "ArrowUp" });
+      expect(chatButton).toHaveFocus();
+
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("Sidebar Project Selection & Explorer", () => {
     it("selects a project and updates aria-current", () => {
       render(<Sidebar />);
 
@@ -148,16 +247,38 @@ describe("Application Shell & Navigation", () => {
       expect(projectButtons[0]).toHaveAttribute("aria-current", "true");
       expect(projectButtons[1]).not.toHaveAttribute("aria-current");
 
-      // Click Project Beta
       fireEvent.click(projectButtons[1]!);
       expect(useProjectsStore.getState().activeProjectId).toBe("p2");
     });
 
-    it("renders collapsed version when collapsed=true", () => {
+    it("shows folder, branch, model summary, and the needs-approval badge", () => {
+      const onOpenSettings = vi.fn();
+      render(<Sidebar onOpenSettings={onOpenSettings} />);
+
+      expect(screen.getByText("Needs approval")).toBeInTheDocument();
+      expect(screen.getByTestId("sidebar-folder-path")).toHaveTextContent(
+        "C:/work/alpha",
+      );
+      expect(screen.getByTestId("sidebar-folder-path")).toHaveAttribute(
+        "title",
+        "C:/work/alpha",
+      );
+      expect(screen.getByTestId("sidebar-branch")).toHaveTextContent("master");
+      expect(screen.getByTestId("sidebar-model-summary")).toHaveTextContent(
+        "claude-sonnet-4-5 +gpt-4o-mini",
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Configure models/ }));
+      expect(onOpenSettings).toHaveBeenCalledWith("models");
+    });
+
+    it("renders collapsed initials and never renders an in-memory chat list", () => {
       render(<Sidebar collapsed />);
 
+      expect(screen.getAllByText("Pr")).toHaveLength(2);
       expect(screen.queryByText("Chat Sessions")).not.toBeInTheDocument();
-      expect(screen.getAllByText("Pr")).toHaveLength(2); // truncated 2 chars for Project Alpha & Project Beta
+      expect(screen.queryByText(/sessions are not persisted yet/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /New chat session/ })).not.toBeInTheDocument();
     });
 
     it("toggles sidebar collapsed state in Layout", () => {
@@ -177,10 +298,7 @@ describe("Application Shell & Navigation", () => {
         </Layout>,
       );
 
-      const collapseButton = screen.getByRole("button", {
-        name: "Collapse sidebar",
-      });
-      fireEvent.click(collapseButton);
+      fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
       expect(collapsed).toBe(true);
 
       rerender(
@@ -194,9 +312,7 @@ describe("Application Shell & Navigation", () => {
         </Layout>,
       );
 
-      expect(
-        screen.getByRole("button", { name: "Expand sidebar" }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
     });
   });
 
@@ -241,27 +357,18 @@ describe("Application Shell & Navigation", () => {
 
         render(<TopBar />);
 
-        const startBtn = screen.getByRole("button", {
-          name: /Start \/ Resume/,
-        });
-        const approveBtn = screen.getByRole("button", {
-          name: /Approve & next/,
-        });
+        const startBtn = screen.getByRole("button", { name: /Start \/ Resume/ });
+        const approveBtn = screen.getByRole("button", { name: /Approve & next/ });
         const pauseBtn = screen.getByRole("button", { name: /Pause/ });
-        const stopBtn = screen.getByRole("button", {
-          name: /Emergency stop/,
-        });
+        const stopBtn = screen.getByRole("button", { name: /Emergency stop/ });
 
-        // Start / Resume: IDLE, PAUSED, BLOCKED_INFRA
         const expectedStart =
           state === "IDLE" || state === "PAUSED" || state === "BLOCKED_INFRA";
         expect(startBtn.hasAttribute("disabled")).toBe(!expectedStart);
 
-        // Approve: AWAITING_APPROVAL
         const expectedApprove = state === "AWAITING_APPROVAL";
         expect(approveBtn.hasAttribute("disabled")).toBe(!expectedApprove);
 
-        // Pause: running states
         const runningStates = [
           "INCEPTION",
           "PREPARING",
@@ -273,7 +380,6 @@ describe("Application Shell & Navigation", () => {
         const expectedPause = runningStates.includes(state);
         expect(pauseBtn.hasAttribute("disabled")).toBe(!expectedPause);
 
-        // Emergency stop: non-terminal states
         const expectedStop = state !== "COMPLETED" && state !== "ABORTED";
         expect(stopBtn.hasAttribute("disabled")).toBe(!expectedStop);
       },
@@ -304,16 +410,8 @@ describe("Application Shell & Navigation", () => {
 
       render(<TopBar />);
 
-      const stopBtn = screen.getByRole("button", {
-        name: /Emergency stop/,
-      });
-      fireEvent.click(stopBtn);
-
-      // Confirm dialog appears
-      const confirmDialogBtn = screen.getByRole("button", {
-        name: "Confirm",
-      });
-      fireEvent.click(confirmDialogBtn);
+      fireEvent.click(screen.getByRole("button", { name: /Emergency stop/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
       expect(sendSpy).toHaveBeenCalledWith("p1", "abort", undefined);
     });
@@ -327,18 +425,12 @@ describe("Application Shell & Navigation", () => {
 
       render(<TopBar />);
 
-      const autoPilotSwitch = screen.getByRole("switch", {
-        name: /Auto-pilot/,
-      });
-      fireEvent.click(autoPilotSwitch);
-
-      // Confirmation dialog opened
+      fireEvent.click(screen.getByRole("switch", { name: /Auto-pilot/ }));
       expect(
         screen.getByText(/Auto-pilot continues to the next module/),
       ).toBeInTheDocument();
 
-      const confirmBtn = screen.getByRole("button", { name: "Confirm" });
-      fireEvent.click(confirmBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
       expect(sendSpy).toHaveBeenCalledWith("p1", "toggle_auto_pilot", {
         enabled: true,
@@ -355,53 +447,120 @@ describe("Application Shell & Navigation", () => {
 
       render(<TopBar />);
 
-      const startBtn = screen.getByRole("button", {
-        name: /Start \/ Resume/,
-      });
-      fireEvent.click(startBtn);
+      fireEvent.click(screen.getByRole("button", { name: /Start \/ Resume/ }));
 
       const statusRegion = await screen.findByRole("status");
       expect(statusRegion).toHaveTextContent("Module build started");
     });
   });
 
-  describe("Model Selector & Privacy Tags", () => {
-    it("displays privacy tag badge for models with free tier training", () => {
-      render(<TopBar />);
+  describe("Model Pill (no selector)", () => {
+    it("renders a read-only model pill with the fallback and no model select", () => {
+      const onOpenSettings = vi.fn();
+      render(<TopBar onOpenSettings={onOpenSettings} />);
 
-      const selector = screen.getByRole("combobox", {
-        name: "Model & Provider",
-      });
-      fireEvent.change(selector, {
-        target: { value: "claude-3-haiku" },
-      });
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 
-      expect(screen.getByText("Training Opt-in")).toBeInTheDocument();
+      const pill = screen.getByTestId("model-pill");
+      expect(pill).toHaveTextContent("claude-sonnet-4-5 +gpt-4o-mini");
+      expect(pill).toHaveAttribute("aria-label", "Configure models");
+
+      fireEvent.click(pill);
+      expect(onOpenSettings).toHaveBeenCalledWith("models");
     });
   });
 
-  describe("Layout Splitter & Keyboard Resizing", () => {
-    it("resizes bottom dock with keyboard arrow keys within bounds", () => {
+  describe("Status Bar", () => {
+    it("shows project, branch, run state, models, air-gapped marker, and connection", () => {
+      render(<StatusBar />);
+
+      expect(screen.getByTestId("status-project")).toHaveTextContent("Project Alpha");
+      expect(screen.getByTestId("status-branch")).toHaveTextContent("master");
+      expect(screen.getByTestId("status-run-state")).toHaveTextContent("IDLE");
+      expect(screen.getByTestId("status-model")).toHaveTextContent(
+        "claude-sonnet-4-5 +gpt-4o-mini",
+      );
+      expect(screen.getByTestId("status-local")).toHaveTextContent("Local Â· air-gapped");
+      expect(screen.getByTestId("status-connection")).toHaveTextContent(
+        "Backend: Connected",
+      );
+    });
+  });
+
+  describe("Layout Geometry, Resizers & Panel Collapse", () => {
+    it("keeps workbench containers shrinkable with min-w-0 and min-h-0", () => {
       render(
         <Layout
+          activityBar={<div>Activity</div>}
           sidebar={<div>Sidebar</div>}
           topBar={<div>TopBar</div>}
-          dock={<div>Dock Content</div>}
+          panel={<div>Panel content</div>}
+          statusBar={<div>Status</div>}
         >
           <div>Main</div>
         </Layout>,
       );
 
-      const separator = screen.getByRole("separator", {
-        name: "Resize dock",
+      const ids = [
+        "layout-root",
+        "layout-workbench-row",
+        "layout-activity-bar",
+        "layout-sidebar",
+        "layout-workbench",
+        "layout-content",
+        "layout-panel",
+        "layout-statusbar",
+      ];
+      for (const id of ids) {
+        expect(screen.getByTestId(id)).toBeInTheDocument();
+      }
+
+      for (const id of ["layout-workbench-row", "layout-workbench", "layout-content"]) {
+        expect(screen.getByTestId(id).className).toContain("min-w-0");
+        expect(screen.getByTestId(id).className).toContain("min-h-0");
+      }
+      expect(screen.getByTestId("layout-panel").className).toContain("min-h-0");
+      expect(screen.getByTestId("layout-sidebar").className).toContain("min-h-0");
+    });
+
+    it("resizes the sidebar and bottom panel with keyboard arrows within bounds", () => {
+      render(
+        <Layout sidebar={<div>Sidebar</div>} topBar={<div>TopBar</div>} panel={<div>Panel</div>}>
+          <div>Main</div>
+        </Layout>,
+      );
+
+      const sidebarSeparator = screen.getByRole("separator", {
+        name: "Resize sidebar",
       });
-      expect(separator).toHaveAttribute("aria-valuenow", "200");
+      expect(sidebarSeparator).toHaveAttribute("aria-valuenow", "264");
+      fireEvent.keyDown(sidebarSeparator, { key: "ArrowRight" });
+      expect(sidebarSeparator).toHaveAttribute("aria-valuenow", "284");
+      fireEvent.keyDown(sidebarSeparator, { key: "ArrowLeft" });
+      expect(sidebarSeparator).toHaveAttribute("aria-valuenow", "264");
 
-      fireEvent.keyDown(separator, { key: "ArrowUp" });
-      expect(separator).toHaveAttribute("aria-valuenow", "220");
+      const panelSeparator = screen.getByRole("separator", {
+        name: "Resize panel",
+      });
+      expect(panelSeparator).toHaveAttribute("aria-valuenow", "200");
+      fireEvent.keyDown(panelSeparator, { key: "ArrowUp" });
+      expect(panelSeparator).toHaveAttribute("aria-valuenow", "220");
+      fireEvent.keyDown(panelSeparator, { key: "ArrowDown" });
+      expect(panelSeparator).toHaveAttribute("aria-valuenow", "200");
+    });
 
-      fireEvent.keyDown(separator, { key: "ArrowDown" });
-      expect(separator).toHaveAttribute("aria-valuenow", "200");
+    it("collapses and restores the bottom panel with Ctrl+J", () => {
+      render(
+        <Layout sidebar={<div>Sidebar</div>} topBar={<div>TopBar</div>} panel={<div>Panel</div>}>
+          <div>Main</div>
+        </Layout>,
+      );
+
+      expect(screen.getByTestId("layout-panel")).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+      expect(screen.queryByTestId("layout-panel")).not.toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+      expect(screen.getByTestId("layout-panel")).toBeInTheDocument();
     });
 
     it("skip link focuses main content area", () => {
@@ -411,9 +570,7 @@ describe("Application Shell & Navigation", () => {
         </Layout>,
       );
 
-      const skipLink = screen.getByRole("link", {
-        name: "Skip to content",
-      });
+      const skipLink = screen.getByRole("link", { name: "Skip to content" });
       expect(skipLink).toBeInTheDocument();
       expect(skipLink).toHaveAttribute("href", "#main-content");
     });
@@ -423,22 +580,19 @@ describe("Application Shell & Navigation", () => {
     it("opens command palette on Ctrl+K and executes tab switch", () => {
       render(<App />);
 
-      // Trigger Ctrl+K
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 
-      // Command palette modal is open
       const input = screen.getByPlaceholderText(/Type a command or search/);
       expect(input).toBeInTheDocument();
 
-      // Filter and run 'Switch to Pipeline'
       fireEvent.change(input, { target: { value: "Pipeline" } });
       const pipelineOption = screen.getByRole("option", {
         name: /Switch to Pipeline/,
       });
       fireEvent.click(pipelineOption);
 
-      // Verify active tab switched to Pipeline
       expect(screen.getByText("Pipeline Screen")).toBeInTheDocument();
     });
   });
 });
+

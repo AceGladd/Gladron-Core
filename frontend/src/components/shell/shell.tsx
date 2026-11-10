@@ -1,12 +1,12 @@
 /**
- * Core application shell components: Layout with draggable splitter, Sidebar with project & chat list,
- * TopBar with action command matrix, model selector, and toast notifications.
+ * IDE workbench shell: activity bar, explorer sidebar, top bar, resizable panel, status bar.
  */
 
 import {
+  useEffect,
   useRef,
   useState,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
@@ -16,180 +16,446 @@ import { control as controlApi } from "../../api/endpoints";
 import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
 import { selectBadge, useRunStore } from "../../store/run";
+import { useSessionStore } from "../../store/session";
 import { useSettingsStore } from "../../store/settings";
 import { Badge, Button } from "../ui/primitives";
 import { Modal } from "../ui/primitives2";
+
+const ACTIVITY_BAR_WIDTH = 48;
+const STATUS_BAR_HEIGHT = 24;
+const TOP_BAR_HEIGHT = 40;
+const SIDEBAR_DEFAULT_WIDTH = 264;
+const SIDEBAR_MIN_WIDTH = 200;
+const SIDEBAR_MAX_WIDTH = 420;
+const PANEL_DEFAULT_HEIGHT = 200;
+const PANEL_MIN_HEIGHT = 120;
+const PANEL_MAX_RATIO = 0.6;
+const RESIZE_STEP = 20;
 
 // ============================================================================
 // Layout Component
 // ============================================================================
 
 export interface LayoutProps {
+  activityBar?: ReactNode;
   sidebar: ReactNode;
   topBar: ReactNode;
   children: ReactNode;
-  dock?: ReactNode;
+  panel?: ReactNode;
+  statusBar?: ReactNode;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
 }
 
 export function Layout({
+  activityBar,
   sidebar,
   topBar,
   children,
-  dock,
+  panel,
+  statusBar,
   sidebarCollapsed = false,
   onToggleSidebar,
 }: LayoutProps): ReactElement {
-  const [dockHeight, setDockHeight] = useState<number>(200);
-  const isDraggingRef = useRef<boolean>(false);
-  const startYRef = useRef<number>(0);
-  const startHeightRef = useRef<number>(200);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(SIDEBAR_DEFAULT_WIDTH);
+  const [panelHeight, setPanelHeight] = useState<number>(PANEL_DEFAULT_HEIGHT);
+  const [panelMaxHeight, setPanelMaxHeight] = useState<number>(360);
+  const [panelCollapsed, setPanelCollapsed] = useState<boolean>(false);
 
-  const minDockHeight = 60;
-  const maxDockHeight = 600;
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const panelDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
-  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    isDraggingRef.current = true;
-    startYRef.current = e.clientY;
-    startHeightRef.current = dockHeight;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-
-  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (!isDraggingRef.current) return;
-    const deltaY = startYRef.current - e.clientY;
-    const nextHeight = Math.max(
-      minDockHeight,
-      Math.min(maxDockHeight, startHeightRef.current + deltaY),
-    );
-    setDockHeight(nextHeight);
-  };
-
-  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (isDraggingRef.current) {
-      isDraggingRef.current = false;
-      try {
-        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {
-        // Pointer capture release fallback
+  useEffect(() => {
+    const measure = (): void => {
+      const measured = workbenchRef.current?.clientHeight ?? 0;
+      if (measured > 0) {
+        setPanelMaxHeight(
+          Math.max(PANEL_MIN_HEIGHT, Math.floor(measured * PANEL_MAX_RATIO)),
+        );
       }
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  useEffect(() => {
+    if (!panel) {
+      return;
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        setPanelCollapsed((previous) => !previous);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [panel]);
+
+  const handleSidebarPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    sidebarDragRef.current = { startX: event.clientX, startWidth: sidebarWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleSidebarPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = sidebarDragRef.current;
+    if (!drag) return;
+    const next = drag.startWidth + (event.clientX - drag.startX);
+    setSidebarWidth(
+      Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, next)),
+    );
+  };
+
+  const endSidebarDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    sidebarDragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture may already be released by the browser.
     }
   };
 
-  const handleSplitterKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setDockHeight((prev) => Math.min(maxDockHeight, prev + 20));
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setDockHeight((prev) => Math.max(minDockHeight, prev - 20));
+  const handleSidebarKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setSidebarWidth((previous) =>
+        Math.min(SIDEBAR_MAX_WIDTH, previous + RESIZE_STEP),
+      );
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setSidebarWidth((previous) =>
+        Math.max(SIDEBAR_MIN_WIDTH, previous - RESIZE_STEP),
+      );
     }
   };
 
-  const sidebarWidth = sidebarCollapsed ? "56px" : "260px";
+  const handlePanelPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    panelDragRef.current = { startY: event.clientY, startHeight: panelHeight };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePanelPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = panelDragRef.current;
+    if (!drag) return;
+    const next = drag.startHeight + (drag.startY - event.clientY);
+    setPanelHeight(
+      Math.max(PANEL_MIN_HEIGHT, Math.min(panelMaxHeight, next)),
+    );
+  };
+
+  const endPanelDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    panelDragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture may already be released by the browser.
+    }
+  };
+
+  const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setPanelHeight((previous) =>
+        Math.min(panelMaxHeight, previous + RESIZE_STEP),
+      );
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setPanelHeight((previous) =>
+        Math.max(PANEL_MIN_HEIGHT, previous - RESIZE_STEP),
+      );
+    }
+  };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
-      {/* Skip to Content link for keyboard accessibility */}
+    <div
+      data-testid="layout-root"
+      className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+    >
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-primary focus:px-4 focus:py-2 focus:text-white focus:outline-none"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-fg focus:outline-none"
       >
         Skip to content
       </a>
 
-      {/* Sidebar Column */}
-      <aside
-        style={{ width: sidebarWidth }}
-        className="flex flex-col border-r border-border bg-card transition-all duration-150 ease-in-out"
-        aria-label="Application Sidebar"
+      <div
+        data-testid="layout-workbench-row"
+        className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
       >
-        <div className="flex h-12 items-center justify-between border-b border-border px-3">
-          {!sidebarCollapsed && (
-            <h1 className="text-sm font-bold tracking-tight text-foreground truncate">
-              Gladron Core
-            </h1>
-          )}
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="flex h-8 w-8 items-center justify-center rounded text-muted hover:bg-muted-bg hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            {sidebarCollapsed ? "»" : "«"}
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto">{sidebar}</div>
-      </aside>
-
-      {/* Main Column */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Top Header */}
-        <header className="border-b border-border bg-card">{topBar}</header>
-
-        {/* Tab Content Area */}
-        <main
-          id="main-content"
-          role="main"
-          tabIndex={-1}
-          className="flex-1 overflow-y-auto p-4 focus:outline-none"
+        <div
+          data-testid="layout-activity-bar"
+          style={{ width: `${ACTIVITY_BAR_WIDTH}px` }}
+          className="h-full shrink-0 border-r border-border bg-activity"
         >
-          {children}
-        </main>
+          {activityBar}
+        </div>
 
-        {/* Bottom Dock with Draggable Splitter */}
-        {dock && (
-          <section
-            style={{ height: `${dockHeight}px` }}
-            className="flex flex-col border-t border-border bg-card"
-            aria-label="Bottom dock panel"
+        {sidebarCollapsed ? (
+          <div
+            data-testid="layout-sidebar-collapsed"
+            className="flex w-6 shrink-0 flex-col items-center border-r border-border bg-card pt-2"
           >
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="flex h-6 w-5 items-center justify-center rounded text-muted hover:bg-muted-bg hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Â»
+            </button>
+          </div>
+        ) : (
+          <>
+            <aside
+              data-testid="layout-sidebar"
+              style={{ width: `${sidebarWidth}px` }}
+              className="flex h-full min-h-0 shrink-0 flex-col border-r border-border bg-card"
+              aria-label="Application Sidebar"
+            >
+              <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Explorer
+                </span>
+                <button
+                  type="button"
+                  onClick={onToggleSidebar}
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-muted-bg hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  Â«
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">{sidebar}</div>
+            </aside>
             {/* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
             <div
               role="separator"
               tabIndex={0}
-              aria-orientation="horizontal"
-              aria-label="Resize dock"
-              aria-valuenow={dockHeight}
-              aria-valuemin={minDockHeight}
-              aria-valuemax={maxDockHeight}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              onKeyDown={handleSplitterKeyDown}
-              className="h-2 w-full cursor-row-resize bg-muted-bg transition-colors hover:bg-primary focus:bg-primary focus:outline-none"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              aria-valuenow={sidebarWidth}
+              aria-valuemin={SIDEBAR_MIN_WIDTH}
+              aria-valuemax={SIDEBAR_MAX_WIDTH}
+              onPointerDown={handleSidebarPointerDown}
+              onPointerMove={handleSidebarPointerMove}
+              onPointerUp={endSidebarDrag}
+              onPointerCancel={endSidebarDrag}
+              onKeyDown={handleSidebarKeyDown}
+              className="h-full w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-primary focus:bg-primary focus:outline-none"
             />
             {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
-            <div className="flex-1 overflow-auto p-2">{dock}</div>
-          </section>
+          </>
         )}
+
+        <div
+          ref={workbenchRef}
+          data-testid="layout-workbench"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          <header
+            data-testid="layout-topbar"
+            style={{ height: `${TOP_BAR_HEIGHT}px` }}
+            className="shrink-0 border-b border-border bg-card"
+          >
+            {topBar}
+          </header>
+
+          <main
+            id="main-content"
+            role="main"
+            tabIndex={-1}
+            data-testid="layout-content"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none"
+          >
+            {children}
+          </main>
+
+          {panel && !panelCollapsed && (
+            <section
+              data-testid="layout-panel"
+              style={{ height: `${panelHeight}px` }}
+              className="flex min-h-0 shrink-0 flex-col border-t border-border bg-card"
+              aria-label="Bottom panel"
+            >
+              {/* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
+              <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="horizontal"
+                aria-label="Resize panel"
+                aria-valuenow={panelHeight}
+                aria-valuemin={PANEL_MIN_HEIGHT}
+                aria-valuemax={panelMaxHeight}
+                onPointerDown={handlePanelPointerDown}
+                onPointerMove={handlePanelPointerMove}
+                onPointerUp={endPanelDrag}
+                onPointerCancel={endPanelDrag}
+                onKeyDown={handlePanelKeyDown}
+                className="h-1 w-full shrink-0 cursor-row-resize bg-muted-bg transition-colors hover:bg-primary focus:bg-primary focus:outline-none"
+              />
+              {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
+              <div className="min-h-0 flex-1 overflow-auto p-2">{panel}</div>
+            </section>
+          )}
+        </div>
       </div>
+
+      {statusBar !== undefined && (
+        <footer
+          data-testid="layout-statusbar"
+          style={{ height: `${STATUS_BAR_HEIGHT}px` }}
+          className="shrink-0 border-t border-border bg-statusbar"
+        >
+          {statusBar}
+        </footer>
+      )}
     </div>
   );
 }
 
 // ============================================================================
-// Sidebar Component
+// Activity Bar
 // ============================================================================
 
-export interface ChatSession {
-  id: string;
-  projectId: string;
-  title: string;
-  provider: string;
-  model: string;
+export type ActivityView =
+  | "explorer"
+  | "chat"
+  | "pipeline"
+  | "brain"
+  | "codemap"
+  | "radar"
+  | "cost";
+
+export type ShellSettingsTab = "providers" | "models";
+
+interface ActivityItem {
+  id: ActivityView;
+  label: string;
+  glyph: string;
 }
+
+const ACTIVITY_ITEMS: readonly ActivityItem[] = [
+  { id: "explorer", label: "Explorer", glyph: "â–¤" },
+  { id: "chat", label: "Chat", glyph: "âœ¦" },
+  { id: "pipeline", label: "Pipeline", glyph: "â‘ƒ" },
+  { id: "brain", label: "Brain", glyph: "â—ˆ" },
+  { id: "codemap", label: "Code map", glyph: "âŒ—" },
+  { id: "radar", label: "Radar", glyph: "â—‰" },
+  { id: "cost", label: "Cost", glyph: "$" },
+];
+
+export interface ActivityBarProps {
+  activeView: ActivityView;
+  onSelect: (view: ActivityView) => void;
+  onOpenSettings?: (() => void) | undefined;
+}
+
+export function ActivityBar({
+  activeView,
+  onSelect,
+  onOpenSettings,
+}: ActivityBarProps): ReactElement {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
+    }
+    event.preventDefault();
+    const bar = event.currentTarget.closest("[data-testid='activity-bar']");
+    const buttons = Array.from(
+      bar?.querySelectorAll<HTMLButtonElement>("button[data-activity-item]") ?? [],
+    );
+    if (buttons.length === 0) {
+      return;
+    }
+    const index = buttons.indexOf(event.currentTarget);
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex = (index + delta + buttons.length) % buttons.length;
+    buttons[nextIndex]?.focus();
+  };
+
+  return (
+    <nav
+      data-testid="activity-bar"
+      aria-label="Activity Bar"
+      className="flex h-full w-full flex-col items-center justify-between py-1"
+    >
+      <div className="flex w-full flex-col items-center gap-1">
+        {ACTIVITY_ITEMS.map((item) => {
+          const active = item.id === activeView;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-activity-item={item.id}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={active ? "page" : undefined}
+              onClick={() => onSelect(item.id)}
+              onKeyDown={handleKeyDown}
+              className={`flex h-9 w-9 items-center justify-center rounded text-base transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                active
+                  ? "bg-muted-bg text-primary"
+                  : "text-muted hover:bg-muted-bg hover:text-foreground"
+              }`}
+            >
+              <span aria-hidden="true">{item.glyph}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        aria-label="Settings"
+        title="Settings"
+        onClick={onOpenSettings}
+        className="flex h-9 w-9 items-center justify-center rounded text-base text-muted transition-colors hover:bg-muted-bg hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <span aria-hidden="true">âš™</span>
+      </button>
+    </nav>
+  );
+}
+
+// ============================================================================
+// Sidebar (Explorer)
+// ============================================================================
 
 export interface SidebarProps {
   collapsed?: boolean;
+  onOpenSettings?: ((tab?: ShellSettingsTab) => void) | undefined;
 }
 
-export function Sidebar({ collapsed = false }: SidebarProps): ReactElement {
-  const { projects, activeProjectId, select, create } = useProjectsStore();
+function folderBasename(repoPath: string): string {
+  const parts = repoPath.split(/[\\/]+/).filter(Boolean);
+  return parts.at(-1) ?? repoPath;
+}
+
+function routeSummary(
+  routes: Record<string, { model: string; fallback_model?: string | null }>,
+): { primary: string; fallback: string | null; label: string } {
+  const primaryRoute = routes["chat"] ?? Object.values(routes)[0];
+  const primary = primaryRoute?.model ?? "No model configured";
+  const fallback = primaryRoute?.fallback_model ?? null;
+  return {
+    primary,
+    fallback,
+    label: fallback ? `${primary} +${fallback}` : primary,
+  };
+}
+
+export function Sidebar({ collapsed = false, onOpenSettings }: SidebarProps): ReactElement {
+  const projects = useProjectsStore((s) => s.projects);
+  const activeProjectId = useProjectsStore((s) => s.activeProjectId);
+  const select = useProjectsStore((s) => s.select);
+  const create = useProjectsStore((s) => s.create);
   const byProject = useRunStore((s) => s.byProject);
   const startInception = usePlanningStore((s) => s.startInception);
+  const routesByProject = useSettingsStore((s) => s.routesByProject);
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardName, setWizardName] = useState("");
@@ -197,17 +463,10 @@ export function Sidebar({ collapsed = false }: SidebarProps): ReactElement {
   const [wizardBranch, setWizardBranch] = useState("master");
   const [wizardSubmitting, setWizardSubmitting] = useState(false);
 
-  // In-memory chat sessions per project with visible note per specification
-  const [chatSessions, setChatSessions] = useState<ChatSession[]>([
-    {
-      id: "session-1",
-      projectId: "default",
-      title: "Main Thread",
-      provider: "anthropic",
-      model: "claude-3-5-sonnet",
-    },
-  ]);
-  const [activeSessionId, setActiveSessionId] = useState("session-1");
+  const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
+  const activeRoutes =
+    activeProjectId !== null ? (routesByProject[activeProjectId] ?? {}) : {};
+  const model = routeSummary(activeRoutes);
 
   const handleCreateProject = async (): Promise<void> => {
     if (!wizardName || !wizardRepoPath) return;
@@ -227,41 +486,21 @@ export function Sidebar({ collapsed = false }: SidebarProps): ReactElement {
     }
   };
 
-  const handleAddSession = (): void => {
-    const id = `session-${Date.now()}`;
-    const newSession: ChatSession = {
-      id,
-      projectId: activeProjectId ?? "default",
-      title: `Session ${chatSessions.length + 1}`,
-      provider: "anthropic",
-      model: "claude-3-5-sonnet",
-    };
-    setChatSessions((prev) => [...prev, newSession]);
-    setActiveSessionId(id);
-  };
-
-  const projectSessions = chatSessions.filter(
-    (s) => s.projectId === (activeProjectId ?? "default") || s.projectId === "default",
-  );
-
   return (
-    <div className="flex h-full flex-col justify-between p-2">
-      {/* Project Selection List */}
-      <div className="space-y-4">
+    <div className="flex h-full min-h-0 flex-col justify-between p-2">
+      <div className="min-h-0 space-y-4 overflow-y-auto">
         <div>
           <div className="flex items-center justify-between pb-2">
-            {!collapsed && (
-              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
-                Projects
-              </span>
-            )}
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              PROJECTS
+            </span>
             <Button
               size="sm"
               variant="ghost"
               onClick={() => setWizardOpen(true)}
               aria-label="New project"
             >
-              +
+              New project
             </Button>
           </div>
 
@@ -270,71 +509,33 @@ export function Sidebar({ collapsed = false }: SidebarProps): ReactElement {
               const isActive = proj.id === activeProjectId;
               const run = byProject[proj.id];
               const badge = selectBadge(run);
+              const needsApproval = proj.onboarding_status === "pending_approval";
 
               return (
                 <li key={proj.id}>
                   <button
                     type="button"
                     onClick={() => void select(proj.id)}
+                    aria-label={proj.name}
                     aria-current={isActive ? "true" : undefined}
-                    className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs text-left transition-colors ${
+                    className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-left text-xs transition-colors ${
                       isActive
-                        ? "bg-primary text-white font-medium"
-                        : "hover:bg-muted-bg text-foreground"
+                        ? "bg-primary font-medium text-primary-fg"
+                        : "text-foreground hover:bg-muted-bg"
                     }`}
                   >
-                    <span className="truncate">{collapsed ? proj.name.slice(0, 2) : proj.name}</span>
-                    {!collapsed && <Badge tone={badge.tone}>{badge.label}</Badge>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-
-        {/* Chat Sessions List */}
-        <div>
-          <div className="flex items-center justify-between pb-2">
-            {!collapsed && (
-              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
-                Chat Sessions
-              </span>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={handleAddSession}
-              aria-label="New chat session"
-            >
-              +
-            </Button>
-          </div>
-
-          {!collapsed && (
-            <div className="mb-2 rounded bg-muted-bg px-2 py-1 text-[11px] text-muted">
-              sessions are not persisted yet
-            </div>
-          )}
-
-          <ul className="space-y-1" aria-label="Chat sessions">
-            {projectSessions.map((session) => {
-              const isSessionActive = session.id === activeSessionId;
-              return (
-                <li key={session.id}>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSessionId(session.id)}
-                    aria-current={isSessionActive ? "true" : undefined}
-                    className={`flex w-full flex-col rounded px-2 py-1 text-xs text-left transition-colors ${
-                      isSessionActive
-                        ? "bg-muted-bg font-semibold text-foreground"
-                        : "hover:bg-muted-bg/50 text-muted"
-                    }`}
-                  >
-                    <span className="truncate">{session.title}</span>
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="truncate">{collapsed ? proj.name.slice(0, 2) : proj.name}</span>
+                      {!collapsed && (
+                        <span className="flex shrink-0 items-center gap-1">
+                          {needsApproval && <Badge tone="warning">Needs approval</Badge>}
+                          <Badge tone={badge.tone}>{badge.label}</Badge>
+                        </span>
+                      )}
+                    </span>
                     {!collapsed && (
-                      <span className="text-[10px] text-muted">
-                        {session.provider} / {session.model}
+                      <span className="truncate text-[10px] font-normal text-muted">
+                        {folderBasename(proj.repo_path)}
                       </span>
                     )}
                   </button>
@@ -343,9 +544,49 @@ export function Sidebar({ collapsed = false }: SidebarProps): ReactElement {
             })}
           </ul>
         </div>
+
+        {activeProject && !collapsed && (
+          <div
+            data-testid="sidebar-project-details"
+            className="space-y-2 rounded border border-border bg-raised p-2 text-xs"
+          >
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Active project
+            </div>
+            <div
+              data-testid="sidebar-folder-path"
+              className="truncate font-mono text-[11px] text-foreground"
+              title={activeProject.repo_path}
+            >
+              {activeProject.repo_path}
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-muted">
+              <span>Branch</span>
+              <span data-testid="sidebar-branch" className="font-mono text-foreground">
+                {activeProject.base_branch}
+              </span>
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-muted">Model</div>
+              <div
+                data-testid="sidebar-model-summary"
+                className="truncate font-mono text-[11px] text-foreground"
+                title={model.label}
+              >
+                {model.label}
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onOpenSettings?.("models")}
+            >
+              Configure modelsâ€¦
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* New Project Wizard Modal */}
       <Modal
         open={wizardOpen}
         title="Create New Project"
@@ -422,32 +663,28 @@ export function Sidebar({ collapsed = false }: SidebarProps): ReactElement {
 
 export interface TopBarProps {
   onCommandResult?: (message: string) => void;
+  onOpenSettings?: ((tab?: ShellSettingsTab) => void) | undefined;
 }
 
-export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
+export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactElement {
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const byProject = useRunStore((s) => s.byProject);
   const activeRun = activeProjectId ? byProject[activeProjectId] : null;
   const runState = activeRun?.runState ?? "IDLE";
   const badge = selectBadge(activeRun);
 
-  const { models, loadModels } = useSettingsStore();
-  const [selectedModel, setSelectedModel] = useState("claude-3-5-sonnet");
+  const routesByProject = useSettingsStore((s) => s.routesByProject);
+  const activeRoutes =
+    activeProjectId !== null ? (routesByProject[activeProjectId] ?? {}) : {};
+  const model = routeSummary(activeRoutes);
+
   const [loadingCommand, setLoadingCommand] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Active module
   const currentModule = activeRun?.currentModuleId
     ? activeRun.modules.find((m) => m.id === activeRun.currentModuleId)
     : null;
   const moduleTitle = currentModule?.title ?? "No active module";
-
-  // Check if model has privacy tag (free tier or models flagged with free_tier_may_train)
-  const isFreeTierTraining =
-    selectedModel.includes("free") ||
-    selectedModel.includes("preview") ||
-    selectedModel.includes("haiku") ||
-    selectedModel.includes("train");
 
   const sendCommand = async (cmd: string, body?: Record<string, unknown>): Promise<void> => {
     if (!activeProjectId) return;
@@ -461,15 +698,9 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
     }
   };
 
-  // Button Enablement Matrix according to spec:
-  // Start/Resume: enabled in IDLE (sends start) and PAUSED / BLOCKED_INFRA (sends resume)
   const isStartResumeEnabled =
     runState === "IDLE" || runState === "PAUSED" || runState === "BLOCKED_INFRA";
-
-  // Approve & next: enabled ONLY in AWAITING_APPROVAL
   const isApproveEnabled = runState === "AWAITING_APPROVAL";
-
-  // Pause: enabled in running states
   const runningStates = new Set([
     "INCEPTION",
     "PREPARING",
@@ -479,8 +710,6 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
     "DIAGNOSING",
   ]);
   const isPauseEnabled = runningStates.has(runState);
-
-  // Emergency stop: enabled in any non-terminal state
   const isStopEnabled = runState !== "COMPLETED" && runState !== "ABORTED";
 
   const handleStartResume = (): void => {
@@ -494,7 +723,6 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
   const handleToggleAutoPilot = (): void => {
     const nextState = !activeRun?.autoPilot;
     if (nextState) {
-      // Enabling requires confirm dialog per specification
       void sendCommand("toggle_auto_pilot", { enabled: true, confirm: true });
     } else {
       void sendCommand("toggle_auto_pilot", { enabled: false });
@@ -502,63 +730,36 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
   };
 
   return (
-    <div className="flex h-12 items-center justify-between px-4">
-      {/* Left: State Badge & Active Module */}
-      <div className="flex items-center gap-3">
+    <div className="flex h-full items-center justify-between gap-3 px-3">
+      <div className="flex min-w-0 items-center gap-3">
         <Badge tone={badge.tone}>{badge.label}</Badge>
-        <span className="text-xs font-semibold text-foreground truncate max-w-[200px]" title={moduleTitle}>
+        <span
+          className="max-w-[200px] truncate text-xs font-semibold text-foreground"
+          title={moduleTitle}
+        >
           {moduleTitle}
         </span>
       </div>
 
-      {/* Middle: Model Selector & Autonomy Mode */}
-      <div className="flex items-center gap-3">
-        {/* Model Selector */}
-        <div className="flex items-center gap-1.5">
-          <label htmlFor="model-selector" className="sr-only">
-            Model & Provider
-          </label>
-          <select
-            id="model-selector"
-            aria-label="Model & Provider"
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            className="rounded border border-border bg-card px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-          >
-            <optgroup label="Anthropic">
-              <option value="claude-3-5-sonnet">Claude 3.5 Sonnet</option>
-              <option value="claude-3-haiku">Claude 3 Haiku (free_tier_may_train)</option>
-            </optgroup>
-            <optgroup label="OpenAI">
-              <option value="gpt-4o">GPT-4o</option>
-              <option value="gpt-4o-mini">GPT-4o Mini</option>
-            </optgroup>
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => void loadModels()}
-            aria-label="Refresh models"
-            className="p-1 text-muted hover:text-foreground focus:outline-none"
-          >
-            ↻
-          </button>
-          {isFreeTierTraining && <Badge tone="warning">Training Opt-in</Badge>}
-        </div>
+      <div className="flex shrink-0 items-center gap-3">
+        <button
+          type="button"
+          data-testid="model-pill"
+          aria-label="Configure models"
+          title="Configure models in Settings"
+          onClick={() => onOpenSettings?.("models")}
+          className="max-w-[220px] truncate rounded border border-border bg-muted-bg px-2 py-1 font-mono text-[11px] text-foreground hover:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          {model.label}
+        </button>
 
-        {/* Autonomy Mode Selector (Read-only with tooltip explaining inception configuration) */}
         <div
           title="Autonomy mode is set during project inception"
-          className="rounded border border-border bg-muted-bg px-2 py-1 text-xs text-muted cursor-help"
+          className="cursor-help rounded border border-border bg-muted-bg px-2 py-1 text-xs text-muted"
         >
           Autonomy: Collaborative Partner
         </div>
 
-        {/* Auto-Pilot Toggle Button */}
         <Button
           size="sm"
           variant={activeRun?.autoPilot ? "primary" : "secondary"}
@@ -578,8 +779,7 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
         </Button>
       </div>
 
-      {/* Right: Execution Action Buttons & Toast */}
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <Button
           size="sm"
           variant="primary"
@@ -587,7 +787,7 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
           loading={loadingCommand === "start" || loadingCommand === "resume"}
           onClick={handleStartResume}
         >
-          ▶ Start / Resume
+          â–¶ Start / Resume
         </Button>
 
         <Button
@@ -597,7 +797,7 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
           loading={loadingCommand === "approve"}
           onClick={() => void sendCommand("approve")}
         >
-          ⏭ Approve & next
+          â­ Approve & next
         </Button>
 
         <Button
@@ -607,7 +807,7 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
           loading={loadingCommand === "pause"}
           onClick={() => void sendCommand("pause")}
         >
-          ⏸ Pause
+          â¸ Pause
         </Button>
 
         <Button
@@ -621,14 +821,13 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
           }}
           onClick={() => void sendCommand("abort")}
         >
-          🛑 Emergency stop
+          ðŸ›‘ Emergency stop
         </Button>
 
-        {/* Toast Region */}
         <div
           role="status"
           aria-live="polite"
-          className="text-xs font-medium text-primary px-2"
+          className="px-2 text-xs font-medium text-primary"
         >
           {toastMessage}
         </div>
@@ -636,3 +835,61 @@ export function TopBar({ onCommandResult }: TopBarProps): ReactElement {
     </div>
   );
 }
+
+// ============================================================================
+// StatusBar Component
+// ============================================================================
+
+export function StatusBar(): ReactElement {
+  const projects = useProjectsStore((s) => s.projects);
+  const activeProjectId = useProjectsStore((s) => s.activeProjectId);
+  const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
+  const activeRun = useRunStore((s) =>
+    activeProjectId ? s.byProject[activeProjectId] : null,
+  );
+  const routesByProject = useSettingsStore((s) => s.routesByProject);
+  const sessionStatus = useSessionStore((s) => s.status);
+  const wsStatus = useSessionStore((s) => s.wsStatus);
+
+  const activeRoutes =
+    activeProjectId !== null ? (routesByProject[activeProjectId] ?? {}) : {};
+  const model = routeSummary(activeRoutes);
+
+  const connection =
+    sessionStatus !== "ready"
+      ? sessionStatus.replaceAll("_", " ")
+      : wsStatus === "open"
+        ? "Connected"
+        : wsStatus === "connecting"
+          ? "Connecting"
+          : "Disconnected";
+
+  return (
+    <div className="flex h-full items-center gap-4 px-3 text-[11px] text-muted">
+      <span data-testid="status-project" className="font-medium text-foreground">
+        {activeProject?.name ?? "No project"}
+      </span>
+      <span data-testid="status-branch" className="font-mono">
+        {activeProject?.base_branch ?? "â€”"}
+      </span>
+      <span data-testid="status-run-state">
+        {activeRun?.runState ?? "IDLE"}
+      </span>
+      <span data-testid="status-model" className="truncate font-mono">
+        {model.label}
+      </span>
+      <span className="ml-auto flex items-center gap-3">
+        <span data-testid="status-local" title="No network calls leave this machine">
+          Local Â· air-gapped
+        </span>
+        <span
+          data-testid="status-connection"
+          className={connection === "Connected" ? "text-success" : "text-muted"}
+        >
+          Backend: {connection}
+        </span>
+      </span>
+    </div>
+  );
+}
+

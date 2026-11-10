@@ -14,7 +14,15 @@ import { CodeMapView, CostView, RadarView } from "./components/insight/InsightVi
 import { Inspector } from "./components/inspector/Inspector";
 import { PipelineView } from "./components/pipeline/PipelineView";
 import { MiniWidget, Onboarding, SettingsModal } from "./components/settings/SettingsModal";
-import { Layout, Sidebar, TopBar } from "./components/shell/shell";
+import {
+  ActivityBar,
+  Layout,
+  Sidebar,
+  StatusBar,
+  TopBar,
+  type ActivityView,
+  type ShellSettingsTab,
+} from "./components/shell/shell";
 import { TelemetryDock } from "./components/telemetry/telemetry";
 import { isHaltedState, OverrideBanner, TriageConsole } from "./components/triage/TriageConsole";
 import { Card, ErrorBoundary } from "./components/ui/primitives";
@@ -34,8 +42,10 @@ export function App(): ReactElement {
   const byProject = useRunStore((s) => s.byProject);
 
   const [activeTab, setActiveTab] = useState<TabId>("chat");
+  const [activeView, setActiveView] = useState<ActivityView>("chat");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsTab, setSettingsTab] = useState<ShellSettingsTab>("providers");
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
   const [isOnboardingActive, setIsOnboardingActive] = useState<boolean | null>(null);
   const [dismissedHaltedState, setDismissedHaltedState] = useState<string | null>(null);
@@ -43,6 +53,20 @@ export function App(): ReactElement {
 
   const activeRun = activeProjectId ? byProject[activeProjectId] : null;
   const runState = activeRun?.runState ?? "IDLE";
+
+  const openSettings = (tab?: ShellSettingsTab): void => {
+    setSettingsTab(tab ?? "providers");
+    setSettingsOpen(true);
+  };
+
+  const handleSelectView = (view: ActivityView): void => {
+    setActiveView(view);
+    if (view === "explorer") {
+      setSidebarCollapsed(false);
+      return;
+    }
+    setActiveTab(view);
+  };
 
   // 1. Boot session on mount if booting
   useEffect(() => {
@@ -190,7 +214,7 @@ export function App(): ReactElement {
       id: "open-settings",
       title: "Open Settings",
       hint: "Settings",
-      run: () => setSettingsOpen(true),
+      run: () => openSettings(),
       keywords: ["settings", "preferences", "keys", "providers", "models"],
     },
     {
@@ -277,30 +301,21 @@ export function App(): ReactElement {
   const showTriageOverlay =
     isHaltedState(runState) && dismissedHaltedState !== runState;
 
-  const topBarWithSettings = (
-    <div className="flex w-full items-center justify-between pr-2">
-      <div className="flex-1 min-w-0">
-        <TopBar />
-      </div>
-      <button
-        type="button"
-        aria-label="Settings"
-        title="Settings"
-        onClick={() => setSettingsOpen(true)}
-        className="ml-2 rounded p-1.5 text-muted hover:text-foreground hover:bg-muted-bg focus:outline-none focus:ring-1 focus:ring-primary"
-      >
-        ⚙
-      </button>
-    </div>
-  );
-
   return (
     <>
       <h1 className="sr-only">Gladron Core</h1>
       <Layout
-        sidebar={<Sidebar collapsed={sidebarCollapsed} />}
-        topBar={topBarWithSettings}
-        dock={<TelemetryDock projectId={activeProjectId} />}
+        activityBar={
+          <ActivityBar
+            activeView={activeView}
+            onSelect={handleSelectView}
+            onOpenSettings={() => openSettings()}
+          />
+        }
+        sidebar={<Sidebar collapsed={sidebarCollapsed} onOpenSettings={openSettings} />}
+        topBar={<TopBar onOpenSettings={openSettings} />}
+        panel={<TelemetryDock projectId={activeProjectId} />}
+        statusBar={<StatusBar />}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
       >
@@ -455,9 +470,11 @@ export function App(): ReactElement {
 
       {/* Settings Modal */}
       <SettingsModal
+        key={settingsTab}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         projectId={activeProjectId ?? undefined}
+        defaultTab={settingsTab}
       />
 
       <CommandPalette commands={paletteCommands} />

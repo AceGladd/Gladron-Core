@@ -668,7 +668,18 @@ def test_build_providers_wires_vault_at_call_time(tmp_path: Path) -> None:
     )
 
     providers = build_providers(vault)
-    expected_names = {"openai", "groq", "gemini", "anthropic", "ollama"}
+    expected_names = {
+        "anthropic",
+        "openai",
+        "gemini",
+        "deepseek",
+        "xai",
+        "mistral",
+        "qwen",
+        "groq",
+        "openrouter",
+        "ollama",
+    }
     assert set(providers.keys()) == expected_names
 
     openai_prov = providers["openai"]

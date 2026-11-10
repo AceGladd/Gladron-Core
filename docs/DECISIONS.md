@@ -73,4 +73,16 @@ Decision: Triggering emergency stop requires a two-step confirmation (first clic
 Alternatives: Single-click instant abort (rejected: accidental mouse clicks would abort long-running attempts).
 Consequences: Safe operational control from the Windows taskbar.
 
+## D-018 Official OpenAI-compatible provider base URLs and brand catalog
+Context: Module 14.2 expands the built-in LLM provider catalog to 10 ordered brands (`anthropic`, `openai`, `gemini`, `deepseek`, `xai`, `mistral`, `qwen`, `groq`, `openrouter`, `ollama`) with unified `llm.<id>` vault keys and adds OpenAI-compatible presets for DeepSeek, xAI, Mistral AI, Alibaba Qwen, and OpenRouter.
+Decision: We record the verified official OpenAI-compatible API base URLs and documentation references retrieved on 2026-11-10:
+1. DeepSeek (`deepseek`): `https://api.deepseek.com/v1` — documented at `https://api-docs.deepseek.com/` (retrieved 2026-11-10; DeepSeek API supports both `https://api.deepseek.com` and `https://api.deepseek.com/v1` for OpenAI compatibility).
+2. xAI · Grok (`xai`): `https://api.x.ai/v1` — documented at `https://docs.x.ai/docs/api-reference` (retrieved 2026-11-10).
+3. Mistral AI (`mistral`): `https://api.mistral.ai/v1` — documented at `https://docs.mistral.ai/api/` (retrieved 2026-11-10).
+4. Alibaba · Qwen (`qwen`): `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` — documented at `https://www.alibabacloud.com/help/en/model-studio/developer-reference/compatibility-of-openai-with-dashscope` (retrieved 2026-11-10).
+5. OpenRouter (`openrouter`): `https://openrouter.ai/api/v1` — documented at `https://openrouter.ai/docs/quick-start` (retrieved 2026-11-10).
+Alternatives: Separate custom HTTP adapters for each vendor (rejected: all five expose standard OpenAI `/models` and `/chat/completions` endpoints with Bearer authentication).
+Consequences: All 10 brands are registered in display order in `build_providers` with `confirmed_remote=True` for remote presets, automatic one-time vault migration from legacy `<id>` to `llm.<id>`, and live model filtering that keeps only chat/completion-capable models.
+
+
 

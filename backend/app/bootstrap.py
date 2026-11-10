@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import secrets
 import signal
 import sys
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -18,6 +21,7 @@ from typing import Any, Final, cast
 from fastapi import FastAPI
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import hygiene
 from app.api.codemap import build_codemap_router
 from app.api.control import build_control_router
 from app.api.doctor import build_doctor_router
@@ -38,12 +42,13 @@ from app.codemap.registry import ProviderRegistry
 from app.codemap.selection import InterfaceSkeletonProvider
 from app.codemap.service import CodeMapService
 from app.core.auth import RateLimiter, TokenAuth
-from app.core.config import DataDirs, Settings, load_policy
+from app.core.config import DataDirs, Settings, WorkerPriority, load_policy, save_settings
 from app.core.enums import GateId, RunState
-from app.core.errors import ConfigError, GladronError, VaultUnavailableError
+from app.core.errors import ConfigError, GladronError, NotFoundError, VaultUnavailableError
 from app.core.event_log import EventBus, EventLog, EventRecord
 from app.core.fsm_store import FsmStore
 from app.core.orchestrator import HaltReporter, Orchestrator
+from app.core.paths import resolve_within
 from app.core.ports import GitPort, RunServices
 from app.core.recovery import (
     RecoveryPorts,
@@ -77,9 +82,10 @@ from app.doctor.engine import (
     default_tool_runner,
 )
 from app.git.completion import CompletionDetector
+from app.git.completion import drain_spool as git_drain_spool
 from app.git.push import GladronPusher
 from app.git.repo import GitRepo
-from app.git.webhook import GitEvent, build_webhook_router
+from app.git.webhook import GitEvent, ReplayCache, build_webhook_router
 from app.git.worktree import RepoOps
 from app.llm.contract_tests import ContractTestGenerator
 from app.llm.contracts import ArrService
@@ -197,21 +203,102 @@ class _DefaultHaltReporter(HaltReporter):
 class _DefaultRecoveryPorts(RecoveryPorts):
     """Crash recovery ports querying real repository branches and filesystem structures."""
 
-    def __init__(self, dirs: DataDirs, git_port: GitPort) -> None:
+    def __init__(
+        self,
+        dirs: DataDirs,
+        git_port: GitPort,
+        *,
+        session_factory: sessionmaker[Session] | Callable[[], Session] | None = None,
+        secret_for: Callable[[str], str] | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._dirs = dirs
         self._git_port = git_port
+        self._session_factory = (
+            session_factory
+            if session_factory is not None
+            else getattr(git_port, "_session_factory", None)
+        )
+        self._secret_for = (
+            secret_for
+            if secret_for is not None
+            else getattr(git_port, "_secret_for", None)
+        )
+        self._clock = clock
+        self._replay = ReplayCache()
 
     def orphan_worktrees(self, project_id: str) -> list[Path]:
-        return []
+        wt_root = self._dirs.worktrees
+        if not wt_root.is_dir():
+            return []
+
+        current_mod_id: str | None = None
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                proj = session.get(Project, project_id)
+                if proj is not None:
+                    current_mod_id = proj.current_module_id
+
+        active_names: set[str] = set()
+        if current_mod_id is not None:
+            active_names.update({
+                f"{project_id}-{current_mod_id}",
+                f"{project_id}_{current_mod_id}",
+                f"{project_id}-wt-{current_mod_id}",
+                f"{project_id}_wt-{current_mod_id}",
+                f"wt-{current_mod_id}",
+                current_mod_id,
+            })
+
+        orphans: list[Path] = []
+        for child in sorted(wt_root.iterdir()):
+            if not child.is_dir():
+                continue
+            if not child.name.startswith(project_id):
+                continue
+            if child.name == project_id:
+                for sub in sorted(child.iterdir()):
+                    if not sub.is_dir():
+                        continue
+                    if current_mod_id is not None and sub.name in active_names:
+                        continue
+                    orphans.append(sub)
+                continue
+            if current_mod_id is not None and child.name in active_names:
+                continue
+            orphans.append(child)
+        return orphans
 
     def remove_worktree(self, project_id: str, path: Path) -> bool:
-        return True
+        _ = project_id
+        resolved = resolve_within(path, [self._dirs.worktrees])
+        if resolved == self._dirs.worktrees.resolve():
+            return False
+        return hygiene.remove_tree_with_retry(resolved, allowed_root=self._dirs.worktrees)
 
     def orphan_quarantine_dirs(self) -> list[Path]:
-        return []
+        q_root = self._dirs.tools / "quarantine"
+        if not q_root.is_dir():
+            return []
+        cutoff = self._clock().timestamp() - 3600.0
+        orphans: list[Path] = []
+        for child in sorted(q_root.iterdir()):
+            if not child.is_dir():
+                continue
+            try:
+                mtime = child.stat().st_mtime
+            except OSError:
+                continue
+            if mtime < cutoff:
+                orphans.append(child)
+        return orphans
 
     def remove_dir(self, path: Path) -> bool:
-        return True
+        q_root = self._dirs.tools / "quarantine"
+        resolved = resolve_within(path, [q_root])
+        if resolved == q_root.resolve():
+            return False
+        return hygiene.remove_tree_with_retry(resolved, allowed_root=q_root)
 
     def branch_head(self, project_id: str, branch: str) -> str | None:
         try:
@@ -220,9 +307,44 @@ class _DefaultRecoveryPorts(RecoveryPorts):
             return None
 
     def drain_spool(self, project_id: str) -> list[GitEvent]:
-        return []
+        repo_path: Path | None = None
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                proj = session.get(Project, project_id)
+                if proj is not None and proj.target_repo_path:
+                    repo_path = Path(proj.target_repo_path)
+        if repo_path is None:
+            repo_path = self._dirs.projects / project_id
+
+        try:
+            repo = GitRepo(repo_path)
+            common_dir = repo.git_common_dir()
+        except (NotFoundError, GladronError, OSError):
+            return []
+
+        secret: str | None = None
+        if self._secret_for is not None:
+            with contextlib.suppress(Exception):
+                secret = self._secret_for(project_id)
+        if not secret:
+            secret_file = common_dir / "gladron-hmac-secret"
+            if secret_file.is_file():
+                with contextlib.suppress(OSError):
+                    secret = secret_file.read_text(encoding="utf-8").strip()
+        if not secret:
+            return []
+
+        return git_drain_spool(
+            common_dir,
+            secret=secret,
+            project_id=project_id,
+            now=time.time(),
+            replay=self._replay,
+        )
 
     def worker_processes(self, project_id: str) -> list[int]:
+        """Return empty list because worker process trees are owned by Job Objects and killed with them."""
+        _ = project_id
         return []
 
     def kill_pid(self, pid: int) -> None:
@@ -232,7 +354,10 @@ class _DefaultRecoveryPorts(RecoveryPorts):
             logger.debug("Failed to terminate process %d: %s", pid, exc)
 
     def hooks_ok(self, project_id: str) -> bool:
-        return True
+        try:
+            return self._git_port.hooks_ok(project_id)
+        except Exception:
+            return False
 
 
 def _make_fallback_check(id_: str, title_: str, group_: str, cause_: str) -> Check:
@@ -435,6 +560,7 @@ def build_runtime(
 
     clock = overrides.clock or (lambda: datetime.now(UTC))
     sleep = overrides.sleep or asyncio.sleep
+    active_settings: list[Settings] = [settings]
 
     # (1) Migrations + engine + session factory
     run_migrations(dirs.db_path)
@@ -745,6 +871,28 @@ def build_runtime(
         notifier = CompositeNotifier(active_notifiers)
 
     # (11) build_run_services, Orchestrator, Commander
+    def _webhook_secret_for(pid: str) -> str:
+        secret_key = f"webhook.{pid}"
+        if vault.has(secret_key):
+            return vault.get(secret_key)
+        generated = secrets.token_urlsafe(32)
+        vault.set(secret_key, generated)
+        return generated
+
+    def _base_branch_for(pid: str) -> str:
+        with session_factory() as session:
+            proj = session.get(Project, pid)
+            if proj is not None and proj.base_branch:
+                return proj.base_branch
+        return "main"
+
+    def _save_worker_priority(priority: Sequence[str]) -> None:
+        updated = active_settings[0].model_copy(
+            update={"worker_priority": [cast(WorkerPriority, p) for p in priority]}
+        )
+        save_settings(updated, dirs.root)
+        active_settings[0] = updated
+
     completion_detector = CompletionDetector(
         on_signal=lambda s: None,
         on_probe=lambda p, m: None,
@@ -759,6 +907,7 @@ def build_runtime(
     git_port = RealGitPort(
         session_factory=session_factory,
         repo_for=lambda pid: GitRepo(_repo_for(pid)),
+        secret_for=_webhook_secret_for,
     )
     memory_port = RealMemoryPort(
         session_factory=session_factory,
@@ -775,7 +924,7 @@ def build_runtime(
         session_factory=session_factory,
         fsm=fsm,
         event_log=event_log,
-        settings_for=lambda pid: settings,
+        settings_for=lambda pid: active_settings[0],
         prompts=prompt_compiler,
         preflight=preflight_port,
         git=git_port,
@@ -793,7 +942,7 @@ def build_runtime(
         pusher_for=lambda repo: GladronPusher(repo=repo),
         tech_lock_for=_load_tech_lock_for,
         workflow_spec_for=lambda pid: None,
-        base_branch_for=lambda pid: "main",
+        base_branch_for=_base_branch_for,
     )
 
     halt_reporter = _DefaultHaltReporter(brain_for)
@@ -893,14 +1042,14 @@ def build_runtime(
             session_factory=session_factory,
         ),
         build_webhook_router(
-            secret_for=lambda pid: "webhook-secret",
+            secret_for=_webhook_secret_for,
             on_event=lambda ev: None,
         ),
         build_workers_router(
             token_auth=token_auth,
             registry=adapter_registry,
-            settings_store=lambda: settings,
-            save_priority=lambda p: None,
+            settings_store=lambda: active_settings[0],
+            save_priority=_save_worker_priority,
             vault=vault,
             session_factory=session_factory,
         ),
@@ -968,7 +1117,12 @@ async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
                         session.commit()
 
     # Reconcile all projects
-    recovery_ports = _DefaultRecoveryPorts(runtime.dirs, runtime.services.git)
+    recovery_ports = _DefaultRecoveryPorts(
+        runtime.dirs,
+        runtime.services.git,
+        session_factory=runtime.session_factory,
+        clock=runtime.services.clock,
+    )
     await reconcile_all(runtime.services, recovery_ports, all_pids)
 
     # Start background runners

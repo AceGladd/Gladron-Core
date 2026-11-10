@@ -207,7 +207,8 @@ export function SettingsModal({
   const initialProjectId = projectId ?? activeProjectId ?? "default";
 
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
-  const [scopeProjectId, setScopeProjectId] = useState<string>(initialProjectId);
+  const [scopeOverride, setScopeOverride] = useState<string | null>(null);
+  const scopeProjectId = scopeOverride ?? initialProjectId;
 
   // Settings Store bindings
   const vaultKeys = useSettingsStore((s) => s.vaultKeys);
@@ -502,7 +503,7 @@ export function SettingsModal({
                 <select
                   aria-label="Project scope"
                   value={scopeProjectId}
-                  onChange={(event) => setScopeProjectId(event.target.value)}
+                  onChange={(event) => setScopeOverride(event.target.value)}
                   className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                 >
                   {projects.length === 0 && (

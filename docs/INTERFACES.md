@@ -1445,3 +1445,50 @@ Later modules must not change these signatures without updating this catalog fir
 | CODE_MAP | 60 | Code map | Yes |
 | THREAD_SUMMARY | 70 | Thread summary | Yes |
 | INTERFACE_SKELETON | 80 | Interface skeleton (signatures only) | Yes |
+
+
+## 7. As-built M14 surface (generated appendix)
+
+### 7.1 Endpoints added in M14
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/llm/brands` | 10 provider brands with key presence (never values) and catalog status |
+| GET | `/api/llm/catalog` | `{brands, models}` merged live/seed catalog |
+| GET | `/api/projects/{project_id}/llm/usage` | `{by_model, items, totals, spent_today_usd, daily_budget_usd}` |
+| PUT | `/api/projects/{project_id}/llm/routes` | Per-project routes including `fallback_provider` / `fallback_model` |
+| POST | `/api/workspace/pick-folder` | `{cancelled, path}` native folder picker |
+| POST | `/api/workspace/inspect` | `{path}` -> bounded folder inspection |
+| POST | `/api/workspace/roots` | `{path}` -> `{added, roots}` |
+| GET | `/api/projects/{pid}/analysis` | `{status, inspection, summary_markdown, error_code}` |
+| POST | `/api/projects/{pid}/analysis/approve` | `{init_git, initial_commit}` -> `{status}` |
+| GET/POST | `/api/projects/{pid}/chats` | list (auto-creates `Chat 1`) / create `{title?}` |
+| PATCH/DELETE | `/api/projects/{pid}/chats/{chat_id}` | rename `{title}` / delete (last chat replaced by `Chat 1`) |
+| GET/POST | `/api/projects/{pid}/chats/{chat_id}/messages` | cursor page `before`, `limit` 1..200 / send `{content}` |
+
+`POST /api/projects` now returns `onboarding_status` (`ready` or `pending_approval`) and
+`is_existing_codebase` (both default to `ready` / `false` for older clients).
+
+### 7.2 Value types and defaults
+
+- `RouteEntry`: `provider`, `model`, `custom?`, `fallback_provider?: str | None = None`, `fallback_model?: str | None = None`.
+- `ProviderBrand`: `id`, `label`, `keyless`, `local`, `key_set`, `models`, `status`, `fetched_at`.
+- `FolderInspection`: `exists`, `is_empty`, `file_count`, `truncated`, `has_git`, `languages`, `manifests`, `size_bytes`, `requires_approval`.
+- `AnalysisState`: `status` in `pending_approval|analyzing|ready|failed`, `inspection`, `summary_markdown`, `error_code`.
+- `ChatSession`: `id`, `title`, `provider`, `model`, `created_at`, `updated_at`.
+- `ChatMessage`: `id`, `role` in `user|assistant|system`, `content`, `provider`, `model`, `used_fallback`, `tokens_in`, `tokens_out`, `created_at`.
+- `SendMessageResponse`: `user_message`, `assistant_message | null` (never faked), `system_message | null`.
+- `app.llm.router.classify_quota(exc) -> bool`: rate-limit/quota keywords, with non-quota exceptions excluded; quota-only routing records `used_fallback=True` on the fallback response.
+
+### 7.3 Workspace roots and inspection
+
+- `class WorkspaceRoots(Sequence[Path])`: `__getitem__/__len__/__iter__`, `add(path) -> Path` (validates then persists via `save_settings`). Initial items are `Settings.allowed_project_roots` plus `DataDirs.projects` and `DataDirs.root`.
+- `check_user_folder(raw: str) -> Path`: rejects empty/NUL, UNC/`\\?\`, relative paths, drive roots, reserved device names, and anything inside `%WINDIR%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, `%APPDATA%`, `%LOCALAPPDATA%`, or the Gladron data dir; resolves junctions and re-checks case-insensitively.
+- `inspect_folder(path: str | Path) -> FolderInspection`: bounded at 20 000 entries, depth 8, 3 s; skips `.git node_modules .venv venv __pycache__ dist build target .next`; ignores `.git .gladron_brain Thumbs.db desktop.ini .DS_Store` for emptiness.
+- `app.api.workspace.build_workspace_router(*, token_auth, roots, session_factory, map_manager, brain_for, folder_picker)` and `app.api.chats.build_chats_router(*, token_auth, session_factory, router, brain_for)` are registered by `bootstrap.build_runtime`.
+
+### 7.4 Frontend stores (Zustand)
+
+- `useProjectsStore`: `projects`, `activeProjectId`, `analysis: Record<pid, AnalysisState>`, `inspect/pickFolder/addRoot`, `loadAnalysis`, `approveAnalysis` (1.5 s poll only while `analyzing`, stops on ready/failed/switch/unmount, 10 min cap), `stopAnalysisPolling`.
+- `useChatsStore`: `byProject[pid] = {sessions, activeId, messages, hasMore, sending}` with `load/create/rename/remove/select/loadMore/send`; sends are optimistic with rollback.
+- `useSettingsStore`: `catalog`, `syncModels`, `usageByProject`, `routesByProject` plus `routes` (selected project view), `putKey(provider, value)` writing `vaultKeyFor(provider) = "llm.<provider>"`.

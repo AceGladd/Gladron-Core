@@ -612,6 +612,150 @@ export async function setupMockBackend(
       return;
     }
 
+    // 21. Project run state (canonical /state endpoint used by the UI)
+    if (pathname === `/api/projects/${state.projectId}/state` && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          run_state: state.runState,
+          run_version: state.runVersion,
+          current_module_id: state.currentModuleId,
+          auto_pilot: state.autoPilot,
+          pause: null,
+          last_event_seq: 0,
+          modules: state.modules.map((mod) => ({
+            id: mod.id,
+            order_index: mod.order_index,
+            title: mod.title,
+            status: mod.status,
+            code_attempts: mod.code_attempts ?? 0,
+            kind: "CODE",
+          })),
+        }),
+      });
+      return;
+    }
+
+    // 22. Brownfield analysis state
+    if (pathname === `/api/projects/${state.projectId}/analysis` && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "ready",
+          inspection: {
+            exists: true,
+            is_empty: false,
+            file_count: 0,
+            truncated: false,
+            has_git: true,
+            languages: {},
+            manifests: [],
+            size_bytes: 0,
+            requires_approval: false,
+          },
+          summary_markdown: null,
+          error_code: null,
+        }),
+      });
+      return;
+    }
+
+    // 23. Project chats
+    if (pathname === `/api/projects/${state.projectId}/chats` && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+
+    if (
+      pathname.match(new RegExp(`^/api/projects/${state.projectId}/chats/[^/]+/messages$`)) &&
+      method === "GET"
+    ) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+
+    // 24. Per-project model routes and usage
+    if (pathname === `/api/projects/${state.projectId}/llm/routes`) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({}),
+      });
+      return;
+    }
+
+    if (pathname === `/api/projects/${state.projectId}/llm/usage`) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          by_model: [],
+          items: [],
+          totals: { tokens_in: 0, tokens_out: 0, calls: 0, cost_usd: 0 },
+          spent_today_usd: 0,
+          daily_budget_usd: null,
+        }),
+      });
+      return;
+    }
+
+    if (pathname === `/api/projects/${state.projectId}/llm/privacy`) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ local_only: false, acknowledged_providers: [] }),
+      });
+      return;
+    }
+
+    if (pathname === "/api/llm/catalog") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ brands: [], models: [] }),
+      });
+      return;
+    }
+
+    // 25. Workspace onboarding helpers
+    if (pathname === "/api/workspace/inspect") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          exists: true,
+          is_empty: true,
+          file_count: 0,
+          truncated: false,
+          has_git: false,
+          languages: {},
+          manifests: [],
+          size_bytes: 0,
+          requires_approval: false,
+        }),
+      });
+      return;
+    }
+
+    if (pathname === "/api/workspace/pick-folder") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ cancelled: true, path: null }),
+      });
+      return;
+    }
+
     // Default 200 for other /api/* calls
     await route.fulfill({
       status: 200,

@@ -68,7 +68,7 @@ test.describe("Gladron Core E2E Smoke Suite", () => {
     await page.goto("/#token=bootstrap_token_123");
 
     // Switch to Chat / Inception screen
-    const chatTab = page.getByRole("tab", { name: "Chat" });
+    const chatTab = page.getByRole("button", { name: "Chat" });
     await chatTab.click();
 
     // Inception Stepper: Step 1 Report -> Step 2 Stack challenge -> Step 3 Decisions
@@ -108,7 +108,7 @@ test.describe("Gladron Core E2E Smoke Suite", () => {
     await harness.waitForWs();
 
     // Switch to Pipeline screen
-    const pipelineTab = page.getByRole("tab", { name: "Pipeline" });
+    const pipelineTab = page.getByRole("button", { name: "Pipeline" });
     await pipelineTab.click();
 
     // Initial state: Idle
@@ -184,7 +184,7 @@ test.describe("Gladron Core E2E Smoke Suite", () => {
     await page.goto("/#token=bootstrap_token_123");
 
     // Wait for the app shell to mount
-    await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Chat" })).toBeVisible();
 
     // Click Emergency Stop
     const stopBtn = page.getByRole("button", { name: /Emergency stop/i });
@@ -212,7 +212,7 @@ test.describe("Gladron Core E2E Smoke Suite", () => {
     await page.goto("/#token=bootstrap_token_123");
 
     // Wait for the app shell to mount
-    await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Chat" })).toBeVisible();
 
     // Press Control+K to open Command Palette
     await page.keyboard.press("Control+k");
@@ -224,29 +224,33 @@ test.describe("Gladron Core E2E Smoke Suite", () => {
     await radarOption.click();
     await expect(palette).not.toBeVisible();
 
-    // Verify tab switched to Radar
-    await expect(page.getByRole("tab", { name: "Radar" })).toHaveAttribute("aria-selected", "true");
+    // Verify the activity bar switched to Radar
+    await expect(page.getByRole("button", { name: "Radar" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Radar Screen")).toBeAttached();
     await page.screenshot({ path: path.join(SCREENS_DIR, "radar.png") });
 
     // Open palette again, switch to Brain
     await page.keyboard.press("Control+k");
     const brainOption = page.getByRole("option", { name: /Switch to Brain/i });
     await brainOption.click();
-    await expect(page.getByRole("tab", { name: "Brain" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Brain" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Brain Screen")).toBeAttached();
     await page.screenshot({ path: path.join(SCREENS_DIR, "brain.png") });
 
     // Switch to Codemap
     await page.keyboard.press("Control+k");
     const codemapOption = page.getByRole("option", { name: /Switch to Codemap/i });
     await codemapOption.click();
-    await expect(page.getByRole("tab", { name: "Codemap" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Code map" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Codemap Screen")).toBeAttached();
     await page.screenshot({ path: path.join(SCREENS_DIR, "codemap.png") });
 
     // Switch to Cost
     await page.keyboard.press("Control+k");
     const costOption = page.getByRole("option", { name: /Switch to Cost/i });
     await costOption.click();
-    await expect(page.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Cost" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Cost Screen")).toBeAttached();
     await page.screenshot({ path: path.join(SCREENS_DIR, "cost.png") });
 
     expect(harness.errors).toEqual([]);

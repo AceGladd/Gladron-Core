@@ -44,3 +44,22 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | M12.5 | 2026-11-09 | 5f1ef1c | PASS | launcher, single-instance mutex, and system tray |
 | M12.6 | 2026-11-09 | 28c8d73 | PASS | startup script, hygiene, uninstall |
 | M12.7 | 2026-11-09 | pending | PASS | full e2e proof and documentation |
+| M14.1 | 2026-11-10 | 0496536 | PASS | production wiring fixes |
+| M14.2 | 2026-11-10 | 163e503 | PASS | ten provider brands and vault key fix |
+| M14.3 | 2026-11-10 | 75f9ee7 | PASS | always-populated model catalog and sync script |
+| M14.4 | 2026-11-10 | bd2dd3f | PASS | quota-only fallback routing |
+| M14.5 | 2026-11-10 | 3084e74 | PASS | per-project routes with fallback, usage and catalog api |
+| M14.6 | 2026-11-10 | 02dc08e | PASS | chat schema migration |
+| M14.7 | 2026-11-10 | fa11646 | PASS | workspace roots, folder inspection and brownfield approval |
+| M14.8 | 2026-11-10 | ebf1398 | PASS | project chat api and router registration |
+| M14.9 | 2026-11-10 | 394c878 | PASS | dark ide design tokens |
+| M14.10 | 2026-11-10 | 5804c7b | PASS | api client for m14 endpoints |
+| M14.11 | 2026-11-10 | 968fa93 | PASS | per-project stores for onboarding, chats and models |
+| M14.12 | 2026-11-10 | 02df50b | PASS | ide workbench shell |
+| M14.13 | 2026-11-10 | db39059 | PASS | project hub and brownfield approval |
+| M14.14 | 2026-11-10 | 5992d85 | PASS | project multi-chat workspace |
+| M14.15 | 2026-11-10 | 8e300ba | PASS | per-project models panel with sync, usage and quota fallback |
+| M14.16 | 2026-11-10 | be510c5 | PASS | project-first app assembly and code splitting |
+| M14.17 | 2026-11-10 | 75ff792 | PASS | native dark desktop window |
+| M14.18 | 2026-11-10 | 87ac4f9 | PASS | console-free start and shortcuts |
+| M14.19 | 2026-11-10 | pending | PASS | m14 docs, e2e proof and closing |

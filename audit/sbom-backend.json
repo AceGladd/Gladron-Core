@@ -1,0 +1,380 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "name": "annotated-types",
+      "purl": "pkg:pypi/annotated-types@0.8.0",
+      "type": "library",
+      "version": "0.8.0"
+    },
+    {
+      "name": "anyio",
+      "purl": "pkg:pypi/anyio@4.15.1",
+      "type": "library",
+      "version": "4.15.1"
+    },
+    {
+      "name": "attrs",
+      "purl": "pkg:pypi/attrs@26.1.0",
+      "type": "library",
+      "version": "26.1.0"
+    },
+    {
+      "name": "backports.tarfile",
+      "purl": "pkg:pypi/backports.tarfile@1.2.0",
+      "type": "library",
+      "version": "1.2.0"
+    },
+    {
+      "name": "certifi",
+      "purl": "pkg:pypi/certifi@2026.10.23",
+      "type": "library",
+      "version": "2026.10.23"
+    },
+    {
+      "name": "cffi",
+      "purl": "pkg:pypi/cffi@2.1.1",
+      "type": "library",
+      "version": "2.1.1"
+    },
+    {
+      "name": "click",
+      "purl": "pkg:pypi/click@8.5.0",
+      "type": "library",
+      "version": "8.5.0"
+    },
+    {
+      "name": "colorama",
+      "purl": "pkg:pypi/colorama@0.4.6",
+      "type": "library",
+      "version": "0.4.6"
+    },
+    {
+      "name": "comtypes",
+      "purl": "pkg:pypi/comtypes@1.4.17",
+      "type": "library",
+      "version": "1.4.17"
+    },
+    {
+      "name": "cryptography",
+      "purl": "pkg:pypi/cryptography@50.0.2",
+      "type": "library",
+      "version": "50.0.2"
+    },
+    {
+      "name": "h11",
+      "purl": "pkg:pypi/h11@0.16.0",
+      "type": "library",
+      "version": "0.16.0"
+    },
+    {
+      "name": "httpcore",
+      "purl": "pkg:pypi/httpcore@1.0.9",
+      "type": "library",
+      "version": "1.0.9"
+    },
+    {
+      "name": "httpcore2",
+      "purl": "pkg:pypi/httpcore2@2.16.0",
+      "type": "library",
+      "version": "2.16.0"
+    },
+    {
+      "name": "httpx",
+      "purl": "pkg:pypi/httpx@0.28.1",
+      "type": "library",
+      "version": "0.28.1"
+    },
+    {
+      "name": "httpx2",
+      "purl": "pkg:pypi/httpx2@2.16.0",
+      "type": "library",
+      "version": "2.16.0"
+    },
+    {
+      "name": "idna",
+      "purl": "pkg:pypi/idna@3.20",
+      "type": "library",
+      "version": "3.20"
+    },
+    {
+      "name": "importlib_metadata",
+      "purl": "pkg:pypi/importlib_metadata@10.1.0",
+      "type": "library",
+      "version": "10.1.0"
+    },
+    {
+      "name": "iniconfig",
+      "purl": "pkg:pypi/iniconfig@2.3.1",
+      "type": "library",
+      "version": "2.3.1"
+    },
+    {
+      "name": "jaraco.classes",
+      "purl": "pkg:pypi/jaraco.classes@3.4.0",
+      "type": "library",
+      "version": "3.4.0"
+    },
+    {
+      "name": "jaraco.context",
+      "purl": "pkg:pypi/jaraco.context@6.1.2",
+      "type": "library",
+      "version": "6.1.2"
+    },
+    {
+      "name": "jaraco.functools",
+      "purl": "pkg:pypi/jaraco.functools@4.6.0",
+      "type": "library",
+      "version": "4.6.0"
+    },
+    {
+      "name": "jsonschema",
+      "purl": "pkg:pypi/jsonschema@4.26.0",
+      "type": "library",
+      "version": "4.26.0"
+    },
+    {
+      "name": "jsonschema-specifications",
+      "purl": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "type": "library",
+      "version": "2025.9.1"
+    },
+    {
+      "name": "keyring",
+      "purl": "pkg:pypi/keyring@25.7.0",
+      "type": "library",
+      "version": "25.7.0"
+    },
+    {
+      "name": "mcp",
+      "purl": "pkg:pypi/mcp@2.3.0",
+      "type": "library",
+      "version": "2.3.0"
+    },
+    {
+      "name": "mcp-types",
+      "purl": "pkg:pypi/mcp-types@2.3.0",
+      "type": "library",
+      "version": "2.3.0"
+    },
+    {
+      "name": "more-itertools",
+      "purl": "pkg:pypi/more-itertools@11.2.1",
+      "type": "library",
+      "version": "11.2.1"
+    },
+    {
+      "name": "opentelemetry-api",
+      "purl": "pkg:pypi/opentelemetry-api@1.45.1",
+      "type": "library",
+      "version": "1.45.1"
+    },
+    {
+      "name": "packaging",
+      "purl": "pkg:pypi/packaging@26.3",
+      "type": "library",
+      "version": "26.3"
+    },
+    {
+      "name": "pip",
+      "purl": "pkg:pypi/pip@24.0",
+      "type": "library",
+      "version": "24.0"
+    },
+    {
+      "name": "pluggy",
+      "purl": "pkg:pypi/pluggy@1.7.0",
+      "type": "library",
+      "version": "1.7.0"
+    },
+    {
+      "name": "psutil",
+      "purl": "pkg:pypi/psutil@7.2.2",
+      "type": "library",
+      "version": "7.2.2"
+    },
+    {
+      "name": "pycparser",
+      "purl": "pkg:pypi/pycparser@3.12",
+      "type": "library",
+      "version": "3.12"
+    },
+    {
+      "name": "pydantic",
+      "purl": "pkg:pypi/pydantic@2.14.1",
+      "type": "library",
+      "version": "2.14.1"
+    },
+    {
+      "name": "pydantic_core",
+      "purl": "pkg:pypi/pydantic_core@2.50.1",
+      "type": "library",
+      "version": "2.50.1"
+    },
+    {
+      "name": "Pygments",
+      "purl": "pkg:pypi/Pygments@2.21.0",
+      "type": "library",
+      "version": "2.21.0"
+    },
+    {
+      "name": "PyJWT",
+      "purl": "pkg:pypi/PyJWT@2.15.1",
+      "type": "library",
+      "version": "2.15.1"
+    },
+    {
+      "name": "pytest",
+      "purl": "pkg:pypi/pytest@9.1.1",
+      "type": "library",
+      "version": "9.1.1"
+    },
+    {
+      "name": "python-multipart",
+      "purl": "pkg:pypi/python-multipart@0.0.32",
+      "type": "library",
+      "version": "0.0.32"
+    },
+    {
+      "name": "pywin32",
+      "purl": "pkg:pypi/pywin32@312",
+      "type": "library",
+      "version": "312"
+    },
+    {
+      "name": "pywin32-ctypes",
+      "purl": "pkg:pypi/pywin32-ctypes@0.2.3",
+      "type": "library",
+      "version": "0.2.3"
+    },
+    {
+      "name": "referencing",
+      "purl": "pkg:pypi/referencing@0.37.0",
+      "type": "library",
+      "version": "0.37.0"
+    },
+    {
+      "name": "rpds-py",
+      "purl": "pkg:pypi/rpds-py@2026.9.1",
+      "type": "library",
+      "version": "2026.9.1"
+    },
+    {
+      "name": "ruff",
+      "purl": "pkg:pypi/ruff@0.17.3",
+      "type": "library",
+      "version": "0.17.3"
+    },
+    {
+      "name": "setuptools",
+      "purl": "pkg:pypi/setuptools@65.5.0",
+      "type": "library",
+      "version": "65.5.0"
+    },
+    {
+      "name": "sse-starlette",
+      "purl": "pkg:pypi/sse-starlette@3.6.0",
+      "type": "library",
+      "version": "3.6.0"
+    },
+    {
+      "name": "starlette",
+      "purl": "pkg:pypi/starlette@1.10.0",
+      "type": "library",
+      "version": "1.10.0"
+    },
+    {
+      "name": "tree-sitter",
+      "purl": "pkg:pypi/tree-sitter@0.26.0",
+      "type": "library",
+      "version": "0.26.0"
+    },
+    {
+      "name": "tree-sitter-python",
+      "purl": "pkg:pypi/tree-sitter-python@0.25.0",
+      "type": "library",
+      "version": "0.25.0"
+    },
+    {
+      "name": "tree-sitter-typescript",
+      "purl": "pkg:pypi/tree-sitter-typescript@0.23.2",
+      "type": "library",
+      "version": "0.23.2"
+    },
+    {
+      "name": "truststore",
+      "purl": "pkg:pypi/truststore@0.10.5",
+      "type": "library",
+      "version": "0.10.5"
+    },
+    {
+      "name": "typing-inspection",
+      "purl": "pkg:pypi/typing-inspection@0.4.4",
+      "type": "library",
+      "version": "0.4.4"
+    },
+    {
+      "name": "typing_extensions",
+      "purl": "pkg:pypi/typing_extensions@4.16.0",
+      "type": "library",
+      "version": "4.16.0"
+    },
+    {
+      "name": "uiautomation",
+      "purl": "pkg:pypi/uiautomation@2.0.29",
+      "type": "library",
+      "version": "2.0.29"
+    },
+    {
+      "name": "uvicorn",
+      "purl": "pkg:pypi/uvicorn@0.54.0",
+      "type": "library",
+      "version": "0.54.0"
+    },
+    {
+      "name": "Windows-Toasts",
+      "purl": "pkg:pypi/Windows-Toasts@1.3.1",
+      "type": "library",
+      "version": "1.3.1"
+    },
+    {
+      "name": "winrt-runtime",
+      "purl": "pkg:pypi/winrt-runtime@3.2.1",
+      "type": "library",
+      "version": "3.2.1"
+    },
+    {
+      "name": "winrt-Windows.Data.Xml.Dom",
+      "purl": "pkg:pypi/winrt-Windows.Data.Xml.Dom@3.2.1",
+      "type": "library",
+      "version": "3.2.1"
+    },
+    {
+      "name": "winrt-Windows.Foundation",
+      "purl": "pkg:pypi/winrt-Windows.Foundation@3.2.1",
+      "type": "library",
+      "version": "3.2.1"
+    },
+    {
+      "name": "winrt-Windows.Foundation.Collections",
+      "purl": "pkg:pypi/winrt-Windows.Foundation.Collections@3.2.1",
+      "type": "library",
+      "version": "3.2.1"
+    },
+    {
+      "name": "winrt-Windows.UI.Notifications",
+      "purl": "pkg:pypi/winrt-Windows.UI.Notifications@3.2.1",
+      "type": "library",
+      "version": "3.2.1"
+    },
+    {
+      "name": "zipp",
+      "purl": "pkg:pypi/zipp@4.1.2",
+      "type": "library",
+      "version": "4.1.2"
+    }
+  ],
+  "specVersion": "1.5",
+  "version": 1
+}

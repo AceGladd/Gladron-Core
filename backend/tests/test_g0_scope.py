@@ -392,7 +392,7 @@ def test_check_config_tampering_by_filename() -> None:
 
     # Changing a known config file without explicit allowance
     findings = check_config_tampering(
-        git=git_mock,  # type: ignore[arg-type]
+        git=git_mock,  # type: ignore[arg-type]  # type check workaround
         base="v1",
         head="v2",
         changed=["conftest.py", "vitest.config.ts"],
@@ -404,7 +404,7 @@ def test_check_config_tampering_by_filename() -> None:
     # With explicit allowance in module allowed_paths
     mod_explicit = _make_module_view(allowed_paths=("conftest.py",))
     findings_explicit = check_config_tampering(
-        git=git_mock,  # type: ignore[arg-type]
+        git=git_mock,  # type: ignore[arg-type]  # type check workaround
         base="v1",
         head="v2",
         changed=["conftest.py"],

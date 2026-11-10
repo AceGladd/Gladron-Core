@@ -360,12 +360,14 @@ def combine(
     combined = [*authoritative, audit]
 
     combined_failures = [g for g in combined if g.status == GateStatus.FAILED]
-    assert len(combined_failures) >= len(authoritative_failures), (  # noqa: S101
-        "Audit gate invariant violation: FAILED authoritative outcome was removed"
-    )
-    for auth_fail in authoritative_failures:
-        assert auth_fail in combined, (  # noqa: S101
-            "Audit gate invariant violation: authoritative failure was altered"
+    if len(combined_failures) < len(authoritative_failures):
+        raise RuntimeError(
+            "Audit gate invariant violation: FAILED authoritative outcome was removed"
         )
+    for auth_fail in authoritative_failures:
+        if auth_fail not in combined:
+            raise RuntimeError(
+                "Audit gate invariant violation: authoritative failure was altered"
+            )
 
     return combined

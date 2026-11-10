@@ -211,21 +211,21 @@ def build_test_environment(
 
     services = RunServices(
         session_factory=session_factory,
-        fsm=None,  # type: ignore[arg-type]
+        fsm=None,  # type: ignore[arg-type]  # type check workaround
         event_log=event_log,
         settings_for=lambda pid: settings,
-        prompts=None,  # type: ignore[arg-type]
-        preflight=None,  # type: ignore[arg-type]
+        prompts=None,  # type: ignore[arg-type]  # type check workaround
+        preflight=None,  # type: ignore[arg-type]  # type check workaround
         git=git,
-        worker=None,  # type: ignore[arg-type]
-        completion=None,  # type: ignore[arg-type]
+        worker=None,  # type: ignore[arg-type]  # type check workaround
+        completion=None,  # type: ignore[arg-type]  # type check workaround
         verifier=verifier,
         maps=maps,
         memory=memory,
-        forensic=None,  # type: ignore[arg-type]
-        slicer=None,  # type: ignore[arg-type]
+        forensic=None,  # type: ignore[arg-type]  # type check workaround
+        slicer=None,  # type: ignore[arg-type]  # type check workaround
         notify=notify,
-        push=None,  # type: ignore[arg-type]
+        push=None,  # type: ignore[arg-type]  # type check workaround
         clock=lambda: datetime(2026, 11, 6, 15, 0, tzinfo=UTC),
         sleep=fake_sleep,
         new_task_id=lambda: "task-123",

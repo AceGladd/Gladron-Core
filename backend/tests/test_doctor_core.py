@@ -73,7 +73,7 @@ def _make_dummy_ctx(
 
     lock_path = tmp_path / "tech-lock.json"
     if not lock_path.is_file():
-        real_lock_path = Path.cwd() / "tech-lock.json"
+        real_lock_path = Path(__file__).resolve().parents[2] / "tech-lock.json"
         if real_lock_path.is_file():
             lock_data = json.loads(real_lock_path.read_text(encoding="utf-8"))
             for comp in lock_data.get("components", []):
@@ -97,7 +97,7 @@ def _make_dummy_ctx(
         tech_lock_path=lock_path,
         session_factory=session_factory,
         project_ids=lambda: project_ids,
-        run_tool=runner,  # type: ignore[arg-type]
+        run_tool=runner,  # type: ignore[arg-type]  # type check workaround
         platform_version=lambda: platform_version,
     )
 

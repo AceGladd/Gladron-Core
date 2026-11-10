@@ -420,7 +420,7 @@ def _build_test_harness(
         router=router,
         session_factory=session_factory,
     )
-    slicer.propose = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    slicer.propose = AsyncMock(return_value=None)  # type: ignore[method-assign]  # type check workaround
     forensic = ForensicEngine(router=router)
 
     # Notification & Completion
@@ -576,7 +576,7 @@ async def test_s1_happy_path_2_modules_auto_pilot_false(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=2)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=2)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     runner.start_loop()
@@ -613,7 +613,7 @@ async def test_s1_happy_path_2_modules_auto_pilot_false(tmp_path: Path) -> None:
             assert all(m.status == ModuleStatus.PASSED for m in mods)
 
             # Contract frozen after module 1
-            freeze = current_freeze(services.session_factory, pid)  # type: ignore[arg-type]
+            freeze = current_freeze(services.session_factory, pid)  # type: ignore[arg-type]  # type check workaround
             assert freeze is not None
             assert freeze.contract_version >= 1
 
@@ -658,7 +658,7 @@ async def test_s2_induced_failure_and_fix_ladder(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=2)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=2)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     runner.start_loop()
@@ -701,7 +701,7 @@ async def test_s3_max_attempts_halt_and_whisper_resume(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     # Configure worker to simulate 5 failure attempts
@@ -755,7 +755,7 @@ async def test_s4_policy_tamper_streak_halted_policy(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     state_file.write_text(json.dumps({"mode": "edit-protected"}), encoding="utf-8")
@@ -779,7 +779,7 @@ async def test_s5_push_guard_and_push_after_pass(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False, push_after_pass=True
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     # Install real hooks in local repo
@@ -837,7 +837,7 @@ async def test_s6_infra_retries_and_quota_pause_resume(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     # Quota mode triggers 429
@@ -902,7 +902,7 @@ async def test_s7_crash_recovery_reconciles_and_resumes(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     # Slow worker
@@ -946,7 +946,7 @@ async def test_s8_emergency_abort_hanging_worker(tmp_path: Path) -> None:
         tmp_path, auto_pilot=False
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=1)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     state_file.write_text(json.dumps({"mode": "hang"}), encoding="utf-8")
@@ -978,7 +978,7 @@ async def test_s9_auto_pilot_cap_and_force_pass(tmp_path: Path) -> None:
         tmp_path, auto_pilot=True, auto_pilot_cap=1
     )
     pid = "0" * 31 + "1"
-    _seed_modules(services.session_factory, pid, tmp_path, count=4)  # type: ignore[arg-type]
+    _seed_modules(services.session_factory, pid, tmp_path, count=4)  # type: ignore[arg-type]  # type check workaround
     actor = UserActor("admin", "cli")
 
     runner.start_loop()

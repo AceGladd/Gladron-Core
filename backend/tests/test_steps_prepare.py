@@ -510,7 +510,7 @@ async def test_prepare_module_hooks_missing_install_ok(tmp_path: Path) -> None:
         call_log.append("git.install_hooks")
         git.hooks_state = True
 
-    git.install_hooks = fake_install  # type: ignore[assignment]
+    git.install_hooks = fake_install  # type: ignore[assignment]  # type check workaround
 
     with session_factory() as s:
         proj = models_core.Project(id="p1", name="Proj", target_repo_path=str(tmp_path))
@@ -685,12 +685,12 @@ async def test_prepare_module_map_failure_does_not_block(tmp_path: Path) -> None
     outcome = await prepare_module(services, "p1")
     assert outcome.kind == "ready"
 
-    # Map status event was recorded with ok=False
+    # Map status event was recorded with degraded=True
     with session_factory() as s:
         evs = s.query(models_ext.Event).filter(models_ext.Event.project_id == "p1").all()
         map_events = [e for e in evs if e.type == "map_status"]
         assert len(map_events) == 1
-        assert map_events[0].payload_json["ok"] is False
+        assert map_events[0].payload_json["degraded"] is True
 
 
 @pytest.mark.anyio

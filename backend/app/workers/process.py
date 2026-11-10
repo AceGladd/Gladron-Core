@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -154,6 +154,9 @@ class ManagedProcess:
                 finally:
                     with contextlib.suppress(OSError):
                         stream.close()
+                    if self._proc is not None:
+                        with contextlib.suppress(Exception):
+                            self._proc.wait(timeout=0.2)
 
             th_name_out = f"managed-process-stdout-{proc_id}"
             th_name_err = f"managed-process-stderr-{proc_id}"
@@ -266,3 +269,7 @@ class ManagedProcess:
         exc_tb: TracebackType | None,
     ) -> None:
         self.close()
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()

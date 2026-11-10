@@ -571,7 +571,7 @@ async def test_ambiguity_checker_modes_and_resilience() -> None:
     ambig_response = Ambiguities(items=["Requirement on timeout is unspecified", "Auth fallback unclear"])
 
     # 1. Mode off -> []
-    checker_off = AmbiguityChecker(router=FakeRouter([ambig_response]), mode="off")  # type: ignore[arg-type]
+    checker_off = AmbiguityChecker(router=FakeRouter([ambig_response]), mode="off")  # type: ignore[arg-type]  # type check workaround
     res_off = await checker_off.check("proj-1", "Task prompt")
     assert res_off == []
 
@@ -582,7 +582,7 @@ async def test_ambiguity_checker_modes_and_resilience() -> None:
 
     # 3. Mode router -> returns items
     router_active = FakeRouter([ambig_response])
-    checker_router = AmbiguityChecker(router=router_active, mode="router")  # type: ignore[arg-type]
+    checker_router = AmbiguityChecker(router=router_active, mode="router")  # type: ignore[arg-type]  # type check workaround
     res_router = await checker_router.check("proj-1", "Task prompt")
     assert res_router == ["Requirement on timeout is unspecified", "Auth fallback unclear"]
     assert router_active.call_count == 1
@@ -591,12 +591,12 @@ async def test_ambiguity_checker_modes_and_resilience() -> None:
 
     # 4. Mode local -> returns items
     router_local = FakeRouter([ambig_response])
-    checker_local = AmbiguityChecker(router=router_local, mode="local")  # type: ignore[arg-type]
+    checker_local = AmbiguityChecker(router=router_local, mode="local")  # type: ignore[arg-type]  # type check workaround
     res_local = await checker_local.check("proj-1", "Task prompt")
     assert res_local == ["Requirement on timeout is unspecified", "Auth fallback unclear"]
 
     # 5. Swallows exceptions -> returns []
     router_fail = FakeRouter([RuntimeError("Inference engine crashed")])
-    checker_fail = AmbiguityChecker(router=router_fail, mode="router")  # type: ignore[arg-type]
+    checker_fail = AmbiguityChecker(router=router_fail, mode="router")  # type: ignore[arg-type]  # type check workaround
     res_fail = await checker_fail.check("proj-1", "Task prompt")
     assert res_fail == []

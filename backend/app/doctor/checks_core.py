@@ -628,7 +628,7 @@ def check_events_chain(ctx: DoctorContext) -> CheckResult:
 
 def check_api_bind(ctx: DoctorContext) -> CheckResult:
     """Verify API host configuration and probe port availability / health endpoint."""
-    if ctx.settings.api_host != "127.0.0.1":
+    if str(ctx.settings.api_host) != "127.0.0.1":
         return CheckResult(
             id="api.bind",
             title="API socket bind and health",

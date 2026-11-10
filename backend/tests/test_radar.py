@@ -538,7 +538,7 @@ def test_create_maint_module_lifecycle(
 
     # 1. Non-UserActor rejected
     with pytest.raises(ValidationFailure, match="requires an authenticated UserActor"):
-        radar.create_maint_module(TEST_PID, up_id, actor="not_an_actor")  # type: ignore[arg-type]
+        radar.create_maint_module(TEST_PID, up_id, actor="not_an_actor")  # type: ignore[arg-type]  # type check workaround
 
     # 2. Authenticated user creates maint module
     actor = UserActor(name="alice", channel="api")

@@ -79,7 +79,7 @@ def _dummy_axis(
     evidence: list[Evidence] | None = None,
 ) -> AxisAssessment:
     return AxisAssessment(
-        rating=rating,  # type: ignore[arg-type]
+        rating=rating,  # type: ignore[arg-type]  # type check workaround
         rationale=rationale,
         evidence=evidence or [],
     )
@@ -100,7 +100,7 @@ def _make_assessment(
         windows_compat=_dummy_axis(),
         attack_surface=_dummy_axis(rating=attack_rating, evidence=attack_evidence),
         footprint=_dummy_axis(evidence=footprint_evidence),
-        recommendation=recommendation,  # type: ignore[arg-type]
+        recommendation=recommendation,  # type: ignore[arg-type]  # type check workaround
         alternatives=alternatives or [],
     )
 
@@ -393,7 +393,7 @@ async def test_pipeline_lifecycle_pending_answer_and_approval(
         )
 
     pipeline = InceptionPipeline(
-        challenger=fake_challenger,  # type: ignore[arg-type]
+        challenger=fake_challenger,  # type: ignore[arg-type]  # type check workaround
         decisions=decisions_store,
         adrs=adr_service,
         metadata=metadata,
@@ -463,7 +463,7 @@ async def test_resumability_and_spec_change(
     decisions_store = DecisionStore(db_session_factory)
 
     pipeline = InceptionPipeline(
-        challenger=fake_challenger,  # type: ignore[arg-type]
+        challenger=fake_challenger,  # type: ignore[arg-type]  # type check workaround
         decisions=decisions_store,
         adrs=adr_service,
         metadata=FakeMetadata(),
@@ -520,7 +520,7 @@ async def test_silent_autopilot_pends_on_copyleft_mention(
     decisions_store = DecisionStore(db_session_factory)
 
     pipeline = InceptionPipeline(
-        challenger=fake_challenger,  # type: ignore[arg-type]
+        challenger=fake_challenger,  # type: ignore[arg-type]  # type check workaround
         decisions=decisions_store,
         adrs=adr_service,
         metadata=FakeMetadata(),
@@ -564,7 +564,7 @@ async def test_strict_mode_answers_non_mandatory_except_autonomy(
     decisions_store = DecisionStore(db_session_factory)
 
     pipeline = InceptionPipeline(
-        challenger=fake_challenger,  # type: ignore[arg-type]
+        challenger=fake_challenger,  # type: ignore[arg-type]  # type check workaround
         decisions=decisions_store,
         adrs=adr_service,
         metadata=FakeMetadata(),
@@ -614,7 +614,7 @@ def test_answer_validation_and_actor_requirements(
     adr_service = AdrService(db_session_factory, brain_for=brain_factory)
 
     pipeline = InceptionPipeline(
-        challenger=FakeChallenger(StackChallengeReport(assessments=[], generated_at="now")),  # type: ignore[arg-type]
+        challenger=FakeChallenger(StackChallengeReport(assessments=[], generated_at="now")),  # type: ignore[arg-type]  # type check workaround
         decisions=decisions_store,
         adrs=adr_service,
         metadata=FakeMetadata(),
@@ -629,7 +629,7 @@ def test_answer_validation_and_actor_requirements(
 
     # 1. Non-UserActor raises AuthError
     with pytest.raises(AuthError, match="requires an authenticated user"):
-        pipeline.answer(project_id, "f1", "opt1", actor="system")  # type: ignore[arg-type]
+        pipeline.answer(project_id, "f1", "opt1", actor="system")  # type: ignore[arg-type]  # type check workaround
 
     # 2. Invalid fork id raises ValidationFailure
     user = UserActor(name="alice", channel="api")

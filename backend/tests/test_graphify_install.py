@@ -385,7 +385,7 @@ def test_installer_non_official_project_url_raises_security_error(tmp_path: Path
     tool_dir = tmp_path / "tools" / "graphify"
     untrusted_json = make_official_project_json(home_page="https://github.com/evil-actor/fake-graphify")
     # Also strip matching project_urls
-    untrusted_json["info"]["project_urls"] = {"Homepage": "https://github.com/evil-actor/fake-graphify"}  # type: ignore[index]
+    untrusted_json["info"]["project_urls"] = {"Homepage": "https://github.com/evil-actor/fake-graphify"}  # type: ignore[index]  # type check workaround
 
     pypi = FakePyPIClient(project_data=untrusted_json)
     pip = FakePipRunner()

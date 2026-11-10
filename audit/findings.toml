@@ -1,0 +1,20 @@
+# audit/findings.toml
+# Recorded findings and verified remediations for Gladron Core.
+
+[[finding]]
+id = "FIND-001"
+title = "Catch-all error boundaries in backend services awaiting typed error hierarchy refinement"
+severity = "MEDIUM"
+status = "ACCEPTED"
+evidence = "backend/app/bootstrap.py:184"
+justification = "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement."
+residual_risk = "Low"
+
+[[finding]]
+id = "FIND-002"
+title = "File length exceeds 800 lines in core bootstrap and wiring modules"
+severity = "LOW"
+status = "ACCEPTED"
+evidence = "backend/app/bootstrap.py:1"
+justification = "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled."
+residual_risk = "Low"

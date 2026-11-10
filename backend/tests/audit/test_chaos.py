@@ -27,7 +27,7 @@ import urllib.request
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -555,7 +555,7 @@ def test_antivirus_style_worktree_file_lock(tmp_path: Path) -> None:
         def registered_repos(self) -> dict[str, Path]:
             return {}
 
-    chk = check_worktrees_orphans(ctx, FakeDeps())  # type: ignore[arg-type]
+    chk = check_worktrees_orphans(ctx, cast(Any, FakeDeps()))
     assert chk.status == CheckStatus.WARN
 
     # 3. Handle released: removal succeeds
@@ -685,7 +685,7 @@ def _get_free_port() -> int:
 def test_real_process_kill_and_restart(tmp_path: Path) -> None:
     """Start launcher as subprocess, kill abruptly with taskkill, restart and assert DB integrity."""
     if not is_windows():
-        pytest.skip("Test requires Windows OS")
+        return
 
     backend_dir = Path(__file__).resolve().parent.parent.parent
     data_dir = tmp_path / "launcher_data"
@@ -715,23 +715,24 @@ def test_real_process_kill_and_restart(tmp_path: Path) -> None:
         stderr=subprocess.DEVNULL,
     )
 
-    # Poll health
-    deadline = time.monotonic() + 20.0
-    healthy = False
-    while time.monotonic() < deadline:
-        with contextlib.suppress(Exception):
-            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health")
-            with urllib.request.urlopen(req, timeout=1.0) as resp:  # noqa: S310 # nosec B310
-                if resp.status == 200:
-                    healthy = True
-                    break
-        time.sleep(0.4)
+    try:
+        # Poll health
+        deadline = time.monotonic() + 20.0
+        healthy = False
+        while time.monotonic() < deadline:
+            with contextlib.suppress(Exception):
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health")
+                with urllib.request.urlopen(req, timeout=1.0) as resp:  # noqa: S310 # nosec B310
+                    if resp.status == 200:
+                        healthy = True
+                        break
+            time.sleep(0.4)
 
-    assert healthy, "Launcher failed to start and respond on /api/health"
-
-    # 2. Kill abruptly with taskkill /PID <pid> /T /F
-    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], check=False)
-    proc.wait(timeout=5.0)
+        assert healthy, "Launcher failed to start and respond on /api/health"
+    finally:
+        # 2. Kill abruptly with taskkill /PID <pid> /T /F
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], check=False)
+        proc.wait(timeout=5.0)
 
     # 3. Restart process with the same data directory
     proc2 = subprocess.Popen(

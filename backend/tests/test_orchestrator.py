@@ -487,7 +487,20 @@ async def test_pass_cycle_2_modules_auto_pilot_false_await_approval_and_completi
     app_res = commander.approve(pid, user=user)
     assert app_res.ok
 
-    # Allow loop to advance: module 2 prepares, works, verifies, and final regression runs
+    # Allow loop to advance: module 2 prepares, works, verifies, and stops at AWAITING_APPROVAL
+    for _ in range(50):
+        st, _ = services.fsm.get_state(pid)
+        if st == RunState.AWAITING_APPROVAL:
+            break
+        await asyncio.sleep(0.02)
+
+    st, _ = services.fsm.get_state(pid)
+    assert st == RunState.AWAITING_APPROVAL
+
+    # User approves Module 2 -> final regression runs -> COMPLETED
+    app_res2 = commander.approve(pid, user=user)
+    assert app_res2.ok
+
     for _ in range(50):
         st, _ = services.fsm.get_state(pid)
         if st == RunState.COMPLETED:
@@ -956,7 +969,7 @@ async def test_unexpected_handler_exception_paused(tmp_path: Path) -> None:
     # Intentionally corrupt select_next_module by pointing git.prepare_branch to raise RuntimeError
     git_mock = services.git
     assert isinstance(git_mock, FakeGitPort)
-    git_mock.prepare_branch = lambda *args: (_ for _ in ()).throw(RuntimeError("disk unreadable"))  # type: ignore[method-assign]
+    git_mock.prepare_branch = lambda *args: (_ for _ in ()).throw(RuntimeError("disk unreadable"))  # type: ignore[method-assign]  # type check workaround
 
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
@@ -1031,7 +1044,7 @@ async def test_abort_during_working(tmp_path: Path) -> None:
             return FakeCompletionResult(kind="cancelled")
         return FakeCompletionResult(kind="signal")
 
-    completion_mock.wait = hanging_wait  # type: ignore[method-assign]
+    completion_mock.wait = hanging_wait  # type: ignore[method-assign]  # type check workaround
 
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
@@ -1088,7 +1101,7 @@ async def test_emergency_pause_during_working(tmp_path: Path) -> None:
             return FakeCompletionResult(kind="cancelled")
         return FakeCompletionResult(kind="signal")
 
-    completion_mock.wait = hanging_wait  # type: ignore[method-assign]
+    completion_mock.wait = hanging_wait  # type: ignore[method-assign]  # type check workaround
 
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
@@ -1187,7 +1200,7 @@ async def test_loop_never_spins(tmp_path: Path) -> None:
         call_count += 1
         await orig_handle_wait()
 
-    runner._handle_wait = counting_wait  # type: ignore[method-assign]
+    runner._handle_wait = counting_wait  # type: ignore[method-assign]  # type check workaround
 
     runner.start_loop()
     # Let it run for 50ms while in IDLE state without any wake

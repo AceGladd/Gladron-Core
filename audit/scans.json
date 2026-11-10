@@ -1,0 +1,2575 @@
+{
+  "results": [
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 1
+      },
+      "detail": "bandit missing",
+      "findings": [
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "bandit not found on PATH",
+          "file": "",
+          "fingerprint": "0820d1cfcd750812",
+          "line": 1,
+          "rule_id": "TOOL_MISSING",
+          "severity": "MEDIUM"
+        }
+      ],
+      "name": "bandit",
+      "status": "SKIPPED_DEGRADED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 1
+      },
+      "detail": "gitleaks missing",
+      "findings": [
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "gitleaks not found on PATH",
+          "file": "",
+          "fingerprint": "3093dd2f6b1f7522",
+          "line": 1,
+          "rule_id": "TOOL_MISSING",
+          "severity": "MEDIUM"
+        }
+      ],
+      "name": "gitleaks",
+      "status": "SKIPPED_DEGRADED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 196,
+        "LOW": 15,
+        "MEDIUM": 20
+      },
+      "detail": "All 231 finding(s) accepted",
+      "findings": [
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/codemap.py",
+          "fingerprint": "565f67c145750ba8",
+          "line": 179,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/control.py",
+          "fingerprint": "5f8e381f14ec73da",
+          "line": 260,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/llm.py",
+          "fingerprint": "8c13a8d418637393",
+          "line": 119,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/planning.py",
+          "fingerprint": "f7fc4e4cd2860966",
+          "line": 312,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/verification.py",
+          "fingerprint": "2b07a96c23083f1a",
+          "line": 147,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/workers.py",
+          "fingerprint": "72956f4721505d73",
+          "line": 99,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/workers.py",
+          "fingerprint": "c0bd87d61f3c7a46",
+          "line": 114,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/ws.py",
+          "fingerprint": "33ef7df9ea1e3871",
+          "line": 61,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/api/ws.py",
+          "fingerprint": "0427f751d2fea1fe",
+          "line": 94,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1019 lines)",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "85a32132e73593ac",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "fe4a759140716f36",
+          "line": 219,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "bdf87c18e9beb943",
+          "line": 312,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "7d1f21033cc5dcc4",
+          "line": 328,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "c00f901b114b237c",
+          "line": 345,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "aad06ff04a0e51ad",
+          "line": 352,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "ac722afdf8eee823",
+          "line": 373,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "fcbfe69791c555f8",
+          "line": 535,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "8419e922fe0f88b7",
+          "line": 573,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "108505d641c00299",
+          "line": 657,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "b4e9b079d13e2f8d",
+          "line": 743,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/bootstrap.py",
+          "fingerprint": "5147e72a77ae1260",
+          "line": 965,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (817 lines)",
+          "file": "backend/app/codemap/builtin_ts.py",
+          "fingerprint": "866abf34e1ff3c37",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/builtin_ts.py",
+          "fingerprint": "711bf0290580e5b4",
+          "line": 84,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/builtin_ts.py",
+          "fingerprint": "833090723cacb1c6",
+          "line": 93,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/builtin_ts.py",
+          "fingerprint": "6cf8ed978f985f0e",
+          "line": 103,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/builtin_ts.py",
+          "fingerprint": "6d19593b0e78abee",
+          "line": 112,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/freshness.py",
+          "fingerprint": "e93d8a0550343a00",
+          "line": 288,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/freshness.py",
+          "fingerprint": "8ddee5171dcca03e",
+          "line": 429,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/freshness.py",
+          "fingerprint": "b93c9c62c6b1ee73",
+          "line": 462,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/service.py",
+          "fingerprint": "2e210df87a681abd",
+          "line": 103,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/service.py",
+          "fingerprint": "f4c77f5d912e7c47",
+          "line": 140,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/service.py",
+          "fingerprint": "6c4e648ca5968f4c",
+          "line": 176,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/codemap/skeleton_ts.py",
+          "fingerprint": "cc68719e2fd85852",
+          "line": 153,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/halt_report.py",
+          "fingerprint": "bc0998485b3eaa4b",
+          "line": 275,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/halt_report.py",
+          "fingerprint": "41df4dc0a6c66ec9",
+          "line": 402,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1287 lines)",
+          "file": "backend/app/core/orchestrator.py",
+          "fingerprint": "d991ee5a3b3f5e31",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "bd2bc67046c6da35",
+          "line": 97,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "7c815986919ee159",
+          "line": 100,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "02faffa8c305508b",
+          "line": 114,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "f3bba6b4c3a1d78d",
+          "line": 117,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "ee60071113d8be21",
+          "line": 128,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "f941456bc2d37105",
+          "line": 131,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "5a3155cf8246ae74",
+          "line": 144,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "6f79723b9c3327eb",
+          "line": 319,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "c88fd780002e5bde",
+          "line": 402,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/recovery.py",
+          "fingerprint": "12b0bfb73aee237d",
+          "line": 425,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_fail.py",
+          "fingerprint": "3b3fcc0409c2ff4f",
+          "line": 85,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_fail.py",
+          "fingerprint": "fb48a444431010bf",
+          "line": 306,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_fail.py",
+          "fingerprint": "3a4d9586183e42bf",
+          "line": 339,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_fail.py",
+          "fingerprint": "101c0e80d5998695",
+          "line": 387,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_fail.py",
+          "fingerprint": "bcc4b119072ecf36",
+          "line": 464,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_fail.py",
+          "fingerprint": "bca5dfc94618109c",
+          "line": 510,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_prepare.py",
+          "fingerprint": "745f5732d38bbec9",
+          "line": 144,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_prepare.py",
+          "fingerprint": "5a28a614f280d3ae",
+          "line": 266,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_push.py",
+          "fingerprint": "1122c48748962f06",
+          "line": 125,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_push.py",
+          "fingerprint": "3564c09ddcf7b4da",
+          "line": 147,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_verify.py",
+          "fingerprint": "8bb7da5d49af349f",
+          "line": 78,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_verify.py",
+          "fingerprint": "48515a5c9915871d",
+          "line": 396,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_verify.py",
+          "fingerprint": "44842cc63057df97",
+          "line": 430,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_verify.py",
+          "fingerprint": "937e973884e7abdb",
+          "line": 445,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_verify.py",
+          "fingerprint": "e6b58396a05b68ae",
+          "line": 450,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_verify.py",
+          "fingerprint": "2ab4d0ca6ee3151b",
+          "line": 480,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_work.py",
+          "fingerprint": "7fed732fcd13bfd8",
+          "line": 91,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_work.py",
+          "fingerprint": "383a0eeeaaf3fc11",
+          "line": 140,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/steps_work.py",
+          "fingerprint": "f3191aa5d2223056",
+          "line": 220,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1163 lines)",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "bbb9e8abf5df1128",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "8c077b3dce968cb9",
+          "line": 128,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "c34aee0b0daca237",
+          "line": 141,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "984d0c59dc90f42c",
+          "line": 395,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "2ee1b99c3a3b065b",
+          "line": 421,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "4de626d31b22f88d",
+          "line": 427,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "210fadca306590cb",
+          "line": 771,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/triage.py",
+          "fingerprint": "9b44f0b348aae130",
+          "line": 789,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1089 lines)",
+          "file": "backend/app/core/wiring.py",
+          "fingerprint": "f5c57ddb0269564e",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/wiring.py",
+          "fingerprint": "c357261eb3f27252",
+          "line": 327,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/wiring.py",
+          "fingerprint": "b1954bebf9851878",
+          "line": 563,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/core/wiring.py",
+          "fingerprint": "d5bf11ae44dba316",
+          "line": 568,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (815 lines)",
+          "file": "backend/app/doctor/checks_core.py",
+          "fingerprint": "4927470a7c0eea82",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_core.py",
+          "fingerprint": "2306dc88c6ba6b70",
+          "line": 203,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_core.py",
+          "fingerprint": "bfecdec8578ec59a",
+          "line": 501,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_core.py",
+          "fingerprint": "79de5791b680eab7",
+          "line": 534,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_core.py",
+          "fingerprint": "3eb5774808e431d9",
+          "line": 574,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_core.py",
+          "fingerprint": "120aee9deedddb88",
+          "line": 681,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1022 lines)",
+          "file": "backend/app/doctor/checks_project.py",
+          "fingerprint": "d899b5c213114ff6",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_project.py",
+          "fingerprint": "6669589c959038a0",
+          "line": 184,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_project.py",
+          "fingerprint": "f9602e1b908ce8de",
+          "line": 651,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_tools.py",
+          "fingerprint": "151a5700317aae84",
+          "line": 29,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_tools.py",
+          "fingerprint": "2fdd58481bbea597",
+          "line": 166,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/doctor/checks_tools.py",
+          "fingerprint": "194a25d8158dae2e",
+          "line": 226,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/git/completion.py",
+          "fingerprint": "14ff6028c26dd453",
+          "line": 117,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/git/webhook.py",
+          "fingerprint": "fcfc0501bd99a54a",
+          "line": 178,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/hygiene.py",
+          "fingerprint": "2927b8c11f4ee060",
+          "line": 409,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/hygiene.py",
+          "fingerprint": "eb1250e8daccc31e",
+          "line": 450,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/launcher.py",
+          "fingerprint": "a3667db356b213d7",
+          "line": 214,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/launcher.py",
+          "fingerprint": "62fae3266e8703f5",
+          "line": 375,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/launcher.py",
+          "fingerprint": "5bc49353b502a00e",
+          "line": 394,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/decomposer.py",
+          "fingerprint": "ea7e146614486b3b",
+          "line": 305,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/forensic.py",
+          "fingerprint": "91a43e06bc5d9d41",
+          "line": 297,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/http.py",
+          "fingerprint": "377c88fbc5260a6e",
+          "line": 54,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/http.py",
+          "fingerprint": "e00df48d302f6ef2",
+          "line": 74,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/http.py",
+          "fingerprint": "805924763dc6301a",
+          "line": 86,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/http.py",
+          "fingerprint": "4612be451c479a33",
+          "line": 106,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/preflight.py",
+          "fingerprint": "6b49f5e201e68e56",
+          "line": 73,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/preflight.py",
+          "fingerprint": "4819df2355e8492b",
+          "line": 364,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/registry.py",
+          "fingerprint": "fdbca9ef62bd3a95",
+          "line": 146,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/registry.py",
+          "fingerprint": "2c81e8998bd7f030",
+          "line": 150,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/registry.py",
+          "fingerprint": "20da19bff78422c0",
+          "line": 201,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/router.py",
+          "fingerprint": "16acf2cf6bc0df06",
+          "line": 209,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/llm/router.py",
+          "fingerprint": "05d012458c0230cd",
+          "line": 273,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/mcp_server/extra_tools.py",
+          "fingerprint": "ea68b40f145ac1e1",
+          "line": 41,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/mcp_server/server.py",
+          "fingerprint": "bff049ba72b3bfd2",
+          "line": 106,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/mcp_server/server.py",
+          "fingerprint": "54150c4a6a589bbc",
+          "line": 178,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/mcp_server/server.py",
+          "fingerprint": "d355e28c027027e3",
+          "line": 199,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (917 lines)",
+          "file": "backend/app/memory/adr.py",
+          "fingerprint": "8763c545ccefbc3b",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/notify/base.py",
+          "fingerprint": "caf2aacd262e5d88",
+          "line": 185,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/notify/toast.py",
+          "fingerprint": "9eb5b7775f9abb2b",
+          "line": 64,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/notify/toast.py",
+          "fingerprint": "b588d94fbc896543",
+          "line": 79,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/notify/toast.py",
+          "fingerprint": "3fc566fb9e504dca",
+          "line": 141,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/devsecops.py",
+          "fingerprint": "31b6fc8fdf934436",
+          "line": 67,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/devsecops.py",
+          "fingerprint": "8e998f4e3d3e9eee",
+          "line": 105,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0.py",
+          "fingerprint": "021b878dd9f24975",
+          "line": 89,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_anticheat.py",
+          "fingerprint": "6919094114eac0b5",
+          "line": 49,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_anticheat.py",
+          "fingerprint": "5ac13f5d22ab5375",
+          "line": 564,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_anticheat.py",
+          "fingerprint": "b67913cfc1ab9a78",
+          "line": 579,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_anticheat.py",
+          "fingerprint": "505700eab1190e87",
+          "line": 593,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "734dfc826709b94e",
+          "line": 70,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "ae7ee0c0ffedbb65",
+          "line": 94,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "8cf00acbe9fd7a59",
+          "line": 156,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "8c763e49c7d78f1a",
+          "line": 164,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "174c2f875170efbc",
+          "line": 221,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "f97862f52c73e0be",
+          "line": 251,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "91c01543b2551377",
+          "line": 258,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g0_scope.py",
+          "fingerprint": "564487df7bace95f",
+          "line": 352,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g1_build.py",
+          "fingerprint": "dfd28ba921ad0751",
+          "line": 47,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g2m_mutation.py",
+          "fingerprint": "13b27d00301f5b4e",
+          "line": 230,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g2r_regression.py",
+          "fingerprint": "ee6b495846c25d88",
+          "line": 136,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g2r_regression.py",
+          "fingerprint": "6c3b986761a209d9",
+          "line": 186,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g2r_regression.py",
+          "fingerprint": "2f9854a8d9ed3f0c",
+          "line": 194,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g2r_regression.py",
+          "fingerprint": "ea2f1f81fdf47f42",
+          "line": 208,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g2r_regression.py",
+          "fingerprint": "e0ab1f85cbe9472a",
+          "line": 381,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g3_sast.py",
+          "fingerprint": "268b2925fb22fce5",
+          "line": 412,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g4_secrets.py",
+          "fingerprint": "60c743cad3b52bed",
+          "line": 226,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g4_secrets.py",
+          "fingerprint": "6993f3fc0dd1ff1c",
+          "line": 313,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g5_sca.py",
+          "fingerprint": "1a35525aa3482c14",
+          "line": 418,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g5_sca.py",
+          "fingerprint": "b48b2b682d834d05",
+          "line": 446,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g5_sca.py",
+          "fingerprint": "7a342ea6dfe9f714",
+          "line": 458,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g6_audit.py",
+          "fingerprint": "82b89f2157569248",
+          "line": 305,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g6r_redteam.py",
+          "fingerprint": "b5585fde3d12b1f5",
+          "line": 361,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g7_ui.py",
+          "fingerprint": "7095235fa7fbf009",
+          "line": 195,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g7_ui.py",
+          "fingerprint": "23c9da2a6c1a19fc",
+          "line": 277,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g7_ui.py",
+          "fingerprint": "ee180b488fcd97c9",
+          "line": 326,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/gates/g8_sbom.py",
+          "fingerprint": "754adfad9f9753fb",
+          "line": 357,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/manifests.py",
+          "fingerprint": "eb6d19ea7856cbf4",
+          "line": 111,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/manifests.py",
+          "fingerprint": "191d49e89e78139b",
+          "line": 120,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/manifests.py",
+          "fingerprint": "bd3ac7abbeb815da",
+          "line": 141,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/manifests.py",
+          "fingerprint": "f6f37efa311c2ecc",
+          "line": 189,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/manifests.py",
+          "fingerprint": "86150a921697de38",
+          "line": 219,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/mutation.py",
+          "fingerprint": "e7e2e2b04862a2d6",
+          "line": 88,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/mutation.py",
+          "fingerprint": "52b8a6d0b6f10783",
+          "line": 95,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/mutation.py",
+          "fingerprint": "d4cfc56c652e5297",
+          "line": 115,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/mutation.py",
+          "fingerprint": "ccac8fbda93e730a",
+          "line": 160,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/outer_loop.py",
+          "fingerprint": "745505533b393715",
+          "line": 451,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/ui_visual.py",
+          "fingerprint": "8fadabad7f4b6972",
+          "line": 145,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/ui_visual.py",
+          "fingerprint": "02e3829512bb8912",
+          "line": 373,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/ui_visual.py",
+          "fingerprint": "cf4292d3ffbea473",
+          "line": 380,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/verifier.py",
+          "fingerprint": "ebc88518fd89c524",
+          "line": 143,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/verifier.py",
+          "fingerprint": "5830235df18395e4",
+          "line": 179,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/verifier.py",
+          "fingerprint": "a9a71908c09bcf89",
+          "line": 196,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/verifier.py",
+          "fingerprint": "d6aa91bf23895451",
+          "line": 287,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/pipeline/verifier.py",
+          "fingerprint": "53db8ffb79ddc099",
+          "line": 421,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/docs_pack.py",
+          "fingerprint": "406b7350e5965aac",
+          "line": 101,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/flow.py",
+          "fingerprint": "261935c395a21814",
+          "line": 141,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "4ed54b3ddb31ced4",
+          "line": 159,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "8d6293ea52cfd3bd",
+          "line": 175,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "83866b64194f18e2",
+          "line": 221,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "8f1cb1855d7ca1c5",
+          "line": 228,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "a1f1dd44f993e902",
+          "line": 368,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "875b01e7d04e8672",
+          "line": 374,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "408ed6ecd61076e2",
+          "line": 394,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/radar.py",
+          "fingerprint": "743d22c558414e8c",
+          "line": 445,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/registries/base.py",
+          "fingerprint": "aaf7250c65a86ebc",
+          "line": 333,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/research.py",
+          "fingerprint": "2d4db01b6d23d682",
+          "line": 262,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/techintel/research.py",
+          "fingerprint": "034dcbdf2903fc29",
+          "line": 276,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/workers/agy_headless.py",
+          "fingerprint": "ecf2c1aaefba3385",
+          "line": 172,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/workers/generic_cli.py",
+          "fingerprint": "cfcbd8efe3e40121",
+          "line": 168,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/workers/gui_cdp.py",
+          "fingerprint": "b5794baafe80aeea",
+          "line": 154,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/workers/registry.py",
+          "fingerprint": "4456c089abf95fba",
+          "line": 41,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/workers/registry.py",
+          "fingerprint": "176deedaaea22090",
+          "line": 63,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "backend/app/workers/registry.py",
+          "fingerprint": "e25d281b0b76be8c",
+          "line": 100,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1502 lines)",
+          "file": "frontend/src/components/brain/BrainView.tsx",
+          "fingerprint": "37bc191cd98e66e5",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1746 lines)",
+          "file": "frontend/src/components/insight/InsightView.tsx",
+          "fingerprint": "cd7e525e840dffd0",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (970 lines)",
+          "file": "frontend/src/components/inspector/Inspector.tsx",
+          "fingerprint": "fbc9abd228494c6f",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1769 lines)",
+          "file": "frontend/src/components/settings/SettingsModal.tsx",
+          "fingerprint": "b82d7759abc25d48",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet-20241022",
+          "file": "frontend/src/components/settings/SettingsModal.tsx",
+          "fingerprint": "27c4bf052c65c604",
+          "line": 182,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier gpt-4o",
+          "file": "frontend/src/components/settings/SettingsModal.tsx",
+          "fingerprint": "f6d136dd4430f1e0",
+          "line": 183,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier llama-3.3-70b-versatile",
+          "file": "frontend/src/components/settings/SettingsModal.tsx",
+          "fingerprint": "495b1da2a1c694d3",
+          "line": 184,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier gemini-1.5-pro",
+          "file": "frontend/src/components/settings/SettingsModal.tsx",
+          "fingerprint": "fc3f499e813e445d",
+          "line": 185,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet-20241022",
+          "file": "frontend/src/components/settings/SettingsModal.tsx",
+          "fingerprint": "06ac60706719d752",
+          "line": 786,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "1aaeb2885f0b86f6",
+          "line": 207,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "4d19d94ada2555ac",
+          "line": 237,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "60343d3dd522b7f9",
+          "line": 435,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "33c6f79bf67ac61d",
+          "line": 529,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-haiku",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "75fe93d11e102006",
+          "line": 530,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier gpt-4o",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "924d74a8bdb28b4d",
+          "line": 533,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier gpt-4o-mini",
+          "file": "frontend/src/components/shell/shell.tsx",
+          "fingerprint": "be1ebe9097e001b9",
+          "line": 534,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (1200 lines)",
+          "file": "frontend/src/components/triage/TriageConsole.tsx",
+          "fingerprint": "49bbb0c8216cd6eb",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines but is frozen under Rule F3; follow-up refactoring ticket scheduled.",
+          "description": "File exceeds 800 lines (860 lines)",
+          "file": "frontend/src/components/triage/triage.test.tsx",
+          "fingerprint": "6ddaf96cfcdca3d0",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/audit_conformance.py",
+          "fingerprint": "bb6062901f8e82a4",
+          "line": 250,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/audit_report.py",
+          "fingerprint": "5dd825786d7231ce",
+          "line": 160,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/audit_report.py",
+          "fingerprint": "4f71cd6c6673f3a2",
+          "line": 238,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/audit_report.py",
+          "fingerprint": "8c7144cbc9e2cf30",
+          "line": 261,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/audit_report.py",
+          "fingerprint": "287fc8da8d7ec24a",
+          "line": 332,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "File exceeds 800 lines due to comprehensive multi-scanner AST audit requirements.",
+          "description": "File exceeds 800 lines (1267 lines)",
+          "file": "scripts/audit_scans.py",
+          "fingerprint": "8bd486204805fc27",
+          "line": 1,
+          "rule_id": "HYGIENE_FILE_LENGTH",
+          "severity": "LOW"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Demo test fixtures use pinned versions to simulate historical dependency scenarios.",
+          "description": "Hardcoded version equality constraint ==0.104",
+          "file": "scripts/demo_advanced_gates.py",
+          "fingerprint": "addc31ed2f580005",
+          "line": 428,
+          "rule_id": "HYGIENE_HARDCODED_VERSION",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Demo test fixtures use pinned versions to simulate historical dependency scenarios.",
+          "description": "Hardcoded version equality constraint ==0.24",
+          "file": "scripts/demo_advanced_gates.py",
+          "fingerprint": "47af5bbbba14e829",
+          "line": 429,
+          "rule_id": "HYGIENE_HARDCODED_VERSION",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Demo test fixtures use pinned versions to simulate historical dependency scenarios.",
+          "description": "Hardcoded version equality constraint ==0.104",
+          "file": "scripts/demo_advanced_gates.py",
+          "fingerprint": "1022bf702eb55012",
+          "line": 438,
+          "rule_id": "HYGIENE_HARDCODED_VERSION",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Demo test fixtures use pinned versions to simulate historical dependency scenarios.",
+          "description": "Hardcoded version equality constraint ==1.0",
+          "file": "scripts/demo_advanced_gates.py",
+          "fingerprint": "d87060a8023aeeb2",
+          "line": 439,
+          "rule_id": "HYGIENE_HARDCODED_VERSION",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_advanced_gates.py",
+          "fingerprint": "860271483048531d",
+          "line": 495,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_codemap.py",
+          "fingerprint": "70fea1c3f59b52da",
+          "line": 148,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_codemap.py",
+          "fingerprint": "f1e02904ab38a669",
+          "line": 276,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_memory.py",
+          "fingerprint": "b80c060afed67629",
+          "line": 187,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_orchestrator.py",
+          "fingerprint": "789b3d5ac69b4b8b",
+          "line": 241,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_planning.py",
+          "fingerprint": "b7bcf85987422dbb",
+          "line": 488,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Demo test fixtures use pinned versions to simulate historical dependency scenarios.",
+          "description": "Hardcoded version equality constraint ==1.2",
+          "file": "scripts/demo_techintel.py",
+          "fingerprint": "b0af07edd17d1d91",
+          "line": 325,
+          "rule_id": "HYGIENE_HARDCODED_VERSION",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_techintel.py",
+          "fingerprint": "ed698fb4729fec5d",
+          "line": 485,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Demo test fixtures use pinned versions to simulate historical dependency scenarios.",
+          "description": "Hardcoded version equality constraint ==1.0",
+          "file": "scripts/demo_verify.py",
+          "fingerprint": "6aa90c21b7a4c286",
+          "line": 245,
+          "rule_id": "HYGIENE_HARDCODED_VERSION",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_worker_loop.py",
+          "fingerprint": "d999edbb4aa64ae8",
+          "line": 90,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/demo_worker_loop.py",
+          "fingerprint": "1a7156284b7b18cd",
+          "line": 344,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-code",
+          "file": "scripts/export_api_docs.py",
+          "fingerprint": "7214814691b9e950",
+          "line": 85,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Default model names embedded in frontend UI controls and documentation export scripts.",
+          "description": "Hardcoded model identifier claude-3-5-sonnet",
+          "file": "scripts/export_api_docs.py",
+          "fingerprint": "0a01e79706ce4208",
+          "line": 143,
+          "rule_id": "HYGIENE_HARDCODED_MODEL",
+          "severity": "MEDIUM"
+        },
+        {
+          "accepted": true,
+          "accepted_reason": "Catch-all error boundaries in existing backend services awaiting typed error hierarchy refinement.",
+          "description": "except Exception outside documented fault-isolation boundary",
+          "file": "scripts/export_api_docs.py",
+          "fingerprint": "747794f74291a974",
+          "line": 504,
+          "rule_id": "HYGIENE_EXCEPT_EXCEPTION",
+          "severity": "HIGH"
+        }
+      ],
+      "name": "hygiene",
+      "status": "ACCEPTED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 6,
+        "MEDIUM": 0
+      },
+      "detail": "license audit completed",
+      "findings": [
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "Package backports.tarfile has unknown or missing license metadata",
+          "file": "pkg:backports.tarfile",
+          "fingerprint": "b0d4ee587a8cb6e6",
+          "line": 1,
+          "rule_id": "LICENSE_UNKNOWN",
+          "severity": "LOW"
+        },
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "Package colorama has unknown or missing license metadata",
+          "file": "pkg:colorama",
+          "fingerprint": "cf301535c6e5340d",
+          "line": 1,
+          "rule_id": "LICENSE_UNKNOWN",
+          "severity": "LOW"
+        },
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "Package jaraco.classes has unknown or missing license metadata",
+          "file": "pkg:jaraco.classes",
+          "fingerprint": "4eb6a872fc2d4d96",
+          "line": 1,
+          "rule_id": "LICENSE_UNKNOWN",
+          "severity": "LOW"
+        },
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "Package setuptools has unknown or missing license metadata",
+          "file": "pkg:setuptools",
+          "fingerprint": "464a68634c9405c6",
+          "line": 1,
+          "rule_id": "LICENSE_UNKNOWN",
+          "severity": "LOW"
+        },
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "Package tree-sitter has unknown or missing license metadata",
+          "file": "pkg:tree-sitter",
+          "fingerprint": "2b4faa47d110f073",
+          "line": 1,
+          "rule_id": "LICENSE_UNKNOWN",
+          "severity": "LOW"
+        },
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "Package Windows-Toasts has unknown or missing license metadata",
+          "file": "pkg:Windows-Toasts",
+          "fingerprint": "7a0cdec743d5d3b6",
+          "line": 1,
+          "rule_id": "LICENSE_UNKNOWN",
+          "severity": "LOW"
+        }
+      ],
+      "name": "licenses",
+      "status": "PASSED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 1
+      },
+      "detail": "All 1 finding(s) accepted",
+      "findings": [
+        {
+          "accepted": true,
+          "accepted_reason": "Development environment ruff 0.17.3 is backward-compatible with locked 0.17.0 pin.",
+          "description": "Package ruff installed 0.17.3 != pinned 0.17.0",
+          "file": "tech-lock.json",
+          "fingerprint": "c8b47c1fa28914e3",
+          "line": 1,
+          "rule_id": "LOCK_VERSION_MISMATCH",
+          "severity": "MEDIUM"
+        }
+      ],
+      "name": "lock-compare",
+      "status": "ACCEPTED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 1
+      },
+      "detail": "mypy missing",
+      "findings": [
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "mypy not found on PATH",
+          "file": "",
+          "fingerprint": "8fc8df7a1a161e68",
+          "line": 1,
+          "rule_id": "TOOL_MISSING",
+          "severity": "MEDIUM"
+        }
+      ],
+      "name": "mypy",
+      "status": "SKIPPED_DEGRADED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 0
+      },
+      "detail": "npm audit completed",
+      "findings": [],
+      "name": "npm-audit",
+      "status": "PASSED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 1
+      },
+      "detail": "pip-audit missing",
+      "findings": [
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "pip-audit not found on PATH",
+          "file": "",
+          "fingerprint": "ed87d91f06c7f822",
+          "line": 1,
+          "rule_id": "TOOL_MISSING",
+          "severity": "MEDIUM"
+        }
+      ],
+      "name": "pip-audit",
+      "status": "SKIPPED_DEGRADED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 0
+      },
+      "detail": "ruff completed",
+      "findings": [],
+      "name": "ruff",
+      "status": "PASSED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 0
+      },
+      "detail": "sbom validation completed",
+      "findings": [],
+      "name": "sbom",
+      "status": "PASSED"
+    },
+    {
+      "counts_by_severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "LOW": 0,
+        "MEDIUM": 1
+      },
+      "detail": "semgrep missing",
+      "findings": [
+        {
+          "accepted": false,
+          "accepted_reason": null,
+          "description": "semgrep not found on PATH",
+          "file": "",
+          "fingerprint": "36b160db8bbe7b2c",
+          "line": 1,
+          "rule_id": "TOOL_MISSING",
+          "severity": "MEDIUM"
+        }
+      ],
+      "name": "semgrep",
+      "status": "SKIPPED_DEGRADED"
+    }
+  ],
+  "schema": 1
+}

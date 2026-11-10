@@ -676,18 +676,18 @@ note = ""
 [[requirement]]
 id = "S21"
 title = "21. Cost and quota governance"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.4"
+status = "OK"
+implemented_in = ["backend/app/core/orchestrator.py", "backend/app/llm/router.py"]
+tests = ["backend/tests/audit/test_fsm_and_races.py"]
+note = ""
 
 [[requirement]]
 id = "S22"
 title = "22. Reliability and recovery"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.3"
+status = "OK"
+implemented_in = ["backend/app/core/orchestrator.py", "backend/app/pipeline/verifier.py"]
+tests = ["backend/tests/audit/test_chaos.py", "backend/tests/audit/test_performance.py"]
+note = ""
 
 [[requirement]]
 id = "S23"
@@ -756,111 +756,111 @@ note = ""
 [[requirement]]
 id = "T1"
 title = "**T1 Prompt injection** (diffs, logs, web pages, comments, research pages, graph content)"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/llm/prompts.py", "backend/app/pipeline/verifier.py"]
+tests = ["backend/tests/security/test_input_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T2"
 title = "**T2 Reward hacking**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/pipeline/gates/g0_anticheat.py", "backend/app/pipeline/stubs.py"]
+tests = ["backend/tests/security/test_worker_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T3"
 title = "**T3 Secret leakage**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/core/redactor.py", "backend/app/api/vault.py"]
+tests = ["backend/tests/security/test_web_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T4"
 title = "**T4 Local web attacks**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/core/middleware.py", "backend/app/core/auth.py"]
+tests = ["backend/tests/security/test_web_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T5"
 title = "**T5 Memory poisoning**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/memory/brain_store.py", "backend/app/memory/actor.py"]
+tests = ["backend/tests/security/test_data_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T6"
 title = "**T6 Supply chain**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/techintel/quarantine.py", "backend/app/pipeline/gates/g5_sca.py"]
+tests = ["backend/tests/security/test_supply_chain.py"]
+note = ""
 
 [[requirement]]
 id = "T7"
 title = "**T7 Runaway cost/loops**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/core/orchestrator.py", "backend/app/llm/router.py"]
+tests = ["backend/tests/audit/test_fsm_and_races.py"]
+note = ""
 
 [[requirement]]
 id = "T8"
 title = "**T8 Destructive Worker actions**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/workers/generic_cli.py", "backend/app/git/repo.py"]
+tests = ["backend/tests/security/test_worker_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T9"
 title = "**T9 Path traversal / command injection**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/core/paths.py", "backend/app/core/safe_exec.py"]
+tests = ["backend/tests/security/test_input_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T10"
 title = "**T10 SSRF via custom endpoints / research fetcher**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/techintel/research.py", "backend/app/llm/providers/openai_compat.py"]
+tests = ["backend/tests/security/test_data_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T11"
 title = "**T11 History tampering**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/core/event_log.py"]
+tests = ["backend/tests/security/test_data_attacks.py"]
+note = ""
 
 [[requirement]]
 id = "T12"
 title = "**T12 Code Map poisoning / tool supply chain**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/codemap/blast_radius.py", "backend/app/codemap/graphify_provider.py"]
+tests = ["backend/tests/audit/test_chaos.py"]
+note = ""
 
 [[requirement]]
 id = "T13"
 title = "**T13 Hallucinated facts about the world**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/techintel/tech_lock.py", "backend/app/techintel/resolver.py"]
+tests = ["backend/tests/security/test_supply_chain.py"]
+note = ""
 
 [[requirement]]
 id = "T14"
 title = "**T14 Malicious install scripts / native builds**"
-status = "PARTIAL"
-implemented_in = []
-tests = []
-note = "proof pending M13.2"
+status = "OK"
+implemented_in = ["backend/app/techintel/quarantine.py", "backend/app/core/winapi.py"]
+tests = ["backend/tests/security/test_supply_chain.py"]
+note = ""

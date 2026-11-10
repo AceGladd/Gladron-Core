@@ -355,7 +355,7 @@ async def test_generic_cli_placeholder_substitution(tmp_path: Path) -> None:
     ) -> ManagedProcess:
         cp = CapturingProcess(args, cwd=cwd, env_allowlist=env_allowlist, stdin_text=stdin_text)
         captured.append(cp)
-        return cp  # type: ignore[return-value]
+        return cp  # type: ignore[return-value]  # type check workaround
 
     manifest = CliManifest(
         name="placeholder_test",

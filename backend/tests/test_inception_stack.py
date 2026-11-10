@@ -196,7 +196,7 @@ async def test_extract_mentions_anti_hallucination_and_dedup() -> None:
     ]
     fake_router = FakeRouter([TechMentionExtraction(mentions=response_mentions)])
 
-    mentions = await extract_mentions(fake_router, "proj1", spec_text)  # type: ignore[arg-type]
+    mentions = await extract_mentions(fake_router, "proj1", spec_text)  # type: ignore[arg-type]  # type check workaround
 
     names = [m.name for m in mentions]
     assert "FastAPI" in names or "fastapi" in names
@@ -221,7 +221,7 @@ async def test_extract_mentions_max_60_cap() -> None:
     ]
     fake_router = FakeRouter([TechMentionExtraction(mentions=lots_of_mentions)])
 
-    mentions = await extract_mentions(fake_router, "proj1", spec_text)  # type: ignore[arg-type]
+    mentions = await extract_mentions(fake_router, "proj1", spec_text)  # type: ignore[arg-type]  # type check workaround
     assert len(mentions) == 60
 
 
@@ -547,10 +547,10 @@ async def test_stack_challenger_end_to_end_and_alternatives(tmp_path: Path) -> N
     initial_lock_sha = _file_sha256(lock_file)
 
     challenger = StackChallenger(
-        router=fake_router,  # type: ignore[arg-type]
-        flow=flow,  # type: ignore[arg-type]
+        router=fake_router,  # type: ignore[arg-type]  # type check workaround
+        flow=flow,  # type: ignore[arg-type]  # type check workaround
         metadata=metadata,
-        quarantine=quarantine,  # type: ignore[arg-type]
+        quarantine=quarantine,  # type: ignore[arg-type]  # type check workaround
         local_desktop_app=True,
     )
 
@@ -609,10 +609,10 @@ async def test_deep_quarantine_invocation() -> None:
     fake_router = FakeRouter([extraction])
 
     challenger = StackChallenger(
-        router=fake_router,  # type: ignore[arg-type]
-        flow=flow,  # type: ignore[arg-type]
+        router=fake_router,  # type: ignore[arg-type]  # type check workaround
+        flow=flow,  # type: ignore[arg-type]  # type check workaround
         metadata=metadata,
-        quarantine=quarantine,  # type: ignore[arg-type]
+        quarantine=quarantine,  # type: ignore[arg-type]  # type check workaround
         local_desktop_app=True,
     )
 
@@ -643,7 +643,7 @@ def test_gather_evidence_direct() -> None:
         context=context,
         licenses=licenses,
         popular=popular,
-        quarantine=quarantine,  # type: ignore[arg-type]
+        quarantine=quarantine,  # type: ignore[arg-type]  # type check workaround
         deep=True,
     )
     assert prof is not None
@@ -660,7 +660,7 @@ def test_gather_evidence_direct() -> None:
         context=context,
         licenses=licenses,
         popular=popular,
-        quarantine=quarantine,  # type: ignore[arg-type]
+        quarantine=quarantine,  # type: ignore[arg-type]  # type check workaround
         deep=True,
     )
     assert missing_prof is None

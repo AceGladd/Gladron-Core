@@ -112,7 +112,7 @@ def load_manifest(path: Path) -> CliManifest:
 
     timeout_raw = _get("timeout_s", 60.0)
     try:
-        timeout_s = float(timeout_raw)  # type: ignore[arg-type]
+        timeout_s = float(timeout_raw)  # type: ignore[arg-type]  # type check workaround
     except (TypeError, ValueError) as exc:
         raise ValidationFailure(f"invalid timeout_s: {timeout_raw!r}") from exc
 

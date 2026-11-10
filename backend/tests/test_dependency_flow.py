@@ -714,4 +714,4 @@ def test_validation_failure_on_invalid_inputs(
         flow.propose("proj-1", name="bad name with spaces!", ecosystem="pypi", purpose="test")
 
     with pytest.raises(ValidationFailure, match="Unsupported ecosystem"):
-        flow.propose("proj-1", name="valid-name", ecosystem="ruby", purpose="test")  # type: ignore[arg-type]
+        flow.propose("proj-1", name="valid-name", ecosystem="ruby", purpose="test")  # type: ignore[arg-type]  # type check workaround

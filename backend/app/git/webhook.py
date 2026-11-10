@@ -55,7 +55,7 @@ class ReplayCache:
                 return True
 
             if len(self._entries) >= self._max_entries:
-                oldest_key = min(self._entries, key=self._entries.get)  # type: ignore[arg-type]
+                oldest_key = min(self._entries, key=self._entries.get)  # type: ignore[arg-type]  # type check workaround
                 del self._entries[oldest_key]
 
             self._entries[key] = now

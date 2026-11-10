@@ -398,7 +398,7 @@ describe("Secondary Zustand Stores", () => {
         .mockResolvedValueOnce({ ok: true });
 
       const secretValue = "sk-super-secret-api-token-987654";
-      await store.putKey("llm.openai", secretValue);
+      await store.putKey("openai", secretValue);
 
       expect(putSpy).toHaveBeenCalledWith("llm.openai", {
         value: secretValue,

@@ -8,12 +8,15 @@ import {
   doctor as doctorApi,
   llm as llmApi,
   vault as vaultApi,
+  vaultKeyFor,
   workers as workersApi,
 } from "../api/endpoints";
 import type {
   BudgetStatus,
+  CatalogResponse,
   PrivacyConfig,
   ProbeResult,
+  ProjectUsageResponse,
   RouteEntry,
 } from "../api/types";
 
@@ -35,7 +38,10 @@ export interface VaultKeyEntry {
 export interface SettingsState {
   vaultKeys: VaultKeyEntry[];
   models: string[];
+  catalog: CatalogResponse | null;
   routes: Record<string, RouteEntry>;
+  routesByProject: Record<string, Record<string, RouteEntry>>;
+  usageByProject: Record<string, ProjectUsageResponse>;
   privacy: PrivacyConfig | null;
   budget: BudgetStatus | null;
   workersProbe: Record<string, ProbeResult> | null;
@@ -46,14 +52,17 @@ export interface SettingsState {
   error: Record<SettingsSlice, string | null>;
 
   loadVault: () => Promise<void>;
-  putKey: (name: string, value: string) => Promise<void>;
+  putKey: (provider: string, value: string) => Promise<void>;
   deleteKey: (name: string) => Promise<void>;
+  loadCatalog: () => Promise<void>;
+  syncModels: (provider?: string) => Promise<void>;
   loadModels: (provider?: string, tag?: string) => Promise<void>;
   loadRoutes: (projectId: string) => Promise<void>;
   saveRoutes: (
     projectId: string,
     routes: Record<string, RouteEntry>,
   ) => Promise<void>;
+  loadUsage: (projectId: string) => Promise<void>;
   loadPrivacy: (projectId: string) => Promise<void>;
   savePrivacy: (projectId: string, config: PrivacyConfig) => Promise<void>;
   loadBudget: (projectId: string) => Promise<void>;
@@ -91,7 +100,10 @@ const initialError: Record<SettingsSlice, string | null> = {
 export const useSettingsStore = create<SettingsState>((set) => ({
   vaultKeys: [],
   models: [],
+  catalog: null,
   routes: {},
+  routesByProject: {},
+  usageByProject: {},
   privacy: null,
   budget: null,
   workersProbe: null,
@@ -123,7 +135,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     }
   },
 
-  putKey: async (name: string, value: string): Promise<void> => {
+  putKey: async (provider: string, value: string): Promise<void> => {
+    const name = vaultKeyFor(provider);
     set((state) => ({
       loading: { ...state.loading, vault: true },
       error: { ...state.error, vault: null },
@@ -179,15 +192,69 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     }
   },
 
+  loadCatalog: async (): Promise<void> => {
+    set((state) => ({
+      loading: { ...state.loading, models: true },
+      error: { ...state.error, models: null },
+    }));
+    try {
+      const catalog = await llmApi.catalog();
+      set((state) => ({
+        catalog,
+        models: catalog.models.map((model) => model.id),
+        loading: { ...state.loading, models: false },
+      }));
+    } catch (err: unknown) {
+      set((state) => ({
+        loading: { ...state.loading, models: false },
+        error: {
+          ...state.error,
+          models: err instanceof Error ? err.message : "Failed to load models",
+        },
+      }));
+    }
+  },
+
+  syncModels: async (provider?: string): Promise<void> => {
+    set((state) => ({
+      loading: { ...state.loading, models: true },
+      error: { ...state.error, models: null },
+    }));
+    try {
+      await llmApi.refresh(provider ? { provider, force: true } : { force: true });
+      const catalog = await llmApi.catalog();
+      set((state) => ({
+        catalog,
+        models: catalog.models.map((model) => model.id),
+        loading: { ...state.loading, models: false },
+      }));
+    } catch (err: unknown) {
+      set((state) => ({
+        loading: { ...state.loading, models: false },
+        error: {
+          ...state.error,
+          models:
+            err instanceof Error ? err.message : "Failed to synchronize models",
+        },
+      }));
+    }
+  },
+
   loadModels: async (provider, tag): Promise<void> => {
     set((state) => ({
       loading: { ...state.loading, models: true },
       error: { ...state.error, models: null },
     }));
     try {
-      const models = await llmApi.models(provider, tag);
+      const catalog = await llmApi.catalog();
+      const filtered = catalog.models.filter(
+        (model) =>
+          (provider === undefined || model.provider === provider) &&
+          (tag === undefined || model.tags.includes(tag)),
+      );
       set((state) => ({
-        models,
+        catalog,
+        models: filtered.map((model) => model.id),
         loading: { ...state.loading, models: false },
       }));
     } catch (err: unknown) {
@@ -210,6 +277,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       const routes = await llmApi.routes(projectId);
       set((state) => ({
         routes,
+        routesByProject: { ...state.routesByProject, [projectId]: routes },
         loading: { ...state.loading, routes: false },
       }));
     } catch (err: unknown) {
@@ -232,6 +300,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       await llmApi.putRoutes(projectId, { routes });
       set((state) => ({
         routes,
+        routesByProject: { ...state.routesByProject, [projectId]: routes },
         loading: { ...state.loading, routes: false },
       }));
     } catch (err: unknown) {
@@ -240,6 +309,29 @@ export const useSettingsStore = create<SettingsState>((set) => ({
         error: {
           ...state.error,
           routes: err instanceof Error ? err.message : "Failed to save routes",
+        },
+      }));
+    }
+  },
+
+  loadUsage: async (projectId): Promise<void> => {
+    set((state) => ({
+      loading: { ...state.loading, budget: true },
+      error: { ...state.error, budget: null },
+    }));
+    try {
+      const usage = await llmApi.usage(projectId);
+      set((state) => ({
+        usageByProject: { ...state.usageByProject, [projectId]: usage },
+        loading: { ...state.loading, budget: false },
+      }));
+    } catch (err: unknown) {
+      set((state) => ({
+        loading: { ...state.loading, budget: false },
+        error: {
+          ...state.error,
+          budget:
+            err instanceof Error ? err.message : "Failed to load token usage",
         },
       }));
     }

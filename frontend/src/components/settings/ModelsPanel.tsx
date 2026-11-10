@@ -86,8 +86,8 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
   const [localError, setLocalError] = useState<string | null>(null);
   const [pendingRoutes, setPendingRoutes] = useState<RouteMap | null>(null);
 
-  const brands = catalog?.brands ?? [];
-  const models = catalog?.models ?? [];
+  const brands = Array.isArray(catalog?.brands) ? catalog.brands : [];
+  const models = Array.isArray(catalog?.models) ? catalog.models : [];
   const usage = usageByProject[projectId];
   const activeBrandId = selectedBrand ?? brands[0]?.id ?? "";
   const activeBrand = brands.find((brand) => brand.id === activeBrandId) ?? null;

@@ -26,8 +26,10 @@ if str(_BACKEND) not in sys.path:
 from fastapi import FastAPI  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
+from app.api.chats import build_chats_router  # noqa: E402
 from app.api.codemap import build_codemap_router  # noqa: E402
 from app.api.control import build_control_router  # noqa: E402
+from app.api.doctor import build_doctor_router  # noqa: E402
 from app.api.llm import build_llm_router  # noqa: E402
 from app.api.memory import build_memory_router  # noqa: E402
 from app.api.planning import build_planning_router  # noqa: E402
@@ -35,6 +37,7 @@ from app.api.techintel import build_techintel_router  # noqa: E402
 from app.api.vault import build_vault_router  # noqa: E402
 from app.api.verification import build_verification_router  # noqa: E402
 from app.api.workers import build_workers_router  # noqa: E402
+from app.api.workspace import build_workspace_router  # noqa: E402
 from app.core.auth import TokenAuth  # noqa: E402
 from app.core.config import Settings  # noqa: E402
 from app.core.event_log import EventBus  # noqa: E402
@@ -205,6 +208,23 @@ def build_full_app() -> FastAPI:
             map_manager=MagicMock(),
             session_factory=sf,
         ),
+        build_workspace_router(
+            token_auth=auth,
+            roots=MagicMock(),
+            session_factory=sf,
+            map_manager=MagicMock(),
+            brain_for=MagicMock(),
+        ),
+        build_chats_router(
+            token_auth=auth,
+            session_factory=sf,
+            router=MagicMock(),
+            brain_for=MagicMock(),
+        ),
+        build_doctor_router(
+            token_auth=auth,
+            run_doctor=MagicMock(),
+        ),
         build_llm_router(
             token_auth=auth,
             registry=MagicMock(),
@@ -219,6 +239,8 @@ def build_full_app() -> FastAPI:
             adrs=MagicMock(),
             context_builder=MagicMock(),
             session_factory=sf,
+            hooks=MagicMock(),
+            telemetry=MagicMock(),
         ),
         build_planning_router(
             token_auth=auth,

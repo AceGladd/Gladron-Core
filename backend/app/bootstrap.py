@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import hygiene
+from app.api.chats import build_chats_router
 from app.api.codemap import build_codemap_router
 from app.api.control import build_control_router
 from app.api.doctor import build_doctor_router
@@ -33,6 +34,7 @@ from app.api.techintel import build_techintel_router
 from app.api.vault import build_vault_router
 from app.api.verification import build_verification_router
 from app.api.workers import build_workers_router
+from app.api.workspace import build_workspace_router
 from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.freshness import MapManager
 from app.codemap.graphify_provider import GraphifyProvider, load_facts
@@ -64,6 +66,7 @@ from app.core.wiring import (
     RealPreflightPort,
     build_run_services,
 )
+from app.core.workspace import WorkspaceRoots
 from app.db.migrate import run_migrations
 from app.db.models_core import Project
 from app.db.session import make_engine, make_session_factory
@@ -977,7 +980,7 @@ def build_runtime(
 
     # (13) create_app with all routers
     token_auth = TokenAuth(overrides.token) if overrides.token is not None else TokenAuth()
-    allowed_roots = [Path(p) for p in settings.allowed_project_roots] or [dirs.projects, dirs.root]
+    workspace_roots = WorkspaceRoots(active_settings[0], data_dir=dirs.root)
 
     static_dist = overrides.frontend_dist or (repo_root / "frontend" / "dist")
 
@@ -986,7 +989,20 @@ def build_runtime(
             token_auth=token_auth,
             commander=commander,
             session_factory=session_factory,
-            allowed_project_roots=allowed_roots,
+            allowed_project_roots=workspace_roots,
+        ),
+        build_workspace_router(
+            token_auth=token_auth,
+            roots=workspace_roots,
+            session_factory=session_factory,
+            map_manager=map_manager,
+            brain_for=brain_for,
+        ),
+        build_chats_router(
+            token_auth=token_auth,
+            session_factory=session_factory,
+            router=llm_router,
+            brain_for=brain_for,
         ),
         build_codemap_router(
             token_auth=token_auth,

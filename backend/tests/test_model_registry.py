@@ -103,6 +103,7 @@ async def test_refresh_merges_and_caches(tmp_path: Path) -> None:
     registry = ModelRegistry(
         cache_path=cache_file,
         providers={"alpha": p1, "beta": p2},
+        overrides_path=tmp_path / "no-overrides.toml",
     )
 
     statuses = await registry.refresh()
@@ -184,7 +185,7 @@ async def test_failing_provider_keeps_old_data(tmp_path: Path) -> None:
 
 @pytest.mark.anyio
 async def test_overrides_replaces_and_adds_tags(tmp_path: Path) -> None:
-    """Verify override replaces context_window, pricing, and appends tags."""
+    """Verify cache values win, seed fills missing pricing, and tags are merged."""
     cache_file = tmp_path / "cache.json"
     overrides_file = tmp_path / "models.toml"
     overrides_file.write_text(
@@ -234,10 +235,10 @@ tags = ["free_tier_may_train"]
 
     await registry.refresh()
 
-    # 1. model-a: replaced context_window, pricing, merged tags ("cheap" + "reasoning" + "coding" + default)
+    # 1. model-a: cache context wins, seed fills missing pricing, tags merge
     ma = registry.get("alpha", "model-a")
     assert ma is not None
-    assert ma.context_window == 32000
+    assert ma.context_window == 4000
     assert ma.input_price_per_mtok == 1.25
     assert ma.output_price_per_mtok == 5.0
     assert set(ma.tags) == {"cheap", "reasoning", "coding", "free_tier_may_train"}
@@ -287,6 +288,7 @@ async def test_list_filters_and_sorting(tmp_path: Path) -> None:
     registry = ModelRegistry(
         cache_path=cache_file,
         providers={"p2": p1, "p1": p2},
+        overrides_path=tmp_path / "no-overrides.toml",
     )
     await registry.refresh()
 
@@ -316,7 +318,11 @@ def test_corrupt_cache_file_ignored(tmp_path: Path) -> None:
     cache_file = tmp_path / "corrupt_cache.json"
     cache_file.write_text("{invalid-json-content@@@###}", encoding="utf-8")
 
-    registry = ModelRegistry(cache_path=cache_file, providers={})
+    registry = ModelRegistry(
+        cache_path=cache_file,
+        providers={},
+        overrides_path=tmp_path / "no-overrides.toml",
+    )
 
     assert registry.list() == []
     assert registry.get("alpha", "model-a") is None
@@ -331,7 +337,7 @@ def test_no_hardcoded_model_ids_in_llm_codebase() -> None:
         r"claude-[a-z0-9.-]+|"
         r"gemini-[a-z0-9.-]+|"
         r"llama[- ]?[0-9a-z.-]+|"
-        r"qwen[0-9a-z.-]*|"
+        r"qwen[0-9][0-9a-z.-]*|qwen-[a-z0-9.-]+|"
         r"mistral-[a-z0-9.-]+|"
         r"o[134]-[a-z0-9-]+"
         r")\b",

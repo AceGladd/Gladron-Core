@@ -803,7 +803,7 @@ def test_hook_engine_coverage_support(tmp_path: Path) -> None:
     db_file = tmp_path / "test.db"
     assert current_revision(db_file) is None
     run_migrations(db_file)
-    assert current_revision(db_file) == "0001"
+    assert current_revision(db_file) == "0002"
     assert alembic_config(f"sqlite:///{db_file}") is not None
     engine = make_engine(db_file)
     factory = make_session_factory(engine)

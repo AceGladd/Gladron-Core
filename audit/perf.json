@@ -1,15 +1,15 @@
 {
   "log_stream": {
-    "elapsed_seconds": 2.169,
+    "elapsed_seconds": 2.122,
     "endpoint_clamped_limit": 500,
     "health_checks": 10,
-    "health_max_latency_ms": 15.37,
+    "health_max_latency_ms": 17.02,
     "peak_memory_mb": 2.77,
-    "throughput_events_per_sec": 46105.8,
+    "throughput_events_per_sec": 47117.3,
     "total_events": 100000
   },
   "savings_and_gates": {
-    "g2m_wall_time_s": 0.093,
+    "g2m_wall_time_s": 0.11,
     "g6r_wall_time_s": 0.001,
     "raw_tokens": 425,
     "skeleton_tokens": 271,
@@ -20,12 +20,12 @@
     "brain_bytes_per_attempt": 0.2,
     "db_bytes_per_attempt": 0.0,
     "handles_delta": 0,
-    "handles_end": 290,
-    "handles_start": 290,
+    "handles_end": 303,
+    "handles_start": 303,
     "modules": 5,
-    "rss_end_mb": 223.8,
+    "rss_end_mb": 234.62,
     "rss_growth_pct": 0.0,
-    "rss_start_mb": 223.8,
+    "rss_start_mb": 234.62,
     "tasks_delta": 0,
     "tasks_end": 0,
     "tasks_start": 0

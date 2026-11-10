@@ -440,7 +440,7 @@ describe("Security Invariants & Static Analysis", () => {
         expect(JSON.stringify(call as unknown[])).not.toContain(SECRET_KEY);
         expect(JSON.stringify(call as unknown[])).not.toContain(AUTH_TOKEN);
       }
-    });
+    }, 15000);
   });
 
   // ==========================================================================

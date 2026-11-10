@@ -93,8 +93,8 @@ def test_build_app_creates_tables_and_token(tmp_path: Path) -> None:
             tables = set(conn.dialect.get_table_names(conn))
             expected = set(Base.metadata.tables.keys()) | {"alembic_version"}
             assert tables == expected
-            assert len(tables) == 19
-            assert len(Base.metadata.tables) == 18
+            assert len(tables) == 20
+            assert len(Base.metadata.tables) == 19
     finally:
         engine.dispose()
 
@@ -399,7 +399,7 @@ def test_main_coverage_support(tmp_path: Path) -> None:
     db_file = tmp_path / "test.db"
     assert current_revision(db_file) is None
     run_migrations(db_file)
-    assert current_revision(db_file) == "0001"
+    assert current_revision(db_file) == "0002"
     assert alembic_config(f"sqlite:///{db_file}") is not None
     engine = make_engine(db_file)
     factory = make_session_factory(engine)

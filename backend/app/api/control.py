@@ -7,6 +7,7 @@ fetching git diffs between module checkpoints, and querying the event ledger.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from pathlib import Path
@@ -26,6 +27,7 @@ from app.core.middleware import make_auth_dependency
 from app.core.paths import resolve_within
 from app.core.triage import Commander
 from app.core.types import FrozenModel
+from app.core.workspace import inspect_folder
 from app.db import models_core, models_ext
 from app.db.session import session_scope
 from app.git.repo import GitRepo
@@ -58,6 +60,18 @@ def _actor() -> UserActor:
     return UserActor(name="local-user", channel="api")
 
 
+def _onboarding_summary(project: models_core.Project) -> tuple[str, bool]:
+    """Read onboarding metadata from a project, tolerating legacy rows."""
+    raw = project.settings_json or {}
+    block = raw.get("onboarding")
+    if not isinstance(block, dict):
+        return ("ready", False)
+    status = block.get("status")
+    onboarding_status = status if isinstance(status, str) else "ready"
+    is_existing = block.get("is_existing_codebase") is True
+    return (onboarding_status, is_existing)
+
+
 class CreateProjectRequest(FrozenModel):
     name: str = Field(min_length=1, max_length=200)
     repo_path: str = Field(min_length=1)
@@ -70,6 +84,8 @@ class ProjectItemResponse(FrozenModel):
     repo_path: str
     base_branch: str
     created_at: str
+    onboarding_status: str = "ready"
+    is_existing_codebase: bool = False
 
 
 class FileDiff(FrozenModel):
@@ -164,23 +180,38 @@ def build_control_router(
             projects = session.scalars(
                 select(models_core.Project).order_by(models_core.Project.created_at.asc())
             ).all()
-            return [
-                ProjectItemResponse(
-                    id=p.id,
-                    name=p.name,
-                    repo_path=str(p.target_repo_path),
-                    base_branch=p.base_branch,
-                    created_at=to_iso_z(p.created_at),
+            items: list[ProjectItemResponse] = []
+            for p in projects:
+                onboarding_status, is_existing = _onboarding_summary(p)
+                items.append(
+                    ProjectItemResponse(
+                        id=p.id,
+                        name=p.name,
+                        repo_path=str(p.target_repo_path),
+                        base_branch=p.base_branch,
+                        created_at=to_iso_z(p.created_at),
+                        onboarding_status=onboarding_status,
+                        is_existing_codebase=is_existing,
+                    )
                 )
-                for p in projects
-            ]
+            return items
 
     @router.post("/api/projects", response_model=ProjectItemResponse)
     async def create_project(body: CreateProjectRequest) -> ProjectItemResponse:
         resolved = resolve_within(body.repo_path, allowed_project_roots, must_exist=False)
-        resolved.mkdir(parents=True, exist_ok=True)
-        brain_dir = resolved / ".gladron_brain"
-        brain_dir.mkdir(parents=True, exist_ok=True)
+        inspection = await asyncio.to_thread(inspect_folder, resolved)
+        existing_codebase = not inspection.is_empty
+        onboarding_status = "pending_approval" if existing_codebase else "ready"
+
+        if not existing_codebase:
+            resolved.mkdir(parents=True, exist_ok=True)
+            brain_dir = resolved / ".gladron_brain"
+            brain_dir.mkdir(parents=True, exist_ok=True)
+
+        onboarding: dict[str, object] = {
+            "status": onboarding_status,
+            "is_existing_codebase": existing_codebase,
+        }
 
         pid = new_id()
         with session_scope(session_factory) as session:
@@ -192,8 +223,10 @@ def build_control_router(
                 run_state=RunState.IDLE,
                 run_version=1,
                 auto_pilot=False,
+                settings_json={"onboarding": onboarding},
             )
             session.add(proj)
+            session.flush()
 
             if hasattr(commander, "_services") and hasattr(commander._services, "event_log"):
                 record = emit(
@@ -217,6 +250,8 @@ def build_control_router(
                 repo_path=str(proj.target_repo_path),
                 base_branch=proj.base_branch,
                 created_at=to_iso_z(proj.created_at),
+                onboarding_status=onboarding_status,
+                is_existing_codebase=existing_codebase,
             )
 
     @router.get("/api/projects/{pid}/modules/{mid}/diff", response_model=ModuleDiffResponse)

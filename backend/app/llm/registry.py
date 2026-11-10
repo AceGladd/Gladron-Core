@@ -7,11 +7,12 @@ import time
 import tomllib
 import uuid
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
 from app.core.errors import ValidationFailure
-from app.llm.types import ModelInfo, ProviderClient
+from app.llm.types import LLMAuthError, ModelInfo, ProviderClient
 
 KNOWN_TAGS: Final[frozenset[str]] = frozenset({
     "reasoning",
@@ -22,11 +23,20 @@ KNOWN_TAGS: Final[frozenset[str]] = frozenset({
     "free_tier_may_train",
 })
 
+DEFAULT_OVERRIDES_PATH: Final[Path] = Path(__file__).resolve().parent / "models.toml"
 
-def load_overrides(path: Path) -> tuple[list[ModelInfo], dict[str, list[str]]]:
-    """Load model overrides and provider default tags from a TOML configuration file."""
+_SEED_META_STORE: dict[Path, dict[tuple[str, str], dict[str, str | None]]] = {}
+
+
+def _parse_overrides_file(
+    path: Path,
+) -> tuple[
+    list[ModelInfo],
+    dict[str, list[str]],
+    dict[tuple[str, str], dict[str, str | None]],
+]:
     if not path.is_file():
-        return [], {}
+        return [], {}, {}
 
     try:
         content = path.read_text(encoding="utf-8")
@@ -38,6 +48,7 @@ def load_overrides(path: Path) -> tuple[list[ModelInfo], dict[str, list[str]]]:
         raise ValidationFailure(f"Invalid TOML root in {path}: expected table")
 
     models: list[ModelInfo] = []
+    meta_map: dict[tuple[str, str], dict[str, str | None]] = {}
     models_raw = data.get("model", [])
     if isinstance(models_raw, list):
         for entry in models_raw:
@@ -50,9 +61,14 @@ def load_overrides(path: Path) -> tuple[list[ModelInfo], dict[str, list[str]]]:
             if not isinstance(mid, str) or not mid.strip():
                 raise ValidationFailure(f"Model override entry missing id in {path}")
 
+            prov_clean = prov.strip()
+            mid_clean = mid.strip()
+
             tags_raw = entry.get("tags", [])
             if not isinstance(tags_raw, list):
-                raise ValidationFailure(f"tags must be a list in model override {prov}/{mid}")
+                raise ValidationFailure(
+                    f"tags must be a list in model override {prov_clean}/{mid_clean}"
+                )
 
             tags: list[str] = []
             for t in tags_raw:
@@ -70,10 +86,28 @@ def load_overrides(path: Path) -> tuple[list[ModelInfo], dict[str, list[str]]]:
             out_p = entry.get("output_price_per_mtok")
             output_price = float(out_p) if isinstance(out_p, (int, float)) else None
 
+            src_raw = entry.get("source")
+            if src_raw is not None and not isinstance(src_raw, str):
+                raise ValidationFailure(
+                    f"source must be a string in model override {prov_clean}/{mid_clean}"
+                )
+            ver_raw = entry.get("verified_at")
+            if ver_raw is not None and not isinstance(ver_raw, str):
+                raise ValidationFailure(
+                    f"verified_at must be a string in model override {prov_clean}/{mid_clean}"
+                )
+
+            meta_map[(prov_clean, mid_clean)] = {
+                "source": src_raw.strip() if isinstance(src_raw, str) and src_raw.strip() else None,
+                "verified_at": (
+                    ver_raw.strip() if isinstance(ver_raw, str) and ver_raw.strip() else None
+                ),
+            }
+
             models.append(
                 ModelInfo(
-                    id=mid.strip(),
-                    provider=prov.strip(),
+                    id=mid_clean,
+                    provider=prov_clean,
                     context_window=context_window,
                     input_price_per_mtok=input_price,
                     output_price_per_mtok=output_price,
@@ -98,11 +132,59 @@ def load_overrides(path: Path) -> tuple[list[ModelInfo], dict[str, list[str]]]:
                     p_tags.append(t)
             provider_defaults[prov_name.strip()] = p_tags
 
+    _SEED_META_STORE[path.resolve()] = meta_map
+    return models, provider_defaults, meta_map
+
+
+def load_overrides(path: Path) -> tuple[list[ModelInfo], dict[str, list[str]]]:
+    """Load model overrides and provider default tags from a TOML configuration file."""
+    models, provider_defaults, _ = _parse_overrides_file(path)
     return models, provider_defaults
 
 
+def seed_metadata(
+    path: Path | None = None,
+) -> dict[tuple[str, str], dict[str, str | None]]:
+    """Return a side map of (provider, id) -> {'source': ..., 'verified_at': ...} for seed entries."""
+    target = (path if path is not None else DEFAULT_OVERRIDES_PATH).resolve()
+    if target not in _SEED_META_STORE:
+        _parse_overrides_file(target)
+    return dict(_SEED_META_STORE.get(target, {}))
+
+
+def _stat_mtime_ns(path: Path | None) -> int | None:
+    if path is None:
+        return None
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _is_no_key_error(exc: Exception, client: ProviderClient) -> bool:
+    if isinstance(exc, LLMAuthError) and "no api key" in str(exc).lower():
+        return True
+    keyless = getattr(client, "keyless", False)
+    key_getter = getattr(client, "key_getter", None)
+    if not keyless and callable(key_getter):
+        try:
+            if key_getter() is None:
+                return True
+        except Exception as getter_exc:
+            _ignored = getter_exc
+    base_url = str(getattr(client, "base_url", ""))
+    return bool(
+        keyless and any(h in base_url for h in ("localhost", "127.0.0.1", "::1"))
+    )
+
+
 class ModelRegistry:
-    """Discovers, caches, and indexes supported LLM models with pricing and tags."""
+    """Discovers, caches, and indexes supported LLM models with pricing and tags.
+
+    When ``overrides_path`` is ``None`` (the default), the packaged seed catalog
+    at ``app/llm/models.toml`` is used so the composition root always has a
+    populated catalog even before any live provider refresh.
+    """
 
     def __init__(
         self,
@@ -115,19 +197,35 @@ class ModelRegistry:
     ) -> None:
         self.cache_path = cache_path
         self.providers = dict(providers)
-        self.overrides_path = overrides_path
+        self.overrides_path: Path = (
+            overrides_path if overrides_path is not None else DEFAULT_OVERRIDES_PATH
+        )
         self.ttl_s = ttl_s
         self.clock = clock
 
-    def _load_cache(self) -> tuple[dict[str, float], list[ModelInfo]]:
-        """Read cached model metadata and fetch timestamps from disk safely."""
+        self._memo_key: tuple[int | None, int | None] | None = None
+        self._memo_models: list[ModelInfo] | None = None
+        self._memo_by_key: dict[tuple[str, str], ModelInfo] = {}
+        self._memo_fetched_at: dict[str, float] = {}
+        self._memo_statuses: dict[str, str] = {}
+        self._memo_seed_meta: dict[tuple[str, str], dict[str, str | None]] = {}
+
+    def _invalidate_memo(self) -> None:
+        self._memo_key = None
+        self._memo_models = None
+        self._memo_by_key = {}
+
+    def _load_cache_full(
+        self,
+    ) -> tuple[dict[str, float], dict[str, str], list[ModelInfo]]:
+        """Read cached model metadata, statuses, and fetch timestamps from disk safely."""
         if not self.cache_path.is_file():
-            return {}, []
+            return {}, {}, []
         try:
             content = self.cache_path.read_text(encoding="utf-8")
             raw = json.loads(content)
             if not isinstance(raw, dict):
-                return {}, []
+                return {}, {}, []
 
             fetched_at_raw = raw.get("fetched_at", {})
             fetched_at: dict[str, float] = {}
@@ -135,6 +233,17 @@ class ModelRegistry:
                 for k, v in fetched_at_raw.items():
                     if isinstance(k, str) and isinstance(v, (int, float)):
                         fetched_at[k] = float(v)
+
+            statuses_raw = raw.get("statuses", {})
+            statuses: dict[str, str] = (
+                {
+                    k: v
+                    for k, v in statuses_raw.items()
+                    if isinstance(k, str) and isinstance(v, str)
+                }
+                if isinstance(statuses_raw, dict)
+                else {}
+            )
 
             models_raw = raw.get("models", [])
             models: list[ModelInfo] = []
@@ -146,17 +255,29 @@ class ModelRegistry:
                         except Exception as exc:
                             _err = exc
                             continue
-            return fetched_at, models
+            return fetched_at, statuses, models
         except Exception:
-            return {}, []
+            return {}, {}, []
+
+    def _load_cache(self) -> tuple[dict[str, float], list[ModelInfo]]:
+        """Read cached model metadata and fetch timestamps from disk safely."""
+        fetched_at, _, models = self._load_cache_full()
+        return fetched_at, models
 
     def _write_cache_atomic(
-        self, fetched_at: dict[str, float], models: list[ModelInfo]
+        self,
+        fetched_at: dict[str, float],
+        models: list[ModelInfo],
+        statuses: Mapping[str, str] | None = None,
     ) -> None:
-        """Atomically persist cache dictionary as JSON."""
+        """Atomically persist cache dictionary as JSON and invalidate memoized view."""
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        existing_statuses = dict(self._memo_statuses)
+        if statuses is not None:
+            existing_statuses.update(statuses)
+        payload: dict[str, object] = {
             "fetched_at": fetched_at,
+            "statuses": existing_statuses,
             "models": [m.model_dump() for m in models],
         }
         content = json.dumps(payload, indent=2)
@@ -164,14 +285,112 @@ class ModelRegistry:
         tmp_path = self.cache_path.parent / tmp_name
         tmp_path.write_text(content, encoding="utf-8")
         tmp_path.replace(self.cache_path)
+        self._invalidate_memo()
+
+    def _merge_seed_and_cache(
+        self,
+        seed_models: list[ModelInfo],
+        provider_default_tags: Mapping[str, list[str]],
+        cached_models: list[ModelInfo],
+    ) -> list[ModelInfo]:
+        """Merge seed (overrides) and cache models keyed by (provider, id).
+
+        Cache entries win for existence and take precedence when present, while
+        seed fills missing price, context_window, and tags.
+        """
+        merged_map: dict[tuple[str, str], ModelInfo] = {}
+        for m in cached_models:
+            merged_map[(m.provider, m.id)] = m
+
+        for ov in seed_models:
+            key = (ov.provider, ov.id)
+            if key in merged_map:
+                base_m = merged_map[key]
+                new_cw = (
+                    base_m.context_window
+                    if base_m.context_window is not None
+                    else ov.context_window
+                )
+                new_in_price = (
+                    base_m.input_price_per_mtok
+                    if base_m.input_price_per_mtok is not None
+                    else ov.input_price_per_mtok
+                )
+                new_out_price = (
+                    base_m.output_price_per_mtok
+                    if base_m.output_price_per_mtok is not None
+                    else ov.output_price_per_mtok
+                )
+                combined_tags: list[str] = list(base_m.tags)
+                for t in ov.tags:
+                    if t not in combined_tags:
+                        combined_tags.append(t)
+
+                merged_map[key] = ModelInfo(
+                    id=base_m.id,
+                    provider=base_m.provider,
+                    context_window=new_cw,
+                    input_price_per_mtok=new_in_price,
+                    output_price_per_mtok=new_out_price,
+                    tags=combined_tags,
+                )
+            else:
+                merged_map[key] = ov
+
+        for (prov_name, _mid), m in list(merged_map.items()):
+            defaults = provider_default_tags.get(prov_name)
+            if defaults:
+                updated_tags = list(m.tags)
+                for dt in defaults:
+                    if dt not in updated_tags:
+                        updated_tags.append(dt)
+                merged_map[(prov_name, _mid)] = m.model_copy(
+                    update={"tags": updated_tags}
+                )
+
+        return sorted(
+            merged_map.values(), key=lambda item: (item.provider, item.id)
+        )
+
+    def _ensure_merged(self) -> list[ModelInfo]:
+        current_key = (
+            _stat_mtime_ns(self.cache_path),
+            _stat_mtime_ns(self.overrides_path),
+        )
+        if self._memo_models is not None and self._memo_key == current_key:
+            return self._memo_models
+
+        fetched_at, statuses, cached_models = self._load_cache_full()
+        seed_models: list[ModelInfo] = []
+        provider_default_tags: dict[str, list[str]] = {}
+        seed_meta: dict[tuple[str, str], dict[str, str | None]] = {}
+        if self.overrides_path is not None:
+            seed_models, provider_default_tags, seed_meta = _parse_overrides_file(
+                self.overrides_path
+            )
+
+        merged = self._merge_seed_and_cache(
+            seed_models, provider_default_tags, cached_models
+        )
+        self._memo_key = current_key
+        self._memo_models = merged
+        self._memo_by_key = {(m.provider, m.id): m for m in merged}
+        self._memo_fetched_at = fetched_at
+        self._memo_statuses = statuses
+        self._memo_seed_meta = seed_meta
+        return merged
+
+    def seed_metadata(self) -> dict[tuple[str, str], dict[str, str | None]]:
+        """Return seed source and verified_at metadata for this registry's overrides_path."""
+        self._ensure_merged()
+        return dict(self._memo_seed_meta)
 
     async def refresh(
         self, provider: str | None = None, *, force: bool = False
     ) -> dict[str, str]:
         """Query providers for model catalogs and update the on-disk cache."""
-        fetched_at, cached_models = self._load_cache()
+        fetched_at, persisted_statuses, cached_models = self._load_cache_full()
 
-        # Group current cached models by provider
         models_by_provider: dict[str, list[ModelInfo]] = {}
         for m in cached_models:
             models_by_provider.setdefault(m.provider, []).append(m)
@@ -193,102 +412,90 @@ class ModelRegistry:
                 statuses[prov_name] = "cached"
                 continue
 
+            keyless = getattr(client, "keyless", False)
+            key_getter = getattr(client, "key_getter", None)
+            if not keyless and callable(key_getter) and key_getter() is None:
+                statuses[prov_name] = "no_key"
+                continue
+
             try:
                 fetched_models = await client.list_models()
                 models_by_provider[prov_name] = fetched_models
                 fetched_at[prov_name] = now
                 statuses[prov_name] = "ok"
             except Exception as exc:
-                statuses[prov_name] = f"error: {exc.__class__.__name__}"
-                # Keep previous cached models for this provider
+                if _is_no_key_error(exc, client):
+                    statuses[prov_name] = "no_key"
+                else:
+                    statuses[prov_name] = f"error: {exc.__class__.__name__}"
 
-        # Merge base models with overrides
         override_models: list[ModelInfo] = []
         provider_default_tags: dict[str, list[str]] = {}
         if self.overrides_path is not None:
             override_models, provider_default_tags = load_overrides(self.overrides_path)
 
-        # Base models from API (or previous cache)
-        merged_map: dict[tuple[str, str], ModelInfo] = {}
-        for p_models in models_by_provider.values():
-            for m in p_models:
-                merged_map[(m.provider, m.id)] = m
-
-        # Apply overrides
-        for ov in override_models:
-            key = (ov.provider, ov.id)
-            if key in merged_map:
-                base_m = merged_map[key]
-                new_cw = (
-                    ov.context_window
-                    if ov.context_window is not None
-                    else base_m.context_window
-                )
-                new_in_price = (
-                    ov.input_price_per_mtok
-                    if ov.input_price_per_mtok is not None
-                    else base_m.input_price_per_mtok
-                )
-                new_out_price = (
-                    ov.output_price_per_mtok
-                    if ov.output_price_per_mtok is not None
-                    else base_m.output_price_per_mtok
-                )
-                # Combine tags preserving uniqueness and order
-                combined_tags: list[str] = list(base_m.tags)
-                for t in ov.tags:
-                    if t not in combined_tags:
-                        combined_tags.append(t)
-
-                merged_map[key] = ModelInfo(
-                    id=base_m.id,
-                    provider=base_m.provider,
-                    context_window=new_cw,
-                    input_price_per_mtok=new_in_price,
-                    output_price_per_mtok=new_out_price,
-                    tags=combined_tags,
-                )
-            else:
-                merged_map[key] = ov
-
-        # Apply provider default tags
-        for (prov_name, _mid), m in list(merged_map.items()):
-            defaults = provider_default_tags.get(prov_name)
-            if defaults:
-                updated_tags = list(m.tags)
-                for dt in defaults:
-                    if dt not in updated_tags:
-                        updated_tags.append(dt)
-                merged_map[(prov_name, _mid)] = m.model_copy(
-                    update={"tags": updated_tags}
-                )
-
-        # Sort by provider, id
-        final_models = sorted(
-            merged_map.values(), key=lambda item: (item.provider, item.id)
+        live_models: list[ModelInfo] = [
+            m for p_models in models_by_provider.values() for m in p_models
+        ]
+        final_models = self._merge_seed_and_cache(
+            override_models, provider_default_tags, live_models
         )
 
-        self._write_cache_atomic(fetched_at, final_models)
+        all_statuses = dict(persisted_statuses)
+        all_statuses.update(statuses)
+        self._memo_statuses = all_statuses
+        self._write_cache_atomic(fetched_at, final_models, statuses=all_statuses)
         return statuses
+
+    def catalog_status(self) -> dict[str, dict[str, object]]:
+        """Return per-brand catalog status including model count, fetched_at, status, and live flag."""
+        models = self._ensure_merged()
+        counts: dict[str, int] = {}
+        for m in models:
+            counts[m.provider] = counts.get(m.provider, 0) + 1
+
+        all_brands: list[str] = list(self.providers.keys())
+        for prov in sorted(counts.keys()):
+            if prov not in all_brands:
+                all_brands.append(prov)
+
+        result: dict[str, dict[str, object]] = {}
+        for brand in all_brands:
+            ts = self._memo_fetched_at.get(brand)
+            iso_ts: str | None = None
+            if ts is not None:
+                iso_ts = (
+                    datetime.fromtimestamp(ts, tz=UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                )
+            st = self._memo_statuses.get(brand)
+            if st is None:
+                st = "cached" if ts is not None else "seed"
+            live = ts is not None and st in ("ok", "cached")
+            result[brand] = {
+                "models": counts.get(brand, 0),
+                "fetched_at": iso_ts,
+                "status": st,
+                "live": live,
+            }
+        return result
 
     def list(
         self, *, provider: str | None = None, tag: str | None = None
     ) -> list[ModelInfo]:
-        """List cached models, optionally filtered by provider and tag, sorted by (provider, id)."""
-        _, models = self._load_cache()
+        """List merged (seed and cache) models, optionally filtered by provider and tag."""
+        models = self._ensure_merged()
         if provider is not None:
             models = [m for m in models if m.provider == provider]
         if tag is not None:
             models = [m for m in models if tag in m.tags]
-        return sorted(models, key=lambda m: (m.provider, m.id))
+        return list(models)
 
     def get(self, provider: str, model_id: str) -> ModelInfo | None:
-        """Retrieve a specific cached model by provider and id."""
-        _, models = self._load_cache()
-        for m in models:
-            if m.provider == provider and m.id == model_id:
-                return m
-        return None
+        """Retrieve a specific model from the merged (seed and cache) catalog."""
+        self._ensure_merged()
+        return self._memo_by_key.get((provider, model_id))
 
     def has_tag(self, provider: str, model_id: str, tag: str) -> bool:
         """Check if a specific model has the given tag."""
@@ -308,8 +515,8 @@ class ModelRegistry:
 
     def age_s(self, provider: str) -> float | None:
         """Return seconds since the provider catalog was last fetched, or None if never fetched."""
-        fetched_at, _ = self._load_cache()
-        ts = fetched_at.get(provider)
+        self._ensure_merged()
+        ts = self._memo_fetched_at.get(provider)
         if ts is None:
             return None
         return max(0.0, self.clock() - ts)

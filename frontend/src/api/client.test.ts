@@ -622,4 +622,183 @@ describe("API Client & Types", () => {
       }
     });
   });
+
+  describe("M14 Endpoint Bindings", () => {
+    interface RecordedCall {
+      method: string;
+      path: string;
+      body: unknown;
+    }
+
+    function stubRecordingFetch(
+      responseBody: unknown = {},
+      status = 200,
+    ): RecordedCall[] {
+      const calls: RecordedCall[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string | URL | Request, init?: RequestInit) => {
+          const rawUrl =
+            typeof url === "string"
+              ? url
+              : url instanceof URL
+                ? url.toString()
+                : url.url;
+          const rawBody = init?.body;
+          calls.push({
+            method: (init?.method ?? "GET").toUpperCase(),
+            path: rawUrl,
+            body:
+              typeof rawBody === "string"
+                ? (JSON.parse(rawBody) as unknown)
+                : (rawBody ?? null),
+          });
+          return Promise.resolve(
+            new Response(JSON.stringify(responseBody), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }),
+      );
+      return calls;
+    }
+
+    it("hits exact methods and paths for brands, catalog, and usage", async () => {
+      const calls = stubRecordingFetch([]);
+
+      await endpoints.llm.brands();
+      await endpoints.llm.catalog();
+      await endpoints.llm.usage("p 1");
+
+      expect(calls).toEqual([
+        { method: "GET", path: "/api/llm/brands", body: null },
+        { method: "GET", path: "/api/llm/catalog", body: null },
+        { method: "GET", path: "/api/projects/p%201/llm/usage", body: null },
+      ]);
+    });
+
+    it("hits exact methods, paths, and bodies for workspace calls", async () => {
+      const calls = stubRecordingFetch({});
+
+      await endpoints.workspace.pickFolder();
+      await endpoints.workspace.inspect("C:\\work\\repo");
+      await endpoints.workspace.addRoot("C:\\work\\repo");
+
+      expect(calls).toEqual([
+        { method: "POST", path: "/api/workspace/pick-folder", body: null },
+        {
+          method: "POST",
+          path: "/api/workspace/inspect",
+          body: { path: "C:\\work\\repo" },
+        },
+        {
+          method: "POST",
+          path: "/api/workspace/roots",
+          body: { path: "C:\\work\\repo" },
+        },
+      ]);
+    });
+
+    it("hits exact methods, paths, and bodies for analysis calls", async () => {
+      const calls = stubRecordingFetch({});
+
+      await endpoints.analysis.get("p1");
+      await endpoints.analysis.approve("p1", {
+        init_git: true,
+        initial_commit: false,
+      });
+
+      expect(calls).toEqual([
+        { method: "GET", path: "/api/projects/p1/analysis", body: null },
+        {
+          method: "POST",
+          path: "/api/projects/p1/analysis/approve",
+          body: { init_git: true, initial_commit: false },
+        },
+      ]);
+    });
+
+    it("hits exact methods, paths, query strings, and bodies for chat calls", async () => {
+      const calls = stubRecordingFetch([]);
+
+      await endpoints.chats.list("p1");
+      await endpoints.chats.create("p1", { title: "Planning" });
+      await endpoints.chats.create("p1");
+      await endpoints.chats.rename("p1", "c1", "Renamed");
+      await endpoints.chats.remove("p1", "c1");
+      await endpoints.chats.messages("p1", "c1", { before: "m9", limit: 25 });
+      await endpoints.chats.messages("p1", "c1");
+      await endpoints.chats.send("p1", "c1", "hello");
+
+      expect(calls).toEqual([
+        { method: "GET", path: "/api/projects/p1/chats", body: null },
+        {
+          method: "POST",
+          path: "/api/projects/p1/chats",
+          body: { title: "Planning" },
+        },
+        { method: "POST", path: "/api/projects/p1/chats", body: null },
+        {
+          method: "PATCH",
+          path: "/api/projects/p1/chats/c1",
+          body: { title: "Renamed" },
+        },
+        { method: "DELETE", path: "/api/projects/p1/chats/c1", body: null },
+        {
+          method: "GET",
+          path: "/api/projects/p1/chats/c1/messages?before=m9&limit=25",
+          body: null,
+        },
+        {
+          method: "GET",
+          path: "/api/projects/p1/chats/c1/messages",
+          body: null,
+        },
+        {
+          method: "POST",
+          path: "/api/projects/p1/chats/c1/messages",
+          body: { content: "hello" },
+        },
+      ]);
+    });
+
+    it("always derives llm.<provider> vault keys for provider secrets", async () => {
+      const calls = stubRecordingFetch({});
+
+      for (const provider of ["anthropic", "openai", "deepseek", "ollama"]) {
+        expect(endpoints.vaultKeyFor(provider)).toBe(`llm.${provider}`);
+      }
+
+      await endpoints.vault.put(endpoints.vaultKeyFor("deepseek"), {
+        value: "sk-test-value",
+      });
+
+      expect(calls).toEqual([
+        {
+          method: "PUT",
+          path: "/api/vault/llm.deepseek",
+          body: { value: "sk-test-value" },
+        },
+      ]);
+    });
+
+    it("maps new endpoint errors to the typed ApiError", async () => {
+      stubRecordingFetch(
+        { error: { code: "VALIDATION_FAILURE", message: "folder path is empty" } },
+        400,
+      );
+
+      try {
+        await endpoints.workspace.inspect("");
+        expect.unreachable("should have thrown");
+      } catch (err: unknown) {
+        expect(err).toBeInstanceOf(ApiError);
+        const apiErr = err as ApiError;
+        expect(apiErr.status).toBe(400);
+        expect(apiErr.code).toBe("VALIDATION_FAILURE");
+        expect(apiErr.message).toBe("folder path is empty");
+      }
+    });
+  });
 });

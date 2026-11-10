@@ -9,8 +9,12 @@ import {
   isCommandResult,
   isPlanResponse,
   isRunStateResponse,
+  type AddRootResponse,
   type AdrDetail,
   type AdrDoc,
+  type AnalysisState,
+  type ApproveAnalysisRequest,
+  type ApproveAnalysisResponse,
   type ApproveProposalRequest,
   type ArrActionRequest,
   type ArrView,
@@ -18,15 +22,21 @@ import {
   type BrainFileResponse,
   type BrainTreeResponse,
   type BudgetStatus,
+  type CatalogResponse,
+  type ChatMessage,
+  type ChatSession,
   type CommandResult,
   type ContextResponse,
   type ContractTestGenRequest,
   type ContractTestsResponse,
   type CreateArrRequest,
+  type CreateChatRequest,
   type CreateProjectRequest,
   type CreateRuleRequest,
   type DecomposeResponse,
+  type DeleteChatResponse,
   type ExplainRequestBody,
+  type FolderInspection,
   type GateResultView,
   type HaltReportResponse,
   type InceptionAnswerRequest,
@@ -37,17 +47,20 @@ import {
   type ModuleDiffResponse,
   type ModulePatchRequest,
   type PathRequestBody,
+  type PickFolderResponse,
   type PlanModuleSummary,
   type PlanResponse,
   type PreviewPromptResponse,
   type PrivacyConfig,
   type ProbeResult,
   type ProjectItemResponse,
+  type ProjectUsageResponse,
   type ProposalKind,
   type ProposalStatus,
   type ProposalView,
   type ProposeArchiveRequest,
   type ProposeRequestBody,
+  type ProviderBrand,
   type PutPriorityRequest,
   type PutRoutesRequest,
   type PutSecretRequest,
@@ -60,6 +73,7 @@ import {
   type Rule,
   type RulesResponse,
   type RunStateResponse,
+  type SendMessageResponse,
   type SliceApplyRequest,
   type SliceApplyResponse,
   type SliceProposalResponse,
@@ -161,6 +175,123 @@ export const control = {
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/control/${encodeURIComponent(command)}`,
       { body, guard: isCommandResult },
+    );
+  },
+};
+
+// ============================================================================
+// Workspace Onboarding
+// ============================================================================
+
+export const workspace = {
+  // POST /api/workspace/pick-folder
+  async pickFolder(): Promise<PickFolderResponse> {
+    return request<PickFolderResponse>("POST", "/api/workspace/pick-folder");
+  },
+
+  // POST /api/workspace/inspect
+  async inspect(path: string): Promise<FolderInspection> {
+    return request<FolderInspection>("POST", "/api/workspace/inspect", {
+      body: { path },
+    });
+  },
+
+  // POST /api/workspace/roots
+  async addRoot(path: string): Promise<AddRootResponse> {
+    return request<AddRootResponse>("POST", "/api/workspace/roots", {
+      body: { path },
+    });
+  },
+};
+
+// ============================================================================
+// Project Analysis
+// ============================================================================
+
+export const analysis = {
+  // GET /api/projects/{pid}/analysis
+  async get(pid: string): Promise<AnalysisState> {
+    return request<AnalysisState>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/analysis`,
+    );
+  },
+
+  // POST /api/projects/{pid}/analysis/approve
+  async approve(
+    pid: string,
+    body: ApproveAnalysisRequest,
+  ): Promise<ApproveAnalysisResponse> {
+    return request<ApproveAnalysisResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/analysis/approve`,
+      { body },
+    );
+  },
+};
+
+// ============================================================================
+// Project Chats
+// ============================================================================
+
+export const chats = {
+  // GET /api/projects/{pid}/chats
+  async list(pid: string): Promise<ChatSession[]> {
+    return request<ChatSession[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/chats`,
+    );
+  },
+
+  // POST /api/projects/{pid}/chats
+  async create(pid: string, body?: CreateChatRequest): Promise<ChatSession> {
+    return request<ChatSession>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/chats`,
+      { body },
+    );
+  },
+
+  // PATCH /api/projects/{pid}/chats/{chat_id}
+  async rename(pid: string, chatId: string, title: string): Promise<ChatSession> {
+    return request<ChatSession>(
+      "PATCH",
+      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}`,
+      { body: { title } },
+    );
+  },
+
+  // DELETE /api/projects/{pid}/chats/{chat_id}
+  async remove(pid: string, chatId: string): Promise<DeleteChatResponse> {
+    return request<DeleteChatResponse>(
+      "DELETE",
+      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}`,
+    );
+  },
+
+  // GET /api/projects/{pid}/chats/{chat_id}/messages
+  async messages(
+    pid: string,
+    chatId: string,
+    opts?: { before?: string; limit?: number },
+  ): Promise<ChatMessage[]> {
+    return request<ChatMessage[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/messages`,
+      { query: { before: opts?.before, limit: opts?.limit } },
+    );
+  },
+
+  // POST /api/projects/{pid}/chats/{chat_id}/messages
+  async send(
+    pid: string,
+    chatId: string,
+    content: string,
+  ): Promise<SendMessageResponse> {
+    return request<SendMessageResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/messages`,
+      { body: { content } },
     );
   },
 };
@@ -601,6 +732,16 @@ export const techintel = {
 // ============================================================================
 
 export const llm = {
+  // GET /api/llm/brands
+  async brands(): Promise<ProviderBrand[]> {
+    return request<ProviderBrand[]>("GET", "/api/llm/brands");
+  },
+
+  // GET /api/llm/catalog
+  async catalog(): Promise<CatalogResponse> {
+    return request<CatalogResponse>("GET", "/api/llm/catalog");
+  },
+
   // GET /api/llm/models
   async models(provider?: string, tag?: string): Promise<string[]> {
     return request<string[]>("GET", "/api/llm/models", {
@@ -665,11 +806,23 @@ export const llm = {
       { guard: isBudgetStatus },
     );
   },
+
+  // GET /api/projects/{project_id}/llm/usage
+  async usage(pid: string): Promise<ProjectUsageResponse> {
+    return request<ProjectUsageResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/llm/usage`,
+    );
+  },
 };
 
 // ============================================================================
 // Vault
 // ============================================================================
+
+export function vaultKeyFor(provider: string): string {
+  return `llm.${provider}`;
+}
 
 export const vault = {
   // GET /api/vault

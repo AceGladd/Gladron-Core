@@ -32,13 +32,17 @@ export function parse<T>(value: unknown, guard: (v: unknown) => v is T, what: st
 // Core Schemas from docs/openapi.json
 // ============================================================================
 
-export interface ProjectItemResponse {
+export interface ProjectItem {
   id: string;
   name: string;
   repo_path: string;
   base_branch: string;
   created_at: string;
+  onboarding_status?: string;
+  is_existing_codebase?: boolean;
 }
+
+export type ProjectItemResponse = ProjectItem;
 
 export interface CreateProjectRequest {
   name: string;
@@ -320,6 +324,8 @@ export interface RouteEntry {
   provider: string;
   model: string;
   custom?: boolean;
+  fallback_provider?: string | null;
+  fallback_model?: string | null;
 }
 
 export interface PutRoutesRequest {
@@ -332,6 +338,141 @@ export interface PutSecretRequest {
 
 export interface PutPriorityRequest {
   priority: string[];
+}
+
+export interface ProviderBrand {
+  id: string;
+  label: string;
+  keyless: boolean;
+  local: boolean;
+  key_set: boolean;
+  models: number;
+  status: string;
+  fetched_at: string | null;
+}
+
+export interface CatalogModel {
+  id: string;
+  provider: string;
+  context_window: number | null;
+  input_price_per_mtok: number | null;
+  output_price_per_mtok: number | null;
+  tags: string[];
+}
+
+export interface CatalogResponse {
+  brands: ProviderBrand[];
+  models: CatalogModel[];
+}
+
+export interface ModelUsageRow {
+  provider: string;
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  calls: number;
+  cost_usd: number;
+  last_used_at: string | null;
+}
+
+export interface UsageTotals {
+  tokens_in: number;
+  tokens_out: number;
+  calls: number;
+  cost_usd: number;
+}
+
+export interface ProjectUsageResponse {
+  by_model: ModelUsageRow[];
+  items: ModelUsageRow[];
+  totals: UsageTotals;
+  spent_today_usd: number;
+  daily_budget_usd: number | null;
+}
+
+export interface FolderInspection {
+  exists: boolean;
+  is_empty: boolean;
+  file_count: number;
+  truncated: boolean;
+  has_git: boolean;
+  languages: Record<string, number>;
+  manifests: string[];
+  size_bytes: number;
+  requires_approval: boolean;
+}
+
+export interface PickFolderResponse {
+  cancelled: boolean;
+  path: string | null;
+}
+
+export interface AddRootResponse {
+  added: string;
+  roots: string[];
+}
+
+export interface ApproveAnalysisRequest {
+  init_git: boolean;
+  initial_commit: boolean;
+}
+
+export interface ApproveAnalysisResponse {
+  status: string;
+}
+
+export type AnalysisStatus =
+  | "pending_approval"
+  | "analyzing"
+  | "ready"
+  | "failed";
+
+export interface AnalysisState {
+  status: AnalysisStatus;
+  inspection: FolderInspection;
+  summary_markdown: string | null;
+  error_code: string | null;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  provider: string | null;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ChatRole = "user" | "assistant" | "system";
+
+export interface ChatMessage {
+  id: string;
+  role: ChatRole;
+  content: string;
+  provider: string | null;
+  model: string | null;
+  used_fallback: boolean;
+  tokens_in: number;
+  tokens_out: number;
+  created_at: string;
+}
+
+export interface SendMessageResponse {
+  user_message: ChatMessage;
+  assistant_message: ChatMessage | null;
+  system_message: ChatMessage | null;
+}
+
+export interface CreateChatRequest {
+  title?: string;
+}
+
+export interface RenameChatRequest {
+  title: string;
+}
+
+export interface DeleteChatResponse {
+  deleted: boolean;
 }
 
 export type AutonomyMode =

@@ -254,6 +254,33 @@ def write_default_settings(path: Path) -> bool:
     return True
 
 
+def save_settings(settings: Settings, data_dir: Path | None = None) -> None:
+    """Atomically persist settings to settings.toml using UTF-8 and LF newlines."""
+    target_dir = default_data_dir() if data_dir is None else data_dir
+    dirs = ensure_data_dirs(target_dir)
+    path = dirs.settings_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = render_settings_toml(settings)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent,
+        delete=False,
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+    ) as temp_file:
+        temp_path = Path(temp_file.name)
+        temp_file.write(content)
+        temp_file.flush()
+
+    try:
+        temp_path.replace(path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp_path.unlink(missing_ok=True)
+        raise
+
+
+
 def load_settings(data_dir: Path | None = None) -> Settings:
     target_dir = default_data_dir() if data_dir is None else data_dir
     dirs = ensure_data_dirs(target_dir)

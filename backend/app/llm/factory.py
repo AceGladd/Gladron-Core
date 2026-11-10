@@ -21,7 +21,7 @@ from app.llm.providers.gemini import GeminiProvider
 from app.llm.providers.openai_compat import PRESETS, OpenAICompatProvider
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route, RouterSettings
-from app.llm.types import ProviderClient
+from app.llm.types import PURPOSES, ProviderClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,14 +237,41 @@ def load_routes_from_db(
         s_json = proj.settings_json if isinstance(proj.settings_json, dict) else {}
         llm_cfg = s_json.get("llm", {}) if isinstance(s_json, dict) else {}
         routes_raw = llm_cfg.get("routes", {}) if isinstance(llm_cfg, dict) else {}
-        result: dict[str, Route] = {}
+        explicit: dict[str, Route] = {}
         if isinstance(routes_raw, dict):
             for purpose, rinfo in routes_raw.items():
                 if isinstance(rinfo, dict):
                     p = rinfo.get("provider")
                     m = rinfo.get("model")
                     if isinstance(p, str) and isinstance(m, str):
-                        result[purpose] = Route(provider=p, model=m)
+                        fb_p_raw = rinfo.get("fallback_provider")
+                        fb_m_raw = rinfo.get("fallback_model")
+                        fb_p = (
+                            fb_p_raw.strip()
+                            if isinstance(fb_p_raw, str) and fb_p_raw.strip()
+                            else None
+                        )
+                        fb_m = (
+                            fb_m_raw.strip()
+                            if isinstance(fb_m_raw, str) and fb_m_raw.strip()
+                            else None
+                        )
+                        explicit[purpose] = Route(
+                            provider=p,
+                            model=m,
+                            fallback_provider=fb_p,
+                            fallback_model=fb_m,
+                        )
+        default_route = explicit.get("default")
+        result: dict[str, Route] = {}
+        for purpose in PURPOSES:
+            if purpose in explicit:
+                result[purpose] = explicit[purpose]
+            elif default_route is not None:
+                result[purpose] = default_route
+        for key, route in explicit.items():
+            if key not in result and key != "default":
+                result[key] = route
         return result
 
 

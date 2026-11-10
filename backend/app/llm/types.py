@@ -91,6 +91,7 @@ class CompletionResponse(FrozenModel):
     provider: str
     finish_reason: str | None = None
     raw_id: str | None = None
+    used_fallback: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +113,12 @@ class LLMRateLimited(GladronError):
     ) -> None:
         super().__init__(message, details=details)
         self.retry_after_s = retry_after_s
+
+
+class LLMQuotaExhausted(LLMRateLimited):
+    """Raised when an LLM provider rejects requests due to quota, credit, or rate exhaustion."""
+
+    code = "LLM_QUOTA_EXHAUSTED"
 
 
 class LLMAuthError(GladronError):

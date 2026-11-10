@@ -444,3 +444,8 @@ def run(
     coordinator.run()
     server_thread.join(timeout=10.0)
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())
+

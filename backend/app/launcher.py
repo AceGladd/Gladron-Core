@@ -193,9 +193,9 @@ def _make_mutex(
     if factory is None:
         return NamedMutex(name)
     try:
-        return factory(name)  # type: ignore[call-arg]
+        return factory(name)  # type: ignore[call-arg]  # type check workaround
     except TypeError:
-        return factory()  # type: ignore[call-arg]
+        return factory()  # type: ignore[call-arg]  # type check workaround
 
 
 def _get_server_port(server: uvicorn.Server, default_port: int) -> int:

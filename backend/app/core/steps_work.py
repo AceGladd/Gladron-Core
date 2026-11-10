@@ -59,7 +59,7 @@ def _parse_resume_at(
     delay_s = 15.0 * 60.0  # default 15 minutes
     if raw is not None:
         try:
-            delay_s = float(raw)  # type: ignore[arg-type]
+            delay_s = float(raw)  # type: ignore[arg-type]  # type check workaround
         except (ValueError, TypeError):
             delay_s = 15.0 * 60.0
 

@@ -179,19 +179,19 @@ def setup_commander_env(
         event_log=event_log,
         settings_for=lambda _: settings,
         prompts=prompts,
-        preflight=None,  # type: ignore[arg-type]
+        preflight=None,  # type: ignore[arg-type]  # type check workaround
         git=git,
         worker=worker,
         completion=completion,
-        verifier=None,  # type: ignore[arg-type]
-        maps=None,  # type: ignore[arg-type]
-        memory=None,  # type: ignore[arg-type]
-        forensic=None,  # type: ignore[arg-type]
-        slicer=None,  # type: ignore[arg-type]
-        notify=None,  # type: ignore[arg-type]
-        push=None,  # type: ignore[arg-type]
+        verifier=None,  # type: ignore[arg-type]  # type check workaround
+        maps=None,  # type: ignore[arg-type]  # type check workaround
+        memory=None,  # type: ignore[arg-type]  # type check workaround
+        forensic=None,  # type: ignore[arg-type]  # type check workaround
+        slicer=None,  # type: ignore[arg-type]  # type check workaround
+        notify=None,  # type: ignore[arg-type]  # type check workaround
+        push=None,  # type: ignore[arg-type]  # type check workaround
         clock=lambda: datetime.now(UTC),
-        sleep=None,  # type: ignore[arg-type]
+        sleep=None,  # type: ignore[arg-type]  # type check workaround
         new_task_id=lambda: "t-1",
     )
 
@@ -285,13 +285,13 @@ def test_auth_error_without_user_actor(tmp_path: Path) -> None:
 
     # Non-UserActor object
     with pytest.raises(AuthError):
-        commander.start("p1", actor="system")  # type: ignore[arg-type]
+        commander.start("p1", actor="system")  # type: ignore[arg-type]  # type check workaround
 
     with pytest.raises(AuthError):
         commander.pause("p1", actor=None)
 
     with pytest.raises(AuthError):
-        commander.retry_from_level("p1", 3, actor="bot")  # type: ignore[arg-type]
+        commander.retry_from_level("p1", 3, actor="bot")  # type: ignore[arg-type]  # type check workaround
 
 
 def test_start_command_legal_and_illegal(tmp_path: Path) -> None:

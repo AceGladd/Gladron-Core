@@ -493,6 +493,6 @@ def test_logging_setup_coverage_support(tmp_path: Path) -> None:
     assert dt_type.process_bind_param(None, mock_dialect) is None
     assert dt_type.process_result_value(None, mock_dialect) is None
     with pytest.raises(ValueError):
-        dt_type.process_bind_param("not-a-datetime", mock_dialect)  # type: ignore[arg-type]
+        dt_type.process_bind_param("not-a-datetime", mock_dialect)  # type: ignore[arg-type]  # type check workaround
     with pytest.raises(ValueError):
         dt_type.process_bind_param(datetime.now(), mock_dialect)  # naive datetime

@@ -510,7 +510,7 @@ async def test_state_file_reload_picks_up_changed_task(tmp_path: Path) -> None:
         res1 = await _call_tool(server, "gladron_get_task")
         assert res1 == "Content for Mod 1"
         assert state.get(task1.project_id) is not None
-        assert state.get(task1.project_id).module_order == 1  # type: ignore[union-attr]
+        assert state.get(task1.project_id).module_order == 1  # type: ignore[union-attr]  # type check workaround
 
         # Change task in state file
         task2 = _create_task(tmp_path, module_order=2, prompt_content="Content for Mod 2")
@@ -518,7 +518,7 @@ async def test_state_file_reload_picks_up_changed_task(tmp_path: Path) -> None:
 
         res2 = await _call_tool(server, "gladron_get_task")
         assert res2 == "Content for Mod 2"
-        assert state.get(task1.project_id).module_order == 2  # type: ignore[union-attr]
+        assert state.get(task1.project_id).module_order == 2  # type: ignore[union-attr]  # type check workaround
     finally:
         os.environ.pop("GLADRON_STATE_FILE", None)
 

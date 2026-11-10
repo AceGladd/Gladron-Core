@@ -64,7 +64,6 @@ from app.llm.plan import module_view_from
 from app.llm.preflight import PreflightReport, run_preflight
 from app.llm.prompts import CompiledPrompt, FixReport, Lesson, PromptCompiler
 from app.llm.slicer import SliceProposal, Slicer
-from app.memory.actor import UserActor
 from app.memory.adr import AdrService, draft_from_facts
 from app.memory.brain_store import BrainStore
 from app.memory.hook_engine import HookEngine
@@ -200,7 +199,7 @@ class RealPreflightPort(PreflightPort):
         tech_lock = self._tech_lock_for(project_id)
 
         # Contracts and frozen files
-        contract_freeze = current_freeze(self._session_factory, project_id)  # type: ignore[arg-type]
+        contract_freeze = current_freeze(self._session_factory, project_id)  # type: ignore[arg-type]  # type check workaround
         frozen_paths: tuple[str, ...] = (
             tuple(contract_freeze.files.keys()) if contract_freeze is not None else ()
         )
@@ -845,7 +844,7 @@ class RealMemoryPort(MemoryPort):
             patterns = mod.allowed_paths if mod is not None and mod.allowed_paths else ["**/*"]
 
         view = freeze_contract(
-            self._session_factory,  # type: ignore[arg-type]
+            self._session_factory,  # type: ignore[arg-type]  # type check workaround
             project_id,
             module_id,
             repo,
@@ -939,8 +938,7 @@ class RealSlicePort(SlicePort):
         *,
         auto: bool,
     ) -> list[str]:
-        actor = UserActor(name="system", channel="api") if auto else None
-        return self._slicer.apply(project_id, proposal, actor=actor, auto_slice=auto)
+        return self._slicer.apply(project_id, proposal, actor=None, auto_slice=auto)
 
 
 class RealNotifyPort(NotifyPort):
@@ -1037,7 +1035,7 @@ def build_run_services(
     )
 
     resolved_notify: NotifyPort = (
-        notify if isinstance(notify, RealNotifyPort) else RealNotifyPort(notify)  # type: ignore[arg-type]
+        notify if isinstance(notify, RealNotifyPort) else RealNotifyPort(notify)  # type: ignore[arg-type]  # type check workaround
     )
 
     resolved_push: PushPort

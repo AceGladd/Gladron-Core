@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-import jsonschema  # type: ignore[import-untyped]
+import jsonschema  # type: ignore[import-untyped]  # type check workaround
 from pydantic import ConfigDict, Field, PrivateAttr, field_serializer, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session

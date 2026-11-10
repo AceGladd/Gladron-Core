@@ -229,7 +229,7 @@ def test_factories_catalog_completeness(tmp_path: Path) -> None:
     deps = _make_dummy_deps(tmp_path)
     tool_deps = ToolDeps(
         tech_lock_loader=lambda: TechLock(
-            schema=1,
+            schema_=1,
             generated_at="2026-01-01T00:00:00Z",
             policy_sha256="0" * 64,
             components=[],
@@ -512,7 +512,7 @@ def test_check_techlock_drift(tmp_path: Path) -> None:
         adr=None,
     )
     lock_major = TechLock(
-        schema=1,
+        schema_=1,
         generated_at="2026-01-01T00:00:00Z",
         policy_sha256="0" * 64,
         components=[comp_major],
@@ -624,7 +624,7 @@ def test_check_gates_config(tmp_path: Path) -> None:
 def test_tool_checks_and_strict_mode(tmp_path: Path) -> None:
     tool_deps = ToolDeps(
         tech_lock_loader=lambda: TechLock(
-            schema=1,
+            schema_=1,
             generated_at="2026-01-01T00:00:00Z",
             policy_sha256="0" * 64,
             components=[
@@ -726,7 +726,7 @@ def test_tool_checks_and_strict_mode(tmp_path: Path) -> None:
 def test_dependency_audit(tmp_path: Path) -> None:
     tool_deps = ToolDeps(
         tech_lock_loader=lambda: TechLock(
-            schema=1,
+            schema_=1,
             generated_at="2026-01-01T00:00:00Z",
             policy_sha256="0" * 64,
             components=[],
@@ -792,7 +792,7 @@ def test_dependency_audit(tmp_path: Path) -> None:
     npm_dir.mkdir(parents=True, exist_ok=True)
     tool_deps_npm = ToolDeps(
         tech_lock_loader=lambda: TechLock(
-            schema=1,
+            schema_=1,
             generated_at="2026-01-01T00:00:00Z",
             policy_sha256="0" * 64,
             components=[],

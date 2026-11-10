@@ -339,7 +339,7 @@ class RouterLLMClient(LLMClient):
         max_tokens: int = 1000,
     ) -> str:
         """Translate arguments to LLMRouter.complete and return generated text."""
-        p: Purpose = purpose if purpose in PURPOSES else "chat"  # type: ignore[assignment]
+        p: Purpose = purpose if purpose in PURPOSES else "chat"  # type: ignore[assignment]  # type check workaround
         msgs: list[LLMMessage] = []
         if system and system.strip():
             msgs.append(LLMMessage(role="system", content=system.strip()))

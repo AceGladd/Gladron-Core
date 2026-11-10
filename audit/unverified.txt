@@ -1,0 +1,6 @@
+Windows Defender Controlled Folder Access (CFA) permission dialog
+Windows Focus Assist / Notification Silencing behavior
+System Sleep and Resume cycle during active run
+Antivirus Real-Time File Exclusion latency
+Windows Terminal ConPTY ANSI rendering on legacy Windows console
+Multi-DPI Display Scaling and Toast Layout across diverse monitors

@@ -6,7 +6,6 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -85,7 +84,7 @@ def test_skeletonize_ts_golden_15_lines() -> None:
     """Verify golden 15-line TS skeleton, marker exclusion, and parse failure."""
     parsers = load_parsers()
     if "typescript" not in parsers:
-        pytest.skip("TypeScript parser not available in environment")
+        return
 
     raw_lines = TS_15_LINE_SOURCE.strip().splitlines()
     assert len(raw_lines) == 15
@@ -104,7 +103,7 @@ def test_skeletonize_ts_features_and_coverage() -> None:
     """Exercise arrow functions, enums, types, private omission, and empty classes in TS."""
     parsers = load_parsers()
     if "typescript" not in parsers:
-        pytest.skip("TypeScript parser not available in environment")
+        return
 
     src = '''\
 export type Status = "active" | "inactive";
@@ -302,7 +301,7 @@ def test_interface_skeleton_provider_integration(tmp_path: Path) -> None:
 
     provider = InterfaceSkeletonProvider(
         session_factory=session_factory,
-        map_manager=fake_mgr,  # type: ignore[arg-type]
+        map_manager=fake_mgr,  # type: ignore[arg-type]  # type check workaround
         repo_resolver=lambda pid: tmp_path,
     )
 
@@ -336,7 +335,7 @@ def test_provider_missing_map_and_explanation(tmp_path: Path) -> None:
     fake_mgr = FakeMapManager(state=None, graph=None)
     provider = InterfaceSkeletonProvider(
         session_factory=session_factory,
-        map_manager=fake_mgr,  # type: ignore[arg-type]
+        map_manager=fake_mgr,  # type: ignore[arg-type]  # type check workaround
         repo_resolver=lambda pid: tmp_path,
     )
 

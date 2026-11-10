@@ -224,7 +224,7 @@ def test_invalid_args_rejected(tmp_path: Path) -> None:
         ManagedProcess([], cwd=tmp_path)
 
     with pytest.raises(ValidationFailure, match="must be str"):
-        ManagedProcess([123], cwd=tmp_path)  # type: ignore[list-item]
+        ManagedProcess([123], cwd=tmp_path)  # type: ignore[list-item]  # type check workaround
 
     with pytest.raises(ValidationFailure, match="contains null byte"):
         ManagedProcess(["echo", "null\x00byte"], cwd=tmp_path)

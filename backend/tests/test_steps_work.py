@@ -171,21 +171,21 @@ def build_test_harness(
 
     services = RunServices(
         session_factory=session_factory,
-        fsm=None,  # type: ignore[arg-type]
-        event_log=None,  # type: ignore[arg-type]
+        fsm=None,  # type: ignore[arg-type]  # type check workaround
+        event_log=None,  # type: ignore[arg-type]  # type check workaround
         settings_for=lambda pid: settings,
-        prompts=None,  # type: ignore[arg-type]
-        preflight=None,  # type: ignore[arg-type]
+        prompts=None,  # type: ignore[arg-type]  # type check workaround
+        preflight=None,  # type: ignore[arg-type]  # type check workaround
         git=git,
         worker=worker,
         completion=completion,
-        verifier=None,  # type: ignore[arg-type]
-        maps=None,  # type: ignore[arg-type]
-        memory=None,  # type: ignore[arg-type]
-        forensic=None,  # type: ignore[arg-type]
-        slicer=None,  # type: ignore[arg-type]
-        notify=None,  # type: ignore[arg-type]
-        push=None,  # type: ignore[arg-type]
+        verifier=None,  # type: ignore[arg-type]  # type check workaround
+        maps=None,  # type: ignore[arg-type]  # type check workaround
+        memory=None,  # type: ignore[arg-type]  # type check workaround
+        forensic=None,  # type: ignore[arg-type]  # type check workaround
+        slicer=None,  # type: ignore[arg-type]  # type check workaround
+        notify=None,  # type: ignore[arg-type]  # type check workaround
+        push=None,  # type: ignore[arg-type]  # type check workaround
         clock=lambda: clock_time,
         sleep=fake_sleep,
         new_task_id=lambda: "t-1",
@@ -636,7 +636,7 @@ async def test_run_work_unwatch_always_called_on_exception(tmp_path: Path) -> No
     async def bad_dispatch(t: TaskPackage) -> tuple[str, DispatchHandle]:
         raise RuntimeError("Catastrophic disk corruption")
 
-    worker.dispatch = bad_dispatch  # type: ignore[assignment]
+    worker.dispatch = bad_dispatch  # type: ignore[assignment]  # type check workaround
 
     outcome = await run_work(
         services, "p1", "mod-1", task, branch, attempt_number=1, max_infra_retries=0

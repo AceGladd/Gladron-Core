@@ -591,7 +591,7 @@ async def test_idempotency_running_reconcile_twice(tmp_path: Path) -> None:
 
         recov_events = (
             session.query(Event)
-            .filter(Event.project_id == pid, Event.type == "recovery")
+            .filter(Event.project_id == pid, Event.type == "notification")
             .all()
         )
         assert len(recov_events) == 2

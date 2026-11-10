@@ -298,23 +298,23 @@ def build_test_environment(
 
     services = RunServices(
         session_factory=session_factory,
-        fsm=None,  # type: ignore[arg-type]
+        fsm=None,  # type: ignore[arg-type]  # type check workaround
         event_log=event_log,
         settings_for=lambda _: settings,
         prompts=prompts,
-        preflight=None,  # type: ignore[arg-type]
+        preflight=None,  # type: ignore[arg-type]  # type check workaround
         git=git,
-        worker=None,  # type: ignore[arg-type]
-        completion=None,  # type: ignore[arg-type]
-        verifier=None,  # type: ignore[arg-type]
-        maps=None,  # type: ignore[arg-type]
+        worker=None,  # type: ignore[arg-type]  # type check workaround
+        completion=None,  # type: ignore[arg-type]  # type check workaround
+        verifier=None,  # type: ignore[arg-type]  # type check workaround
+        maps=None,  # type: ignore[arg-type]  # type check workaround
         memory=memory,
         forensic=forensic,
         slicer=slicer,
         notify=notify,
-        push=None,  # type: ignore[arg-type]
+        push=None,  # type: ignore[arg-type]  # type check workaround
         clock=lambda: datetime.now(UTC),
-        sleep=None,  # type: ignore[arg-type]
+        sleep=None,  # type: ignore[arg-type]  # type check workaround
         new_task_id=lambda: "task-1",
     )
 

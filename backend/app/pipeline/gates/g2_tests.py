@@ -35,7 +35,7 @@ def _parse_junit_detail(
         raise ValidationFailure("XML contains disallowed DOCTYPE or ENTITY declaration")
 
     try:
-        root = ET.fromstring(xml_text)  # noqa: S314  # nosec B314,B405
+        root = ET.fromstring(xml_text)  # noqa: S314 # nosec B314
     except Exception as exc:
         raise ValidationFailure(f"Failed to parse JUnit XML: {exc}") from exc
 

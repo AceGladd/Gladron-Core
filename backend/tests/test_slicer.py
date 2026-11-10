@@ -423,7 +423,7 @@ async def test_propose_happy_path(
         allowed_dependencies=["sqlalchemy"],
     )
     router = FakeRouter([SlicePlan(children=[child1, child2])])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     proposal = await slicer.propose(project_id, parent_id, "diff exceeded threshold")
     assert proposal.parent_id == parent_id
@@ -500,7 +500,7 @@ async def test_propose_one_repair_round(
     good_plan = SlicePlan(children=[good_child1, good_child2])
 
     router = FakeRouter([bad_plan, good_plan])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     proposal = await slicer.propose(project_id, parent_id, "context truncation")
     assert proposal.parent_id == parent_id
@@ -560,7 +560,7 @@ async def test_propose_failure_after_repair(
     bad_plan2 = SlicePlan(children=[bad_child1, bad_child2])
 
     router = FakeRouter([bad_plan1, bad_plan2])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     with pytest.raises(ValidationFailure, match="Slice plan invalid after repair"):
         await slicer.propose(project_id, parent_id, "repeated stubs")
@@ -674,7 +674,7 @@ async def test_propose_refused_for_already_sliced_module_and_attempt_5(
         session.commit()
 
     router = FakeRouter([])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     # Attempt 5 check
     with pytest.raises(PolicyViolation, match="5 or more code attempts"):
@@ -698,7 +698,7 @@ def test_apply_without_actor_and_auto_slice_false_raises_auth_error(
 ) -> None:
     """apply raises AuthError when actor is missing and auto_slice is False."""
     router = FakeRouter([])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     child1 = PlanModule(
         title="Child 1",
@@ -819,7 +819,7 @@ def test_apply_with_actor_order_index_shift_dependency_rewiring_and_transaction_
     )
     actor = UserActor(name="test-developer", channel="api")
     router = FakeRouter([])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     # --- Part 1: Simulate failure midway during child processing ---
     original_add = Session.add
@@ -976,7 +976,7 @@ def test_apply_auto_slice_true_allowed_without_actor(
         reasons="auto slice enabled",
     )
     router = FakeRouter([])
-    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]
+    slicer = Slicer(router=router, session_factory=db_session_factory)  # type: ignore[arg-type]  # type check workaround
 
     child_ids = slicer.apply(project_id, proposal, actor=None, auto_slice=True)
     assert len(child_ids) == 2

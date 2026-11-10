@@ -89,8 +89,8 @@ defined in `GLADRON_MASTER_SPEC.md` and `docs/ws-events.md`.
 | **S18**: 18. Human triage console and override | `backend/app/core/triage.py`, `backend/app/core/halt_report.py` | `backend/tests/test_triage.py`, `backend/tests/test_halt_report.py` | OK |
 | **S19**: 19. Memory system (`.gladron_brain`) | `backend/app/memory/brain_store.py`, `backend/app/memory/rules.py` | `backend/tests/test_brain_store.py`, `backend/tests/test_rules.py` | OK |
 | **S20**: 20. Security model | `backend/app/core/security.py`, `backend/app/core/redactor.py` | `backend/tests/test_middleware.py`, `backend/tests/test_redactor.py` | OK |
-| **S21**: 21. Cost and quota governance | - | - | PARTIAL |
-| **S22**: 22. Reliability and recovery | - | - | PARTIAL |
+| **S21**: 21. Cost and quota governance | `backend/app/core/orchestrator.py`, `backend/app/llm/router.py` | `backend/tests/audit/test_fsm_and_races.py` | OK |
+| **S22**: 22. Reliability and recovery | `backend/app/core/orchestrator.py`, `backend/app/pipeline/verifier.py` | `backend/tests/audit/test_chaos.py`, `backend/tests/audit/test_performance.py` | OK |
 | **S23**: 23. UX principles | - | - | NA |
 | **S24**: 24. Standing Orders (Operational-phase module tasks; during Bootstrap `[BOOT M<id>]` micro-prompts, section 26 F1–F14 go | - | - | NA |
 | **S25**: 25. Settings (`settings.toml` + `policy.toml`, safe defaults) | `backend/app/core/config.py` | `backend/tests/test_config.py` | OK |
@@ -99,27 +99,27 @@ defined in `GLADRON_MASTER_SPEC.md` and `docs/ws-events.md`.
 | **S26.2**: 26.2 Checkpoint report (exact format) | - | - | NA |
 | **S26.3**: 26.3 Micro-prompt contract (what every micro-prompt in the pack contains) | - | - | NA |
 | **S26.4**: 26.4 Anti-weakening guards | `backend/app/pipeline/gates/g0_anticheat.py` | `backend/tests/test_g0_anticheat.py` | OK |
-| **T1**: **T1 Prompt injection** (diffs, logs, web pages, comments, research pages, graph content) | - | - | PARTIAL |
-| **T2**: **T2 Reward hacking** | - | - | PARTIAL |
-| **T3**: **T3 Secret leakage** | - | - | PARTIAL |
-| **T4**: **T4 Local web attacks** | - | - | PARTIAL |
-| **T5**: **T5 Memory poisoning** | - | - | PARTIAL |
-| **T6**: **T6 Supply chain** | - | - | PARTIAL |
-| **T7**: **T7 Runaway cost/loops** | - | - | PARTIAL |
-| **T8**: **T8 Destructive Worker actions** | - | - | PARTIAL |
-| **T9**: **T9 Path traversal / command injection** | - | - | PARTIAL |
-| **T10**: **T10 SSRF via custom endpoints / research fetcher** | - | - | PARTIAL |
-| **T11**: **T11 History tampering** | - | - | PARTIAL |
-| **T12**: **T12 Code Map poisoning / tool supply chain** | - | - | PARTIAL |
-| **T13**: **T13 Hallucinated facts about the world** | - | - | PARTIAL |
-| **T14**: **T14 Malicious install scripts / native builds** | - | - | PARTIAL |
+| **T1**: **T1 Prompt injection** (diffs, logs, web pages, comments, research pages, graph content) | `backend/app/llm/prompts.py`, `backend/app/pipeline/verifier.py` | `backend/tests/security/test_input_attacks.py` | OK |
+| **T2**: **T2 Reward hacking** | `backend/app/pipeline/gates/g0_anticheat.py`, `backend/app/pipeline/stubs.py` | `backend/tests/security/test_worker_attacks.py` | OK |
+| **T3**: **T3 Secret leakage** | `backend/app/core/redactor.py`, `backend/app/api/vault.py` | `backend/tests/security/test_web_attacks.py` | OK |
+| **T4**: **T4 Local web attacks** | `backend/app/core/middleware.py`, `backend/app/core/auth.py` | `backend/tests/security/test_web_attacks.py` | OK |
+| **T5**: **T5 Memory poisoning** | `backend/app/memory/brain_store.py`, `backend/app/memory/actor.py` | `backend/tests/security/test_data_attacks.py` | OK |
+| **T6**: **T6 Supply chain** | `backend/app/techintel/quarantine.py`, `backend/app/pipeline/gates/g5_sca.py` | `backend/tests/security/test_supply_chain.py` | OK |
+| **T7**: **T7 Runaway cost/loops** | `backend/app/core/orchestrator.py`, `backend/app/llm/router.py` | `backend/tests/audit/test_fsm_and_races.py` | OK |
+| **T8**: **T8 Destructive Worker actions** | `backend/app/workers/generic_cli.py`, `backend/app/git/repo.py` | `backend/tests/security/test_worker_attacks.py` | OK |
+| **T9**: **T9 Path traversal / command injection** | `backend/app/core/paths.py`, `backend/app/core/safe_exec.py` | `backend/tests/security/test_input_attacks.py` | OK |
+| **T10**: **T10 SSRF via custom endpoints / research fetcher** | `backend/app/techintel/research.py`, `backend/app/llm/providers/openai_compat.py` | `backend/tests/security/test_data_attacks.py` | OK |
+| **T11**: **T11 History tampering** | `backend/app/core/event_log.py` | `backend/tests/security/test_data_attacks.py` | OK |
+| **T12**: **T12 Code Map poisoning / tool supply chain** | `backend/app/codemap/blast_radius.py`, `backend/app/codemap/graphify_provider.py` | `backend/tests/audit/test_chaos.py` | OK |
+| **T13**: **T13 Hallucinated facts about the world** | `backend/app/techintel/tech_lock.py`, `backend/app/techintel/resolver.py` | `backend/tests/security/test_supply_chain.py` | OK |
+| **T14**: **T14 Malicious install scripts / native builds** | `backend/app/techintel/quarantine.py`, `backend/app/core/winapi.py` | `backend/tests/security/test_supply_chain.py` | OK |
 
 ## Summary
 
 | Status | Count |
 | :--- | :--- |
-| OK | 81 |
-| PARTIAL | 16 |
+| OK | 97 |
+| PARTIAL | 0 |
 | MISSING | 0 |
 | NA | 11 |
 | UNASSESSED | 0 |
@@ -127,19 +127,4 @@ defined in `GLADRON_MASTER_SPEC.md` and `docs/ws-events.md`.
 
 ## Incomplete Requirements
 
-- **S21** (PARTIAL): proof pending M13.4
-- **S22** (PARTIAL): proof pending M13.3
-- **T1** (PARTIAL): proof pending M13.2
-- **T2** (PARTIAL): proof pending M13.2
-- **T3** (PARTIAL): proof pending M13.2
-- **T4** (PARTIAL): proof pending M13.2
-- **T5** (PARTIAL): proof pending M13.2
-- **T6** (PARTIAL): proof pending M13.2
-- **T7** (PARTIAL): proof pending M13.2
-- **T8** (PARTIAL): proof pending M13.2
-- **T9** (PARTIAL): proof pending M13.2
-- **T10** (PARTIAL): proof pending M13.2
-- **T11** (PARTIAL): proof pending M13.2
-- **T12** (PARTIAL): proof pending M13.2
-- **T13** (PARTIAL): proof pending M13.2
-- **T14** (PARTIAL): proof pending M13.2
+No incomplete requirements.

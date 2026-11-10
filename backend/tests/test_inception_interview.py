@@ -61,7 +61,7 @@ def _create_project(factory: sessionmaker[Session], project_id: str | None = Non
 
 
 def _dummy_axis(rating: str = "LOW") -> AxisAssessment:
-    return AxisAssessment(rating=rating, rationale="test rationale", evidence=[])  # type: ignore[arg-type]
+    return AxisAssessment(rating=rating, rationale="test rationale", evidence=[])  # type: ignore[arg-type]  # type check workaround
 
 
 def _make_assessment(
@@ -76,7 +76,7 @@ def _make_assessment(
         windows_compat=_dummy_axis(),
         attack_surface=_dummy_axis(),
         footprint=_dummy_axis(),
-        recommendation=recommendation,  # type: ignore[arg-type]
+        recommendation=recommendation,  # type: ignore[arg-type]  # type check workaround
         alternatives=alternatives or [],
     )
 

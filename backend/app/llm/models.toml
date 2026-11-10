@@ -1,14 +1,426 @@
 # Gladron LLM Model Metadata and Provider Defaults
 #
 # Supported tags: "reasoning", "coding", "cheap", "local", "vision", "free_tier_may_train"
-#
-# [[model]]
-# provider = "<provider name>"
-# id = "<model id>"
-# context_window = 0
-# input_price_per_mtok = 0.0
-# output_price_per_mtok = 0.0
-# tags = ["coding", "reasoning", "cheap", "local", "vision", "free_tier_may_train"]
-#
-# [provider_defaults.<provider>]
-# tags = ["free_tier_may_train"]
+
+# ---------------------------------------------------------------------------
+# 1. Anthropic · Claude (anthropic)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "anthropic"
+id = "claude-opus-4-5"
+context_window = 200000
+input_price_per_mtok = 5.0
+output_price_per_mtok = 25.0
+tags = ["coding", "reasoning", "vision"]
+source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "anthropic"
+id = "claude-sonnet-4-5"
+context_window = 200000
+input_price_per_mtok = 3.0
+output_price_per_mtok = 15.0
+tags = ["coding", "reasoning", "vision"]
+source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "anthropic"
+id = "claude-haiku-4-5"
+context_window = 200000
+input_price_per_mtok = 1.0
+output_price_per_mtok = 5.0
+tags = ["coding", "cheap", "vision"]
+source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 2. OpenAI (openai)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "openai"
+id = "gpt-4.1"
+context_window = 1047576
+input_price_per_mtok = 2.0
+output_price_per_mtok = 8.0
+tags = ["coding", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openai"
+id = "gpt-4o"
+context_window = 128000
+input_price_per_mtok = 2.5
+output_price_per_mtok = 10.0
+tags = ["coding", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openai"
+id = "o3"
+context_window = 200000
+input_price_per_mtok = 2.0
+output_price_per_mtok = 8.0
+tags = ["reasoning", "coding", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openai"
+id = "o4-mini"
+context_window = 200000
+input_price_per_mtok = 1.1
+output_price_per_mtok = 4.4
+tags = ["reasoning", "coding", "cheap", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openai"
+id = "gpt-4o-mini"
+context_window = 128000
+input_price_per_mtok = 0.15
+output_price_per_mtok = 0.6
+tags = ["cheap", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 3. Google · Gemini (gemini)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "gemini"
+id = "gemini-2.5-pro"
+context_window = 1048576
+input_price_per_mtok = 1.25
+output_price_per_mtok = 10.0
+tags = ["coding", "reasoning", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "gemini"
+id = "gemini-2.5-flash"
+context_window = 1048576
+input_price_per_mtok = 0.3
+output_price_per_mtok = 2.5
+tags = ["coding", "reasoning", "cheap", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "gemini"
+id = "gemini-2.0-flash"
+context_window = 1048576
+input_price_per_mtok = 0.1
+output_price_per_mtok = 0.4
+tags = ["cheap", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 4. DeepSeek (deepseek)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "deepseek"
+id = "deepseek-v4-pro"
+context_window = 1000000
+input_price_per_mtok = 1.32
+output_price_per_mtok = 3.96
+tags = ["coding", "reasoning"]
+source = "https://api-docs.deepseek.com/quick_start/pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "deepseek"
+id = "deepseek-flash"
+context_window = 1000000
+input_price_per_mtok = 0.3
+output_price_per_mtok = 1.2
+tags = ["coding", "reasoning", "cheap"]
+source = "https://api-docs.deepseek.com/quick_start/pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "deepseek"
+id = "deepseek-chat"
+context_window = 128000
+input_price_per_mtok = 0.27
+output_price_per_mtok = 1.1
+tags = ["coding", "cheap"]
+source = "https://api-docs.deepseek.com/quick_start/pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "deepseek"
+id = "deepseek-reasoner"
+context_window = 128000
+input_price_per_mtok = 0.55
+output_price_per_mtok = 2.19
+tags = ["reasoning", "coding"]
+source = "https://api-docs.deepseek.com/quick_start/pricing"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 5. xAI · Grok (xai)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "xai"
+id = "grok-4"
+context_window = 256000
+input_price_per_mtok = 3.0
+output_price_per_mtok = 15.0
+tags = ["coding", "reasoning", "vision"]
+source = "https://docs.x.ai/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "xai"
+id = "grok-3"
+context_window = 131072
+input_price_per_mtok = 3.0
+output_price_per_mtok = 15.0
+tags = ["coding", "reasoning"]
+source = "https://docs.x.ai/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "xai"
+id = "grok-3-mini"
+context_window = 131072
+input_price_per_mtok = 0.3
+output_price_per_mtok = 0.5
+tags = ["reasoning", "coding", "cheap"]
+source = "https://docs.x.ai/docs/models"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 6. Mistral AI (mistral)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "mistral"
+id = "mistral-large-latest"
+context_window = 128000
+input_price_per_mtok = 1.36
+output_price_per_mtok = 4.18
+tags = ["coding", "vision"]
+source = "https://docs.mistral.ai/getting-started/models/models_overview/"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "mistral"
+id = "codestral-latest"
+context_window = 256000
+input_price_per_mtok = 0.3
+output_price_per_mtok = 0.9
+tags = ["coding", "cheap"]
+source = "https://docs.mistral.ai/getting-started/models/models_overview/"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "mistral"
+id = "magistral-medium-latest"
+context_window = 128000
+input_price_per_mtok = 2.0
+output_price_per_mtok = 5.0
+tags = ["reasoning", "coding"]
+source = "https://docs.mistral.ai/getting-started/models/models_overview/"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "mistral"
+id = "mistral-small-latest"
+context_window = 128000
+input_price_per_mtok = 0.15
+output_price_per_mtok = 0.6
+tags = ["cheap", "vision"]
+source = "https://docs.mistral.ai/getting-started/models/models_overview/"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 7. Alibaba · Qwen (qwen)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "qwen"
+id = "qwen-max"
+context_window = 131072
+input_price_per_mtok = 1.6
+output_price_per_mtok = 6.4
+tags = ["coding", "reasoning"]
+source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "qwen"
+id = "qwen-coder-plus"
+context_window = 131072
+input_price_per_mtok = 0.5
+output_price_per_mtok = 1.5
+tags = ["coding"]
+source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "qwen"
+id = "qwen-plus"
+context_window = 131072
+input_price_per_mtok = 0.4
+output_price_per_mtok = 1.2
+tags = ["coding", "reasoning", "cheap"]
+source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "qwen"
+id = "qwen-turbo"
+context_window = 1000000
+input_price_per_mtok = 0.05
+output_price_per_mtok = 0.2
+tags = ["cheap"]
+source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 8. Groq (groq)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "groq"
+id = "openai/gpt-oss-120b"
+context_window = 131072
+input_price_per_mtok = 0.15
+output_price_per_mtok = 0.6
+tags = ["coding", "reasoning", "cheap"]
+source = "https://console.groq.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "groq"
+id = "openai/gpt-oss-20b"
+context_window = 131072
+input_price_per_mtok = 0.075
+output_price_per_mtok = 0.3
+tags = ["coding", "cheap"]
+source = "https://console.groq.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "groq"
+id = "llama-3.3-70b-versatile"
+context_window = 128000
+input_price_per_mtok = 0.59
+output_price_per_mtok = 0.79
+tags = ["coding"]
+source = "https://console.groq.com/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "groq"
+id = "llama-3.1-8b-instant"
+context_window = 128000
+input_price_per_mtok = 0.05
+output_price_per_mtok = 0.08
+tags = ["cheap"]
+source = "https://console.groq.com/docs/models"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 9. OpenRouter (openrouter)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "openrouter"
+id = "anthropic/claude-sonnet-4-5"
+context_window = 200000
+input_price_per_mtok = 3.0
+output_price_per_mtok = 15.0
+tags = ["coding", "reasoning", "vision"]
+source = "https://openrouter.ai/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openrouter"
+id = "openai/gpt-4o"
+context_window = 128000
+input_price_per_mtok = 2.5
+output_price_per_mtok = 10.0
+tags = ["coding", "vision"]
+source = "https://openrouter.ai/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openrouter"
+id = "deepseek/deepseek-r1"
+context_window = 128000
+input_price_per_mtok = 0.55
+output_price_per_mtok = 2.19
+tags = ["reasoning", "coding"]
+source = "https://openrouter.ai/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "openrouter"
+id = "google/gemini-2.5-flash"
+context_window = 1048576
+input_price_per_mtok = 0.3
+output_price_per_mtok = 2.5
+tags = ["coding", "reasoning", "cheap", "vision"]
+source = "https://openrouter.ai/models"
+verified_at = "2026-11-10"
+
+# ---------------------------------------------------------------------------
+# 10. Ollama · local (ollama)
+# ---------------------------------------------------------------------------
+
+[[model]]
+provider = "ollama"
+id = "qwen2.5-coder:32b"
+context_window = 32768
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+tags = ["local", "coding"]
+source = "https://ollama.com/library/qwen2.5-coder"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "ollama"
+id = "qwen2.5-coder:7b"
+context_window = 32768
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+tags = ["local", "coding"]
+source = "https://ollama.com/library/qwen2.5-coder"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "ollama"
+id = "deepseek-r1:32b"
+context_window = 32768
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+tags = ["local", "coding"]
+source = "https://ollama.com/library/deepseek-r1"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "ollama"
+id = "llama3.3:70b"
+context_window = 128000
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+tags = ["local", "coding"]
+source = "https://ollama.com/library/llama3.3"
+verified_at = "2026-11-10"
+
+[provider_defaults.ollama]
+tags = ["local"]

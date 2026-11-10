@@ -20,7 +20,15 @@ from app.core.config import (
 from app.core.errors import ExecError, PathEscapeError
 from app.core.paths import is_reserved_windows_name, resolve_within
 from app.core.redactor import Redactor, high_entropy_tokens, shannon_entropy
-from app.core.winapi import JobObject, get_idle_seconds, is_windows
+from app.core.winapi import (
+    JobObject,
+    find_top_window,
+    focus_window,
+    get_idle_seconds,
+    is_windows,
+    set_dark_title_bar,
+    set_window_icon,
+)
 
 
 def test_is_windows_matches_platform() -> None:
@@ -33,6 +41,136 @@ def test_non_windows_raises_exec_error(monkeypatch: pytest.MonkeyPatch) -> None:
         JobObject()
     with pytest.raises(ExecError, match="requires Windows"):
         get_idle_seconds()
+    with pytest.raises(ExecError, match="requires Windows"):
+        find_top_window("Gladron Core", 0.0)
+    with pytest.raises(ExecError, match="requires Windows"):
+        set_dark_title_bar(1, None)
+    with pytest.raises(ExecError, match="requires Windows"):
+        set_window_icon(1, Path("gladron.ico"))
+    with pytest.raises(ExecError, match="requires Windows"):
+        focus_window(1)
+
+
+class _FakeWindowUser32:
+    def __init__(self, titles: dict[int, str], visible: set[int] | None = None) -> None:
+        self.titles = titles
+        self.visible = visible if visible is not None else set(titles)
+        self.enumerated: list[int] = []
+
+    def EnumWindows(self, callback: object, lparam: int) -> int:
+        for hwnd in self.titles:
+            self.enumerated.append(hwnd)
+            if not callback(hwnd, lparam):  # type: ignore[operator]  # test fake callback
+                break
+        return 1
+
+    def IsWindowVisible(self, hwnd: int) -> int:
+        return 1 if hwnd in self.visible else 0
+
+    def GetWindowTextLengthW(self, hwnd: int) -> int:
+        return len(self.titles[hwnd])
+
+    def GetWindowTextW(self, hwnd: int, buffer: object, _max_count: int) -> int:
+        buffer.value = self.titles[hwnd]  # type: ignore[attr-defined]  # ctypes buffer
+        return len(self.titles[hwnd])
+
+
+def test_find_top_window_matches_exact_visible_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeWindowUser32(
+        {1: "Other", 2: "Gladron Core", 3: "Gladron Core"},
+        visible={2, 3},
+    )
+    monkeypatch.setattr("app.core.winapi.is_windows", lambda: True)
+    monkeypatch.setattr("app.core.winapi._user32", lambda: fake)
+
+    assert find_top_window("Gladron Core", 0.0) == 2
+
+
+def test_find_top_window_ignores_invisible_and_times_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeWindowUser32({1: "Gladron Core"}, visible=set())
+    monkeypatch.setattr("app.core.winapi.is_windows", lambda: True)
+    monkeypatch.setattr("app.core.winapi._user32", lambda: fake)
+
+    assert find_top_window("Gladron Core", 0.0) is None
+
+
+class _FakeIconUser32:
+    def __init__(self) -> None:
+        self.loads: list[tuple[str, int, int]] = []
+        self.messages: list[tuple[int, int, int]] = []
+
+    def LoadImageW(
+        self,
+        _hinst: object,
+        name: object,
+        _type: int,
+        cx: int,
+        cy: int,
+        _flags: int,
+    ) -> int:
+        self.loads.append((str(name), cx, cy))
+        return 1000 + cx
+
+    def SendMessageW(self, hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+        self.messages.append((msg, wparam, lparam))
+        return 0
+
+
+def test_set_window_icon_loads_small_and_big(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    fake = _FakeIconUser32()
+    monkeypatch.setattr("app.core.winapi.is_windows", lambda: True)
+    monkeypatch.setattr("app.core.winapi._user32", lambda: fake)
+    icon = tmp_path / "gladron.ico"
+    icon.write_bytes(b"icon")
+
+    assert set_window_icon(77, icon) is True
+    assert [(cx, cy) for _name, cx, cy in fake.loads] == [(16, 16), (32, 32)]
+    assert [message[1] for message in fake.messages] == [0, 1]
+
+
+class _FakeDwm:
+    def __init__(self, result: int = 0) -> None:
+        self.result = result
+        self.calls: list[tuple[int, int]] = []
+
+    def DwmSetWindowAttribute(
+        self, hwnd: int, attribute: int, _pv: object, _cb: int
+    ) -> int:
+        self.calls.append((hwnd, attribute))
+        return self.result
+
+
+def test_set_dark_title_bar_sets_dark_mode_and_caption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeDwm()
+    monkeypatch.setattr("app.core.winapi.is_windows", lambda: True)
+    monkeypatch.setattr("app.core.winapi._dwmapi", lambda: fake)
+
+    assert set_dark_title_bar(55, (16, 20, 28)) is True
+    assert [attribute for _hwnd, attribute in fake.calls] == [20, 35]
+
+
+def test_set_dark_title_bar_returns_false_on_old_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeDwm(result=-1)
+    monkeypatch.setattr("app.core.winapi.is_windows", lambda: True)
+    monkeypatch.setattr("app.core.winapi._dwmapi", lambda: fake)
+
+    assert set_dark_title_bar(55, None) is False
+
+
+@pytest.mark.windows_only
+def test_set_dark_title_bar_real_dwm_invalid_handle_returns_false() -> None:
+    assert set_dark_title_bar(0, None) is False
 
 
 @pytest.mark.windows_only

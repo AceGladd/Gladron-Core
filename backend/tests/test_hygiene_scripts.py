@@ -488,11 +488,13 @@ def test_powershell_scripts_parse_cleanly() -> None:
     repo_root = Path(__file__).resolve().parent.parent.parent
     start_script = repo_root / "scripts" / "start_gladron.ps1"
     uninstall_script = repo_root / "scripts" / "uninstall.ps1"
+    shortcut_script = repo_root / "scripts" / "install_shortcut.ps1"
 
     assert start_script.is_file()
     assert uninstall_script.is_file()
+    assert shortcut_script.is_file()
 
-    for ps_file in [start_script, uninstall_script]:
+    for ps_file in [start_script, uninstall_script, shortcut_script]:
         target_path = ps_file.as_posix()
         ps_code = (
             "$errors = $null; $tokens = $null;\n"
@@ -533,8 +535,81 @@ def test_start_gladron_dry_run_output_and_safety(tmp_path: Path) -> None:
     for step in range(1, 7):
         assert f"[{step}/6]" in stdout
 
-    # Assert token never appears
-    assert "token" not in stdout.lower() or "tech-lock" in stdout.lower()
+    # Detached pythonw launch with hidden window and health polling
+    assert "pythonw.exe" in stdout
+    assert "Start-Process" in stdout
+    assert "-WindowStyle Hidden" in stdout
+    assert "http://127.0.0.1:8420/api/health" in stdout
+    assert "20 seconds" in stdout
+    assert "--force-dark-mode" not in stdout
+    assert "--app-id" not in stdout
+    assert "token" not in stdout.lower()
+
+    # Doctor transcript target is announced when diagnostics run
+    doc_cmd = cmd[:-1]  # drop -SkipDoctor
+    doc_res = subprocess.run(doc_cmd, capture_output=True, text=True, check=False)
+    assert doc_res.returncode == 0
+    assert "startup-doctor.txt" in doc_res.stdout
+
+    # Foreground mode keeps the attached python.exe behavior
+    fg_cmd = [*cmd, "-Foreground"]
+    fg_res = subprocess.run(fg_cmd, capture_output=True, text=True, check=False)
+    assert fg_res.returncode == 0
+    assert "Foreground mode" in fg_res.stdout
+    assert "python.exe" in fg_res.stdout
+    assert "Start-Process" not in fg_res.stdout
+
+
+@pytest.mark.windows_only
+def test_install_shortcut_whatif_and_repo_guard(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    shortcut_script = repo_root / "scripts" / "install_shortcut.ps1"
+
+    res = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(shortcut_script),
+            "-WhatIf",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    out = res.stdout
+    assert "Gladron Core.lnk" in out
+    assert "pythonw.exe" in out
+    assert "-m app.launcher" in out
+    assert "gladron.ico" in out
+    assert "Desktop" in out or "Desktop.lnk" in out
+    assert "Start Menu" in out
+    assert "token" not in out.lower()
+
+    # Refuses to run outside the repository.
+    outside = tmp_path / "scripts"
+    outside.mkdir()
+    copied = outside / "install_shortcut.ps1"
+    copied.write_bytes(shortcut_script.read_bytes())
+    outside_res = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(copied),
+            "-WhatIf",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert outside_res.returncode != 0
+    assert "inside the Gladron Core repository" in (outside_res.stderr + outside_res.stdout)
 
 
 @pytest.mark.windows_only

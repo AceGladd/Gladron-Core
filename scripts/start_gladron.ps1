@@ -2,7 +2,8 @@
 param(
     [switch]$DryRun,
     [switch]$NoWindow,
-    [switch]$SkipDoctor
+    [switch]$SkipDoctor,
+    [switch]$Foreground
 )
 
 Set-StrictMode -Version Latest
@@ -15,6 +16,21 @@ if ($DryRun) {
     Write-Host "[DryRun] Located repository root: $RepoRoot"
 }
 
+# Resolve the Gladron data directory (same rule as the Python launcher)
+if ($env:GLADRON_DATA_DIR) {
+    $DataDir = $env:GLADRON_DATA_DIR
+} elseif ($env:LOCALAPPDATA) {
+    $DataDir = Join-Path $env:LOCALAPPDATA "Gladron"
+} else {
+    throw "Neither GLADRON_DATA_DIR nor LOCALAPPDATA is set"
+}
+$LogsDir = Join-Path $DataDir "logs"
+$DoctorLog = Join-Path $LogsDir "startup-doctor.txt"
+$Port = 8420
+if ($env:GLADRON_API_PORT) {
+    $Port = [int]$env:GLADRON_API_PORT
+}
+
 # [2/6] Verify backend virtual environment
 Write-Host "[2/6] Verifying backend virtual environment..."
 $lockFile = Join-Path $RepoRoot "backend\requirements.lock"
@@ -24,6 +40,7 @@ if (-not (Test-Path $lockFile)) {
 
 $venvDir = Join-Path $RepoRoot "backend\.venv"
 $pythonExe = Join-Path $venvDir "Scripts\python.exe"
+$pythonwExe = Join-Path $venvDir "Scripts\pythonw.exe"
 $pipExe = Join-Path $venvDir "Scripts\pip.exe"
 
 if (-not (Test-Path $venvDir)) {
@@ -91,19 +108,25 @@ if (-not (Test-Path $frontendIndex)) {
     }
 }
 
-# [4/6] Run system diagnostics (quick mode)
+# [4/6] Run system diagnostics (quick mode) and save the transcript
 Write-Host "[4/6] Running system diagnostics..."
 if (-not $SkipDoctor) {
     $docScript = Join-Path $RepoRoot ".gladron_brain\scripts\doctor.py"
-    $docCmd = "& `"$pythonExe`" `"$docScript`" --quick"
+    $docCmd = "& `"$pythonExe`" `"$docScript`" --quick | Tee-Object -FilePath `"$DoctorLog`""
     if ($DryRun) {
         Write-Host "[DryRun] $docCmd"
+        Write-Host "[DryRun] Doctor output will be written to $DoctorLog"
     } else {
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
         if (Test-Path $docScript) {
-            & $pythonExe $docScript --quick
-            if ($LASTEXITCODE -eq 2) {
+            $doctorOutput = & $pythonExe $docScript --quick 2>&1
+            $doctorExit = $LASTEXITCODE
+            $doctorOutput | Tee-Object -FilePath $DoctorLog
+            if ($doctorExit -eq 2) {
                 throw "Doctor quick check reported fatal failure (exit code 2)"
             }
+        } else {
+            "Doctor script not found: $docScript" | Tee-Object -FilePath $DoctorLog
         }
     }
 } else {
@@ -119,25 +142,59 @@ $launcherArgs = @("-m", "app.launcher")
 if ($NoWindow) {
     $launcherArgs += "--no-window"
 }
-$startCmd = "Push-Location `"$backendDir`"; & `"$pythonExe`" $($launcherArgs -join ' ')"
 
-$appExitCode = 0
-if ($DryRun) {
-    Write-Host "[DryRun] $startCmd"
+if ($Foreground) {
+    $startCmd = "Push-Location `"$backendDir`"; & `"$pythonExe`" $($launcherArgs -join ' ')"
+    if ($DryRun) {
+        Write-Host "[DryRun] Foreground mode: $startCmd"
+    } else {
+        Push-Location $backendDir
+        try {
+            & $pythonExe @launcherArgs
+            $appExitCode = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        Write-Host "[6/6] Application exited."
+        exit $appExitCode
+    }
 } else {
-    Push-Location $backendDir
-    try {
-        & $pythonExe @launcherArgs
-        $appExitCode = $LASTEXITCODE
-    } finally {
-        Pop-Location
+    $argList = $launcherArgs -join " "
+    $startCmd = "Start-Process -FilePath `"$pythonwExe`" -ArgumentList '$argList' -WorkingDirectory `"$backendDir`" -WindowStyle Hidden"
+    if ($DryRun) {
+        Write-Host "[DryRun] $startCmd"
+        Write-Host "[DryRun] Poll http://127.0.0.1:$Port/api/health for up to 20 seconds"
+        Write-Host "[DryRun] On failure: print log path and exit 4"
+    } else {
+        if (-not (Test-Path $pythonwExe)) {
+            throw "pythonw.exe not found in the backend virtual environment: $pythonwExe"
+        }
+        Start-Process -FilePath $pythonwExe -ArgumentList $argList -WorkingDirectory $backendDir -WindowStyle Hidden | Out-Null
+
+        $deadline = (Get-Date).AddSeconds(20)
+        $healthy = $false
+        $healthUrl = "http://127.0.0.1:$Port/api/health"
+        while ((Get-Date) -lt $deadline) {
+            try {
+                Invoke-RestMethod -Uri $healthUrl -TimeoutSec 1 -ErrorAction Stop | Out-Null
+                $healthy = $true
+                break
+            } catch {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        if (-not $healthy) {
+            Write-Host "Gladron Core did not become healthy within 20 seconds."
+            Write-Host "Check the logs at: $LogsDir"
+            exit 4
+        }
     }
 }
 
-# [6/6] Propagate application exit code
-Write-Host "[6/6] Application exited."
+# [6/6] Done
+Write-Host "[6/6] Application started."
 if ($DryRun) {
-    Write-Host "[DryRun] Propagate exit code 0"
+    Write-Host "[DryRun] Propagate exit code 0 after health check"
     return 0
 }
-exit $appExitCode
+exit 0

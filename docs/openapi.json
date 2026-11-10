@@ -1,6 +1,42 @@
 {
   "components": {
     "schemas": {
+      "AddRootRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "AddRootRequest",
+        "type": "object"
+      },
+      "AddRootResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "string"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "roots"
+        ],
+        "title": "AddRootResponse",
+        "type": "object"
+      },
       "AdrDetail": {
         "additionalProperties": false,
         "properties": {
@@ -123,6 +159,48 @@
         "title": "AdrStatus",
         "type": "string"
       },
+      "AnalysisStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/FolderInspectionResponse"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Markdown"
+          }
+        },
+        "required": [
+          "status",
+          "inspection",
+          "summary_markdown",
+          "error_code"
+        ],
+        "title": "AnalysisStatusResponse",
+        "type": "object"
+      },
       "Answer": {
         "additionalProperties": false,
         "description": "User or automated resolution for a specific architectural fork.",
@@ -155,6 +233,37 @@
           "answered_by"
         ],
         "title": "Answer",
+        "type": "object"
+      },
+      "ApproveAnalysisRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "init_git": {
+            "default": false,
+            "title": "Init Git",
+            "type": "boolean"
+          },
+          "initial_commit": {
+            "default": false,
+            "title": "Initial Commit",
+            "type": "boolean"
+          }
+        },
+        "title": "ApproveAnalysisRequest",
+        "type": "object"
+      },
+      "ApproveAnalysisResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ApproveAnalysisResponse",
         "type": "object"
       },
       "ApproveProposalRequest": {
@@ -469,6 +578,92 @@
         "title": "BrainTreeResponse",
         "type": "object"
       },
+      "ChatExchangeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "assistant_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "system_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_message": {
+            "$ref": "#/components/schemas/MessageView"
+          }
+        },
+        "required": [
+          "user_message"
+        ],
+        "title": "ChatExchangeResponse",
+        "type": "object"
+      },
+      "ChatSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "provider",
+          "model",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ChatSummary",
+        "type": "object"
+      },
       "CheckStatus": {
         "description": "Execution status outcome of a diagnostic check.",
         "enum": [
@@ -744,6 +939,26 @@
         "title": "CreateArrRequest",
         "type": "object"
       },
+      "CreateChatRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CreateChatRequest",
+        "type": "object"
+      },
       "CreateProjectRequest": {
         "additionalProperties": false,
         "properties": {
@@ -815,6 +1030,20 @@
           "plan"
         ],
         "title": "DecomposeResponse",
+        "type": "object"
+      },
+      "DeleteChatResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "DeleteChatResponse",
         "type": "object"
       },
       "DoctorCheckResultView": {
@@ -1041,6 +1270,66 @@
           "truncated"
         ],
         "title": "FileDiff",
+        "type": "object"
+      },
+      "FolderInspectionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "has_git": {
+            "title": "Has Git",
+            "type": "boolean"
+          },
+          "is_empty": {
+            "title": "Is Empty",
+            "type": "boolean"
+          },
+          "languages": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Languages",
+            "type": "object"
+          },
+          "manifests": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manifests",
+            "type": "array"
+          },
+          "requires_approval": {
+            "title": "Requires Approval",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "exists",
+          "is_empty",
+          "file_count",
+          "truncated",
+          "has_git",
+          "languages",
+          "manifests",
+          "size_bytes",
+          "requires_approval"
+        ],
+        "title": "FolderInspectionResponse",
         "type": "object"
       },
       "FootprintReport": {
@@ -1411,6 +1700,20 @@
         "title": "InceptionStatusResponse",
         "type": "object"
       },
+      "InspectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "InspectRequest",
+        "type": "object"
+      },
       "LadderStatsModel": {
         "additionalProperties": false,
         "properties": {
@@ -1458,6 +1761,74 @@
           "update_proposal_id"
         ],
         "title": "MaintRequestBody",
+        "type": "object"
+      },
+      "MessageView": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "used_fallback": {
+            "title": "Used Fallback",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content",
+          "provider",
+          "model",
+          "used_fallback",
+          "tokens_in",
+          "tokens_out",
+          "created_at"
+        ],
+        "title": "MessageView",
         "type": "object"
       },
       "ModuleDiffResponse": {
@@ -1754,6 +2125,31 @@
         "title": "PathRequestBody",
         "type": "object"
       },
+      "PickFolderResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "PickFolderResponse",
+        "type": "object"
+      },
       "Plan": {
         "additionalProperties": false,
         "description": "Collection of modules comprising a decomposed project roadmap.",
@@ -2011,6 +2407,22 @@
         "title": "PlanStatusResponse",
         "type": "object"
       },
+      "PostMessageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "PostMessageRequest",
+        "type": "object"
+      },
       "PreviewPromptResponse": {
         "additionalProperties": false,
         "description": "Compiled prompt text and token/digest metrics for inspection.",
@@ -2078,8 +2490,18 @@
             "title": "Id",
             "type": "string"
           },
+          "is_existing_codebase": {
+            "default": false,
+            "title": "Is Existing Codebase",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "onboarding_status": {
+            "default": "ready",
+            "title": "Onboarding Status",
             "type": "string"
           },
           "repo_path": {
@@ -2456,6 +2878,22 @@
         "title": "RejectProposalRequest",
         "type": "object"
       },
+      "RenameChatRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "RenameChatRequest",
+        "type": "object"
+      },
       "RetryFromLevelRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2474,12 +2912,34 @@
       },
       "RouteEntry": {
         "additionalProperties": false,
-        "description": "Routing destination for a specific purpose.",
+        "description": "Routing destination and optional quota fallback for a specific purpose or default.",
         "properties": {
           "custom": {
             "default": false,
             "title": "Custom",
             "type": "boolean"
+          },
+          "fallback_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Model"
+          },
+          "fallback_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Provider"
           },
           "model": {
             "title": "Model",
@@ -3216,9 +3676,60 @@
         ]
       }
     },
+    "/api/llm/brands": {
+      "get": {
+        "description": "List all 10 provider brands with key presence (never values) and catalog status.",
+        "operationId": "list_brands_api_llm_brands_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Brands Api Llm Brands Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Brands",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/llm/catalog": {
+      "get": {
+        "description": "Return both provider brands and the merged model catalog in a single response.",
+        "operationId": "get_catalog_api_llm_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Catalog Api Llm Catalog Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Catalog",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
     "/api/llm/models": {
       "get": {
-        "description": "List registered LLM models, optionally filtered by provider and capability tag.",
+        "description": "List registered LLM models, triggering a single-flight background refresh when stale.",
         "operationId": "list_models_api_llm_models_get",
         "parameters": [
           {
@@ -3289,7 +3800,7 @@
     },
     "/api/llm/models/refresh": {
       "post": {
-        "description": "Trigger a catalog refresh from upstream provider APIs.",
+        "description": "Trigger a catalog refresh from upstream provider APIs and include catalog_status.",
         "operationId": "refresh_models_api_llm_models_refresh_post",
         "requestBody": {
           "content": {
@@ -3306,9 +3817,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Refresh Models Api Llm Models Refresh Post",
                   "type": "object"
                 }
@@ -3461,6 +3970,446 @@
         "summary": "Create Project",
         "tags": [
           "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/analysis": {
+      "get": {
+        "operationId": "get_analysis_api_projects__pid__analysis_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Analysis",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/projects/{pid}/analysis/approve": {
+      "post": {
+        "operationId": "approve_analysis_api_projects__pid__analysis_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveAnalysisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveAnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Analysis",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/projects/{pid}/chats": {
+      "get": {
+        "operationId": "list_chats_api_projects__pid__chats_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChatSummary"
+                  },
+                  "title": "Response List Chats Api Projects  Pid  Chats Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chats",
+        "tags": [
+          "chats"
+        ]
+      },
+      "post": {
+        "operationId": "create_chat_api_projects__pid__chats_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Chat",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/projects/{pid}/chats/{chat_id}": {
+      "delete": {
+        "operationId": "delete_chat_api_projects__pid__chats__chat_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Chat",
+        "tags": [
+          "chats"
+        ]
+      },
+      "patch": {
+        "operationId": "rename_chat_api_projects__pid__chats__chat_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Chat",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/projects/{pid}/chats/{chat_id}/messages": {
+      "get": {
+        "operationId": "list_messages_api_projects__pid__chats__chat_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MessageView"
+                  },
+                  "title": "Response List Messages Api Projects  Pid  Chats  Chat Id  Messages Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Messages",
+        "tags": [
+          "chats"
+        ]
+      },
+      "post": {
+        "operationId": "post_message_api_projects__pid__chats__chat_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatExchangeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Message",
+        "tags": [
+          "chats"
         ]
       }
     },
@@ -5743,7 +6692,7 @@
         ]
       },
       "put": {
-        "description": "Update task purpose routing designations for a project.",
+        "description": "Update task purpose routing designations (including default and fallback) for a project.",
         "operationId": "put_project_routes_api_projects__project_id__llm_routes_put",
         "parameters": [
           {
@@ -5791,6 +6740,51 @@
           }
         },
         "summary": "Put Project Routes",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/llm/usage": {
+      "get": {
+        "description": "Aggregate LLM token usage, calls, and cost per (provider, model) in SQL for a project.",
+        "operationId": "get_project_usage_api_projects__project_id__llm_usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Usage Api Projects  Project Id  Llm Usage Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Usage",
         "tags": [
           "llm"
         ]
@@ -7168,6 +8162,109 @@
         "summary": "Get Worker Probes",
         "tags": [
           "workers"
+        ]
+      }
+    },
+    "/api/workspace/inspect": {
+      "post": {
+        "operationId": "inspect_api_workspace_inspect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderInspectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/workspace/pick-folder": {
+      "post": {
+        "operationId": "pick_folder_api_workspace_pick_folder_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickFolderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pick Folder",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/workspace/roots": {
+      "post": {
+        "operationId": "add_root_api_workspace_roots_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddRootResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Root",
+        "tags": [
+          "workspace"
         ]
       }
     },

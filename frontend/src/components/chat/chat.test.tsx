@@ -1,10 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { planning as planningApi } from "../../api/endpoints";
+import {
+  chats as chatsApi,
+  planning as planningApi,
+} from "../../api/endpoints";
+import type { ChatMessage, ChatSession } from "../../api/types";
+import { useChatsStore } from "../../store/chats";
 import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
 import { ChatPane } from "./ChatPane";
+import { ChatWorkspace } from "./ChatWorkspace";
 import { PlanReview } from "./PlanReview";
 
 beforeAll(() => {
@@ -18,12 +24,64 @@ beforeAll(() => {
   }
 });
 
+function chatSession(id: string, title: string): ChatSession {
+  return {
+    id,
+    title,
+    provider: null,
+    model: null,
+    created_at: "2026-11-10T00:00:00.000Z",
+    updated_at: "2026-11-10T00:00:00.000Z",
+  };
+}
+
+function chatMessage(
+  id: string,
+  role: ChatMessage["role"],
+  content: string,
+  overrides: Partial<ChatMessage> = {},
+): ChatMessage {
+  return {
+    id,
+    role,
+    content,
+    provider: role === "assistant" ? "anthropic" : null,
+    model: role === "assistant" ? "claude-sonnet-4-5" : null,
+    used_fallback: false,
+    tokens_in: 0,
+    tokens_out: 0,
+    created_at: "2026-11-10T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function mockConversations(): void {
+  vi.spyOn(chatsApi, "list").mockImplementation((pid: string) =>
+    Promise.resolve(
+      pid === "p1"
+        ? [chatSession("c1", "Alpha chat"), chatSession("c2", "Alpha second")]
+        : [chatSession("c3", "Beta chat"), chatSession("c4", "Beta second")],
+    ),
+  );
+  vi.spyOn(chatsApi, "messages").mockImplementation((_pid: string, chatId: string) =>
+    Promise.resolve(
+      chatId === "c1"
+        ? [chatMessage("m1", "user", "hello from alpha")]
+        : chatId === "c3"
+          ? [chatMessage("m3", "user", "hello from beta")]
+          : chatId === "c4"
+            ? [chatMessage("m4", "user", "hello from beta second")]
+            : [],
+    ),
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-describe("ChatPane (Report & Corrections Console)", () => {
+describe("ChatPane (chat workspace, approval, and specification drawer)", () => {
   beforeEach(() => {
     useProjectsStore.setState({
       projects: [
@@ -33,12 +91,18 @@ describe("ChatPane (Report & Corrections Console)", () => {
           repo_path: "C:/p1",
           base_branch: "master",
           created_at: "2026-11-08T00:00:00Z",
+          onboarding_status: "ready",
+          is_existing_codebase: false,
         },
       ],
       activeProjectId: "p1",
+      analysis: {},
       loading: false,
       error: null,
     });
+    useChatsStore.setState({ byProject: {} });
+    vi.spyOn(chatsApi, "list").mockResolvedValue([]);
+    vi.spyOn(chatsApi, "messages").mockResolvedValue([]);
   });
 
   describe("Report Upload Size and Type Limits", () => {
@@ -99,8 +163,7 @@ describe("ChatPane (Report & Corrections Console)", () => {
       const textarea = screen.getByLabelText("Report specification");
       fireEvent.change(textarea, { target: { value: "Build e-commerce cart" } });
 
-      const startBtn = screen.getByRole("button", { name: "Start inception" });
-      fireEvent.click(startBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Start inception" }));
 
       await waitFor(() => {
         expect(startSpy).toHaveBeenCalledWith("p1", { spec: "Build e-commerce cart" });
@@ -116,8 +179,7 @@ describe("ChatPane (Report & Corrections Console)", () => {
 
       render(<ChatPane projectId="p1" />);
 
-      const decomposeBtn = screen.getByRole("button", { name: "Decompose" });
-      fireEvent.click(decomposeBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Decompose" }));
 
       await waitFor(() => {
         expect(decomposeSpy).toHaveBeenCalledWith("p1");
@@ -135,21 +197,16 @@ describe("ChatPane (Report & Corrections Console)", () => {
         title: "Fix validation rule",
       });
 
-      render(
-        <ChatPane projectId="p1" onSubmitCorrection={submitCorrectionMock} />,
-      );
+      render(<ChatPane projectId="p1" onSubmitCorrection={submitCorrectionMock} />);
 
-      // Add a correction
-      const input = screen.getByPlaceholderText(/Type a correction/);
-      fireEvent.change(input, { target: { value: "Fix validation rule on user emails" } });
+      fireEvent.change(screen.getByPlaceholderText(/Type a correction/), {
+        target: { value: "Fix validation rule on user emails" },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Add correction" }));
 
-      // Message is rendered
       expect(screen.getByText("Fix validation rule on user emails")).toBeInTheDocument();
 
-      // Click 'Send as correction'
-      const sendCorrectionBtn = screen.getByRole("button", { name: "Send as correction" });
-      fireEvent.click(sendCorrectionBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Send as correction" }));
 
       await waitFor(() => {
         expect(submitCorrectionMock).toHaveBeenCalledWith(
@@ -169,21 +226,15 @@ describe("ChatPane (Report & Corrections Console)", () => {
         title: "Strict email check",
       });
 
-      render(
-        <ChatPane projectId="p1" onSubmitCorrection={submitCorrectionMock} />,
-      );
+      render(<ChatPane projectId="p1" onSubmitCorrection={submitCorrectionMock} />);
 
-      // Add a correction
-      const input = screen.getByPlaceholderText(/Type a correction/);
-      fireEvent.change(input, { target: { value: "Strict email check requirement" } });
+      fireEvent.change(screen.getByPlaceholderText(/Type a correction/), {
+        target: { value: "Strict email check requirement" },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Add correction" }));
 
-      // Click 'Save as rule' -> confirm dialog
-      const saveRuleBtn = screen.getByRole("button", { name: "Save as rule" });
-      fireEvent.click(saveRuleBtn);
-
-      const confirmBtn = screen.getByRole("button", { name: "Confirm" });
-      fireEvent.click(confirmBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Save as rule" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
       await waitFor(() => {
         expect(submitCorrectionMock).toHaveBeenCalledWith(
@@ -197,27 +248,255 @@ describe("ChatPane (Report & Corrections Console)", () => {
     });
   });
 
-  describe("Honest Caption & SafeMarkdown Attack Strings", () => {
-    it("displays honest caption stating lack of chat endpoint", () => {
+  describe("Workspace shell and drawer", () => {
+    it("removes the legacy caption and renders the chat workspace", () => {
       render(<ChatPane projectId="p1" />);
 
-      expect(screen.getByText("Report and Corrections Console")).toBeInTheDocument();
-      expect(
-        screen.getByText(/Interactive assistant chat endpoints are not available/i),
-      ).toBeInTheDocument();
+      expect(screen.queryByText("Report and Corrections Console")).not.toBeInTheDocument();
+      expect(screen.getByTestId("chat-workspace")).toBeInTheDocument();
+      expect(screen.getByTestId("spec-drawer")).toBeInTheDocument();
+    });
+
+    it("collapses and reopens the specification drawer", () => {
+      render(<ChatPane projectId="p1" />);
+
+      fireEvent.click(screen.getByRole("button", { name: /Specification & rules/ }));
+      expect(screen.queryByTestId("spec-drawer")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Specification & rules/ }));
+      expect(screen.getByTestId("spec-drawer")).toBeInTheDocument();
+    });
+
+    it("renders ProjectHub when no project is selected", () => {
+      useProjectsStore.setState({ activeProjectId: null });
+      render(<ChatPane projectId={null} />);
+
+      expect(screen.getByTestId("project-hub")).toBeInTheDocument();
+      expect(screen.queryByTestId("chat-workspace")).not.toBeInTheDocument();
+    });
+
+    it("renders the approval card above the workspace for pending projects", () => {
+      useProjectsStore.setState({
+        projects: [
+          {
+            id: "p1",
+            name: "Existing",
+            repo_path: "C:/p1",
+            base_branch: "main",
+            created_at: "2026-11-08T00:00:00Z",
+            onboarding_status: "pending_approval",
+            is_existing_codebase: true,
+          },
+        ],
+        analysis: {
+          p1: {
+            status: "pending_approval",
+            inspection: {
+              exists: true,
+              is_empty: false,
+              file_count: 3,
+              truncated: false,
+              has_git: true,
+              languages: { Python: 3 },
+              manifests: [],
+              size_bytes: 10,
+              requires_approval: true,
+            },
+            summary_markdown: null,
+            error_code: null,
+          },
+        },
+      });
+
+      render(<ChatPane projectId="p1" />);
+
+      expect(screen.getByTestId("analysis-approval")).toBeInTheDocument();
+      expect(screen.getByTestId("chat-workspace")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Approve & analyze/ })).toBeInTheDocument();
     });
 
     it("renders malicious markdown strings safely without creating hostile elements", () => {
       render(<ChatPane projectId="p1" />);
 
       const hostile = '<img src="x" onerror="window.__attack=true" />';
-      const input = screen.getByPlaceholderText(/Type a correction/);
-      fireEvent.change(input, { target: { value: hostile } });
+      fireEvent.change(screen.getByPlaceholderText(/Type a correction/), {
+        target: { value: hostile },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Add correction" }));
 
-      // No image element should be created in DOM
       expect(document.querySelector("img")).toBeNull();
     });
+  });
+});
+
+describe("ChatWorkspace", () => {
+  beforeEach(() => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "Project 1",
+          repo_path: "C:/p1",
+          base_branch: "master",
+          created_at: "2026-11-08T00:00:00Z",
+          onboarding_status: "ready",
+          is_existing_codebase: false,
+        },
+      ],
+      activeProjectId: "p1",
+      analysis: {},
+      loading: false,
+      error: null,
+    });
+    useChatsStore.setState({ byProject: {} });
+  });
+
+  it("keeps two projects with two chats isolated", async () => {
+    mockConversations();
+
+    const { rerender } = render(<ChatWorkspace projectId="p1" />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Alpha chat" })).toBeInTheDocument();
+    });
+    expect(screen.getByText("hello from alpha")).toBeInTheDocument();
+
+    rerender(<ChatWorkspace projectId="p2" />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Beta chat" })).toBeInTheDocument();
+    });
+    expect(screen.getByText("hello from beta")).toBeInTheDocument();
+    expect(screen.queryByText("hello from alpha")).not.toBeInTheDocument();
+
+    const state = useChatsStore.getState().byProject;
+    expect(state.p1?.sessions.map((session) => session.id)).toEqual(["c1", "c2"]);
+    expect(state.p2?.sessions.map((session) => session.id)).toEqual(["c3", "c4"]);
+    expect(state.p1?.messages.c1?.[0]?.content).toBe("hello from alpha");
+    expect(state.p2?.messages.c3?.[0]?.content).toBe("hello from beta");
+  });
+
+  it("supports Ctrl+T, Ctrl+Tab, Ctrl+W, and F2 rename shortcuts", async () => {
+    mockConversations();
+    const createSpy = vi
+      .spyOn(chatsApi, "create")
+      .mockResolvedValue(chatSession("c4", "New chat"));
+    const removeSpy = vi
+      .spyOn(chatsApi, "remove")
+      .mockResolvedValue({ deleted: true });
+    const renameSpy = vi
+      .spyOn(chatsApi, "rename")
+      .mockResolvedValue(chatSession("c1", "Renamed chat"));
+
+    render(<ChatWorkspace projectId="p1" />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Alpha chat" })).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith("p1", undefined);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "New chat" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    await waitFor(() => {
+      expect(removeSpy).toHaveBeenCalledWith("p1", "c4");
+    });
+
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    await waitFor(() => {
+      expect(useChatsStore.getState().byProject.p1?.activeId).toBe("c2");
+    });
+
+    const alphaTab = screen.getByRole("tab", { name: "Alpha chat" });
+    alphaTab.focus();
+    fireEvent.keyDown(alphaTab, { key: "F2" });
+    const renameInput = screen.getByLabelText("Rename chat");
+    fireEvent.change(renameInput, { target: { value: "Renamed chat" } });
+    fireEvent.keyDown(renameInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(renameSpy).toHaveBeenCalledWith("p1", "c1", "Renamed chat");
+    });
+  });
+
+  it("shows an optimistic user message and rolls back on send failure", async () => {
+    mockConversations();
+    let rejectSend: (reason: unknown) => void = () => undefined;
+    vi.spyOn(chatsApi, "send").mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectSend = reject;
+      }),
+    );
+
+    render(<ChatWorkspace projectId="p1" />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Alpha chat" })).toBeInTheDocument();
+    });
+
+    const composer = screen.getByLabelText("Message");
+    fireEvent.change(composer, { target: { value: "please explain" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(
+        useChatsStore.getState().byProject.p1?.messages.c1?.some(
+          (message) => message.content === "please explain",
+        ),
+      ).toBe(true);
+    });
+
+    rejectSend(new Error("network down"));
+    await waitFor(() => {
+      expect(
+        useChatsStore.getState().byProject.p1?.messages.c1?.some(
+          (message) => message.content === "please explain",
+        ),
+      ).toBe(false);
+    });
+    expect(screen.getByLabelText("Message")).toHaveValue("please explain");
+    expect(screen.getByRole("alert")).toHaveTextContent("network down");
+  });
+
+  it("renders the quota fallback badge and model badge", async () => {
+    vi.spyOn(chatsApi, "list").mockResolvedValue([chatSession("c1", "Alpha chat")]);
+    vi.spyOn(chatsApi, "messages").mockResolvedValue([
+      chatMessage("a1", "assistant", "fallback answer", {
+        model: "model-b",
+        used_fallback: true,
+      }),
+    ]);
+
+    render(<ChatWorkspace projectId="p1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("fallback answer")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Quota fallback")).toBeInTheDocument();
+    expect(screen.getByText("model-b")).toBeInTheDocument();
+  });
+
+  it("shows system notices with an Open Settings → Models action", async () => {
+    vi.spyOn(chatsApi, "list").mockResolvedValue([chatSession("c1", "Alpha chat")]);
+    vi.spyOn(chatsApi, "messages").mockResolvedValue([
+      chatMessage("s1", "system", "No model is configured for this project."),
+    ]);
+    const onOpenSettings = vi.fn();
+
+    render(<ChatWorkspace projectId="p1" onOpenSettings={onOpenSettings} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("No model is configured for this project."),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings → Models" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("models");
   });
 });
 
@@ -303,15 +582,10 @@ describe("PlanReview", () => {
     it("disables approve button when an active unsaved draft exists", () => {
       render(<PlanReview projectId="p1" />);
 
-      // Initially enabled
       const approveBtn = screen.getByRole("button", { name: "Approve plan" });
       expect(approveBtn).not.toBeDisabled();
 
-      // Enter edit mode on module 1
-      const editButtons = screen.getAllByRole("button", { name: "Edit module" });
-      fireEvent.click(editButtons[0]!);
-
-      // Now approve button should be disabled due to unsaved draft
+      fireEvent.click(screen.getAllByRole("button", { name: "Edit module" })[0]!);
       expect(approveBtn).toBeDisabled();
     });
   });
@@ -320,14 +594,11 @@ describe("PlanReview", () => {
     it("prevents saving module when any criterion is under 15 characters", () => {
       render(<PlanReview projectId="p1" />);
 
-      const editBtn = screen.getAllByRole("button", { name: "Edit module" })[0]!;
-      fireEvent.click(editBtn);
-
-      const critInput = screen.getByLabelText("Criterion 1");
-      fireEvent.change(critInput, { target: { value: "Too short" } });
-
-      const saveBtn = screen.getByRole("button", { name: "Save module" });
-      fireEvent.click(saveBtn);
+      fireEvent.click(screen.getAllByRole("button", { name: "Edit module" })[0]!);
+      fireEvent.change(screen.getByLabelText("Criterion 1"), {
+        target: { value: "Too short" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save module" }));
 
       expect(
         screen.getByText("Acceptance criteria must each be at least 15 characters long."),
@@ -337,26 +608,16 @@ describe("PlanReview", () => {
     it("reorders, adds, and removes criteria via keyboard buttons", () => {
       render(<PlanReview projectId="p1" />);
 
-      const editBtn = screen.getAllByRole("button", { name: "Edit module" })[0]!;
-      fireEvent.click(editBtn);
-
-      // Add new criterion
-      const addCritBtn = screen.getByRole("button", { name: "+ Add criterion" });
-      fireEvent.click(addCritBtn);
+      fireEvent.click(screen.getAllByRole("button", { name: "Edit module" })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: "+ Add criterion" }));
 
       const critInputs = screen.getAllByRole("textbox", { name: /Criterion/ });
       expect(critInputs.length).toBe(2);
 
-      // Move criterion 2 up
-      const moveUpBtn = screen.getByRole("button", { name: "Move criterion 2 up" });
-      fireEvent.click(moveUpBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Move criterion 2 up" }));
+      fireEvent.click(screen.getAllByRole("button", { name: /Remove criterion/ })[0]!);
 
-      // Remove criterion
-      const removeBtn = screen.getAllByRole("button", { name: /Remove criterion/ })[0]!;
-      fireEvent.click(removeBtn);
-
-      const remainingInputs = screen.getAllByRole("textbox", { name: /Criterion/ });
-      expect(remainingInputs.length).toBe(1);
+      expect(screen.getAllByRole("textbox", { name: /Criterion/ }).length).toBe(1);
     });
 
     it("calls editModule with only changed fields upon saving", async () => {
@@ -366,14 +627,11 @@ describe("PlanReview", () => {
 
       render(<PlanReview projectId="p1" />);
 
-      const editBtn = screen.getAllByRole("button", { name: "Edit module" })[0]!;
-      fireEvent.click(editBtn);
-
-      const titleInput = screen.getByLabelText("Title");
-      fireEvent.change(titleInput, { target: { value: "Database Models V2" } });
-
-      const saveBtn = screen.getByRole("button", { name: "Save module" });
-      fireEvent.click(saveBtn);
+      fireEvent.click(screen.getAllByRole("button", { name: "Edit module" })[0]!);
+      fireEvent.change(screen.getByLabelText("Title"), {
+        target: { value: "Database Models V2" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save module" }));
 
       await waitFor(() => {
         expect(editModuleSpy).toHaveBeenCalledWith("p1", "m1", {
@@ -399,18 +657,13 @@ describe("PlanReview", () => {
 
       render(<PlanReview projectId="p1" />);
 
-      const approveBtn = screen.getByRole("button", { name: "Approve plan" });
-      fireEvent.click(approveBtn);
-
-      // Confirmation dialog opens
-      const confirmDialogBtn = screen.getByRole("button", { name: "Confirm" });
-      fireEvent.click(confirmDialogBtn);
+      fireEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
       await waitFor(() => {
         expect(approveSpy).toHaveBeenCalledWith("p1");
       });
 
-      // Verify read-only state
       expect(screen.getByText("Plan approved")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Edit module" })).not.toBeInTheDocument();
     });
@@ -430,15 +683,15 @@ describe("PlanReview", () => {
 
       render(<PlanReview projectId="p1" />);
 
-      const contractBtn = screen.getAllByRole("button", { name: "Contract tests" })[0]!;
-      fireEvent.click(contractBtn);
+      fireEvent.click(screen.getAllByRole("button", { name: "Contract tests" })[0]!);
 
       await waitFor(() => {
-        expect(screen.getByText("backend/tests/contracts/test_m1_contract.py")).toBeInTheDocument();
+        expect(
+          screen.getByText("backend/tests/contracts/test_m1_contract.py"),
+        ).toBeInTheDocument();
         expect(screen.getByText("def test_database_contract(): assert True")).toBeInTheDocument();
       });
 
-      // Toggle to hide
       fireEvent.click(screen.getByRole("button", { name: "Hide contract tests" }));
       expect(
         screen.queryByText("backend/tests/contracts/test_m1_contract.py"),

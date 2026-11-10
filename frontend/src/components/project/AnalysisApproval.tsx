@@ -32,7 +32,7 @@ export function AnalysisApproval({
 
   useEffect(() => {
     if (!useProjectsStore.getState().analysis[projectId]) {
-      void loadAnalysis(projectId);
+      void loadAnalysis(projectId).catch(() => undefined);
     }
     return () => {
       stopAnalysisPolling();

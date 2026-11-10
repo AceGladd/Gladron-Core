@@ -6,6 +6,8 @@ import contextlib
 import ctypes
 import re
 import sys
+import time
+from pathlib import Path
 from typing import Final, Protocol, cast
 
 from app.core.errors import ExecError
@@ -42,12 +44,43 @@ class _Kernel32(Protocol):
 
 class _User32(Protocol):
     def GetLastInputInfo(self, plii: object) -> int: ...
+    def EnumWindows(self, lpEnumFunc: object, lParam: int) -> int: ...
+    def GetWindowTextW(self, hWnd: int, lpString: object, nMaxCount: int) -> int: ...
+    def GetWindowTextLengthW(self, hWnd: int) -> int: ...
+    def IsWindowVisible(self, hWnd: int) -> int: ...
+    def LoadImageW(
+        self,
+        hInst: object,
+        name: object,
+        type_: int,
+        cx: int,
+        cy: int,
+        fuLoad: int,
+    ) -> int: ...
+    def SendMessageW(self, hWnd: int, msg: int, wParam: object, lParam: object) -> int: ...
+    def SetForegroundWindow(self, hWnd: int) -> int: ...
+
+
+class _Dwmapi(Protocol):
+    def DwmSetWindowAttribute(
+        self, hwnd: int, attribute: int, pvAttribute: object, cbAttribute: int
+    ) -> int: ...
 
 
 JobObjectExtendedLimitInformation: Final[int] = 9
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: Final[int] = 0x00002000
 PROCESS_SET_QUOTA: Final[int] = 0x0100
 PROCESS_TERMINATE: Final[int] = 0x0001
+
+DWMWA_USE_IMMERSIVE_DARK_MODE: Final[int] = 20
+DWMWA_CAPTION_COLOR: Final[int] = 35
+IMAGE_ICON: Final[int] = 1
+LR_LOADFROMFILE: Final[int] = 0x00000010
+WM_SETICON: Final[int] = 0x0080
+ICON_SMALL: Final[int] = 0
+ICON_BIG: Final[int] = 1
+SM_CXICON: Final[int] = 32
+SM_CXSMICON: Final[int] = 16
 
 if sys.platform == "win32":
     import ctypes.wintypes as wintypes
@@ -94,6 +127,7 @@ if sys.platform == "win32":
 
 _KERNEL32_CACHE: ctypes.WinDLL | None = None
 _USER32_CACHE: ctypes.WinDLL | None = None
+_DWMAPI_CACHE: ctypes.WinDLL | None = None
 
 
 def _kernel32() -> ctypes.WinDLL:
@@ -137,8 +171,51 @@ def _user32() -> ctypes.WinDLL:
         dll = ctypes.WinDLL("user32", use_last_error=True)
         dll.GetLastInputInfo.argtypes = [wintypes.LPVOID]
         dll.GetLastInputInfo.restype = wintypes.BOOL
+        dll.EnumWindows.argtypes = [wintypes.LPVOID, wintypes.LPARAM]
+        dll.EnumWindows.restype = wintypes.BOOL
+        dll.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        dll.GetWindowTextW.restype = ctypes.c_int
+        dll.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        dll.GetWindowTextLengthW.restype = ctypes.c_int
+        dll.IsWindowVisible.argtypes = [wintypes.HWND]
+        dll.IsWindowVisible.restype = wintypes.BOOL
+        dll.LoadImageW.argtypes = [
+            wintypes.HINSTANCE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        dll.LoadImageW.restype = wintypes.HANDLE
+        dll.SendMessageW.argtypes = [
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
+        dll.SendMessageW.restype = ctypes.c_ssize_t
+        dll.SetForegroundWindow.argtypes = [wintypes.HWND]
+        dll.SetForegroundWindow.restype = wintypes.BOOL
         _USER32_CACHE = dll
     return _USER32_CACHE
+
+
+def _dwmapi() -> ctypes.WinDLL:
+    if not is_windows():
+        raise ExecError("dwmapi requires Windows")
+    global _DWMAPI_CACHE
+    if _DWMAPI_CACHE is None:
+        dll = ctypes.WinDLL("dwmapi", use_last_error=True)
+        dll.DwmSetWindowAttribute.argtypes = [
+            wintypes.HWND,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+        ]
+        dll.DwmSetWindowAttribute.restype = ctypes.c_long
+        _DWMAPI_CACHE = dll
+    return _DWMAPI_CACHE
 
 
 class JobObject:
@@ -268,6 +345,118 @@ def get_idle_seconds() -> float:
     dw_time = int(lii.dwTime)
     idle_ms = (tick - dw_time) & 0xFFFFFFFF
     return float(idle_ms) / 1000.0
+
+
+def find_top_window(title: str, timeout_s: float, poll_s: float = 0.1) -> int | None:
+    """Return the handle of the first visible top-level window with an exact title."""
+    if not is_windows():
+        raise ExecError("find_top_window requires Windows")
+
+    u32 = _user32()
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    found: list[int] = []
+
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        if not u32.IsWindowVisible(hwnd):
+            return True
+        length = int(u32.GetWindowTextLengthW(hwnd))
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        u32.GetWindowTextW(hwnd, buffer, length + 1)
+        if buffer.value == title:
+            found.append(int(hwnd))
+            return False
+        return True
+
+    callback = enum_proc_type(_callback)
+    while True:
+        found.clear()
+        u32.EnumWindows(callback, 0)
+        if found:
+            return found[0]
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll_s)
+
+
+def set_dark_title_bar(hwnd: int, caption_rgb: tuple[int, int, int] | None) -> bool:
+    """Request the immersive dark title bar and optional caption color for a window."""
+    if not is_windows():
+        raise ExecError("set_dark_title_bar requires Windows")
+
+    try:
+        dwm = _dwmapi()
+    except OSError:
+        return False
+
+    try:
+        enabled = wintypes.BOOL(1)
+        result = dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd),
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            ctypes.byref(enabled),
+            ctypes.sizeof(enabled),
+        )
+        if int(result) != 0:
+            return False
+
+        if caption_rgb is not None:
+            red, green, blue = caption_rgb
+            color = wintypes.DWORD((red & 0xFF) | ((green & 0xFF) << 8) | ((blue & 0xFF) << 16))
+            with contextlib.suppress(OSError, AttributeError, ValueError):
+                dwm.DwmSetWindowAttribute(
+                    wintypes.HWND(hwnd),
+                    DWMWA_CAPTION_COLOR,
+                    ctypes.byref(color),
+                    ctypes.sizeof(color),
+                )
+    except (OSError, AttributeError, ValueError):
+        return False
+
+    return True
+
+
+def set_window_icon(hwnd: int, ico_path: Path) -> bool:
+    """Load small and big icons from an .ico file and assign them to a window."""
+    if not is_windows():
+        raise ExecError("set_window_icon requires Windows")
+
+    u32 = _user32()
+    try:
+        small = u32.LoadImageW(
+            None,
+            str(ico_path),
+            IMAGE_ICON,
+            SM_CXSMICON,
+            SM_CXSMICON,
+            LR_LOADFROMFILE,
+        )
+        big = u32.LoadImageW(
+            None,
+            str(ico_path),
+            IMAGE_ICON,
+            SM_CXICON,
+            SM_CXICON,
+            LR_LOADFROMFILE,
+        )
+        if not small or not big:
+            return False
+        u32.SendMessageW(wintypes.HWND(hwnd), WM_SETICON, ICON_SMALL, small)
+        u32.SendMessageW(wintypes.HWND(hwnd), WM_SETICON, ICON_BIG, big)
+    except (OSError, AttributeError, ValueError):
+        return False
+    return True
+
+
+def focus_window(hwnd: int) -> bool:
+    """Bring an existing top-level window to the foreground."""
+    if not is_windows():
+        raise ExecError("focus_window requires Windows")
+    u32 = _user32()
+    try:
+        return bool(u32.SetForegroundWindow(wintypes.HWND(hwnd)))
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 class NamedMutex:

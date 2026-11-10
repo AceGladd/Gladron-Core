@@ -33,11 +33,17 @@ from app.__main__ import assert_loopback
 from app.bootstrap import create_production_app
 from app.core.config import default_data_dir, ensure_data_dirs, load_settings
 from app.core.enums import RunState
-from app.core.errors import GladronError, ValidationFailure
+from app.core.errors import ExecError, GladronError, ValidationFailure
 from app.core.state_machine import is_terminal
-from app.core.winapi import NamedMutex
+from app.core.winapi import (
+    NamedMutex,
+    find_top_window,
+    focus_window,
+    set_dark_title_bar,
+    set_window_icon,
+)
 from app.db.models_core import Project
-from app.notify.tray import TrayController
+from app.notify.tray import TrayController, make_icon_image
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -50,6 +56,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MUTEX_NAME: Final[str] = r"Local\GladronCoreSingleInstance"
+WINDOW_TITLE: Final[str] = "Gladron Core"
+APP_ICON_NAME: Final[str] = "gladron.ico"
+CAPTION_RGB: Final[tuple[int, int, int]] = (16, 20, 28)
+WINDOW_STYLE_TIMEOUT_S: Final[float] = 10.0
 
 
 def find_app_browser(
@@ -117,6 +127,7 @@ def build_window_command(browser: Path, url: str, profile_dir: Path) -> list[str
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-extensions",
+        "--window-size=1440,900",
     ]
 
 
@@ -154,6 +165,73 @@ def open_panel(
     cmd = build_window_command(browser, url, profile_dir)
     spawn(cmd)
     return "app-window"
+
+
+def ensure_app_icon(data_dir: Path) -> Path:
+    """Generate the multi-size application icon once inside the data directory."""
+    target = data_dir / APP_ICON_NAME
+    if target.is_file():
+        return target
+    data_dir.mkdir(parents=True, exist_ok=True)
+    image = make_icon_image("green", size=256)
+    temp = target.with_name(target.name + ".tmp")
+    image.save(temp, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+    temp.replace(target)
+    return target
+
+
+def start_window_styling(
+    data_dir: Path,
+    *,
+    icon_path: Path | None = None,
+    timeout_s: float = WINDOW_STYLE_TIMEOUT_S,
+    find_window: Callable[[str, float], int | None] = find_top_window,
+    apply_dark: Callable[[int, tuple[int, int, int] | None], bool] = set_dark_title_bar,
+    apply_icon: Callable[[int, Path], bool] = set_window_icon,
+    thread_factory: Callable[..., threading.Thread] = threading.Thread,
+) -> threading.Thread:
+    """Wait for the app window in the background, then darken it and set its icon."""
+
+    def _worker() -> None:
+        try:
+            ico_path = icon_path if icon_path is not None else ensure_app_icon(data_dir)
+            hwnd = find_window(WINDOW_TITLE, timeout_s)
+            if hwnd is None:
+                logger.debug("window styling skipped: no %r window found", WINDOW_TITLE)
+                return
+            if not apply_dark(hwnd, CAPTION_RGB):
+                logger.debug("dark title bar unavailable for hwnd=%s", hwnd)
+            if not apply_icon(hwnd, ico_path):
+                logger.debug("window icon assignment failed for hwnd=%s", hwnd)
+        except Exception as exc:
+            logger.debug("window styling failed: %s", exc)
+
+    thread = thread_factory(target=_worker, name="GladronWindowStyler", daemon=True)
+    thread.start()
+    return thread
+
+
+def _write_console(message: str) -> None:
+    """Write to stderr when a console exists; otherwise log the message."""
+    stream = sys.stderr
+    if stream is not None:
+        stream.write(message)
+        stream.flush()
+    else:
+        logger.info("%s", message.rstrip("\n"))
+
+
+def _focus_existing_window() -> bool:
+    try:
+        hwnd = find_top_window(WINDOW_TITLE, timeout_s=1.0)
+    except (ExecError, OSError, AttributeError):
+        return False
+    if hwnd is None:
+        return False
+    try:
+        return focus_window(hwnd)
+    except (ExecError, OSError, AttributeError):
+        return False
 
 
 class ShutdownCoordinator:
@@ -225,6 +303,7 @@ def run(
     open_default: Callable[[str], bool] = webbrowser.open,
     sleep: Callable[[float], None] = time.sleep,
     exit_event: threading.Event | None = None,
+    window_styler: Callable[[Path], object] = start_window_styling,
 ) -> int:
     """Launch Gladron Core with single-instance mutex, server thread, and tray icon."""
     parser = argparse.ArgumentParser(description="Gladron Core application launcher")
@@ -236,7 +315,10 @@ def run(
     # 1. Single instance mutex check
     mutex = _make_mutex(mutex_factory, MUTEX_NAME)
     if not mutex.acquire():
-        sys.stderr.write("Gladron is already running\n")
+        if _focus_existing_window():
+            logger.info("Gladron is already running; focused the existing window")
+        else:
+            _write_console("Gladron is already running\n")
         return 3
 
     # 2. Configuration & directories
@@ -343,13 +425,15 @@ def run(
     # 7. Open application window unless --no-window
     if not args.no_window:
         panel_url = build_panel_url(actual_port, token, "/")
-        open_panel(
+        mode = open_panel(
             panel_url,
             env=os.environ,
             profile_dir=dirs.root / "browser_profile",
             spawn=spawn,
             open_default=open_default,
         )
+        if mode == "app-window":
+            window_styler(dirs.root)
 
     # 8. Start system tray or wait on signal event
     if not args.no_tray:

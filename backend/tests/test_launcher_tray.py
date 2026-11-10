@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any, cast
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from PIL import Image
 
 from app.bootstrap import Runtime
 from app.core.auth import TokenAuth
@@ -20,12 +22,15 @@ from app.core.enums import RunState
 from app.core.errors import ValidationFailure
 from app.core.winapi import NamedMutex
 from app.launcher import (
+    APP_ICON_NAME,
     ShutdownCoordinator,
     build_panel_url,
     build_window_command,
+    ensure_app_icon,
     find_app_browser,
     open_panel,
     run,
+    start_window_styling,
 )
 from app.notify.tray import (
     COLOR_MAP,
@@ -83,6 +88,7 @@ def test_build_window_command_valid(tmp_path: Path) -> None:
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-extensions",
+        "--window-size=1440,900",
     ]
 
 
@@ -99,6 +105,53 @@ def test_build_panel_url() -> None:
 
     url_mini = build_panel_url(8080, "test_token_123", "/mini")
     assert url_mini == "http://127.0.0.1:8080/mini#token=test_token_123"
+
+
+def test_ensure_app_icon_generates_all_sizes(tmp_path: Path) -> None:
+    icon = ensure_app_icon(tmp_path)
+    assert icon.name == APP_ICON_NAME
+    assert icon.is_file()
+    with Image.open(icon) as image:
+        sizes = image.info.get("sizes", set())
+    assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= set(sizes)
+    # Idempotent: the same file is reused.
+    assert ensure_app_icon(tmp_path) == icon
+
+
+class _SyncThread(threading.Thread):
+    def start(self) -> None:
+        self.run()
+
+
+def test_window_styling_thread_calls_native_functions(tmp_path: Path) -> None:
+    icon = tmp_path / "gladron.ico"
+    icon.write_bytes(b"icon")
+    observed: dict[str, Any] = {}
+
+    def fake_find(title: str, timeout_s: float) -> int:
+        observed["find"] = (title, timeout_s)
+        return 4242
+
+    def fake_dark(hwnd: int, rgb: tuple[int, int, int] | None) -> bool:
+        observed["dark"] = (hwnd, rgb)
+        return True
+
+    def fake_icon(hwnd: int, path: Path) -> bool:
+        observed["icon"] = (hwnd, path)
+        return True
+
+    thread = start_window_styling(
+        tmp_path,
+        icon_path=icon,
+        find_window=fake_find,
+        apply_dark=fake_dark,
+        apply_icon=fake_icon,
+        thread_factory=_SyncThread,
+    )
+    assert thread.name == "GladronWindowStyler"
+    assert observed["find"] == ("Gladron Core", 10.0)
+    assert observed["dark"] == (4242, (16, 20, 28))
+    assert observed["icon"] == (4242, icon)
 
 
 # --- 3. open_panel tests ---
@@ -416,12 +469,52 @@ class _FakeTray(TrayController):
             self.on_stop()
 
 
-def test_launcher_run_second_instance_exit_3(capsys: pytest.CaptureFixture[str]) -> None:
+def test_launcher_run_second_instance_exit_3(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.launcher.find_top_window", lambda *_args, **_kwargs: None)
     fake_mutex = _FakeMutex(should_acquire=False)
     exit_code = run(["--no-window", "--no-tray"], mutex_factory=lambda _: fake_mutex)
     assert exit_code == 3
     captured = capsys.readouterr()
     assert captured.err == "Gladron is already running\n"
+
+
+def test_launcher_run_second_instance_focuses_existing_window(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.launcher.find_top_window", lambda *_args, **_kwargs: 4242)
+    focused: list[int] = []
+
+    def _focus(hwnd: int) -> bool:
+        focused.append(hwnd)
+        return True
+
+    monkeypatch.setattr("app.launcher.focus_window", _focus)
+    exit_code = run(
+        ["--no-window", "--no-tray"],
+        mutex_factory=lambda _: _FakeMutex(should_acquire=False),
+    )
+    assert exit_code == 3
+    assert focused == [4242]
+    assert capsys.readouterr().err == ""
+
+
+def test_launcher_pythonw_without_stderr_does_not_crash(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr("app.launcher.find_top_window", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(sys, "stderr", None)
+    with caplog.at_level(logging.INFO):
+        exit_code = run(
+            ["--no-window", "--no-tray"],
+            mutex_factory=lambda _: _FakeMutex(should_acquire=False),
+        )
+    assert exit_code == 3
+    assert "Gladron is already running" in caplog.text
 
 
 def test_launcher_run_happy_path_shutdown_order_and_no_token_leak(
@@ -479,6 +572,7 @@ def test_launcher_run_happy_path_shutdown_order_and_no_token_leak(
             mutex_factory=lambda _: fake_mutex,
             tray_factory=lambda **kw: _FakeTray(on_stop=lambda: recording.append("tray stop"), **kw),
             spawn=lambda _: None,
+            window_styler=lambda _dir: None,
         )
 
     assert exit_code == 0

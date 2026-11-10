@@ -352,12 +352,14 @@ export interface ActivityBarProps {
   activeView: ActivityView;
   onSelect: (view: ActivityView) => void;
   onOpenSettings?: (() => void) | undefined;
+  disableProjectViews?: boolean;
 }
 
 export function ActivityBar({
   activeView,
   onSelect,
   onOpenSettings,
+  disableProjectViews = false,
 }: ActivityBarProps): ReactElement {
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
@@ -386,6 +388,7 @@ export function ActivityBar({
       <div className="flex w-full flex-col items-center gap-1">
         {ACTIVITY_ITEMS.map((item) => {
           const active = item.id === activeView;
+          const disabled = disableProjectViews && item.id !== "explorer";
           return (
             <button
               key={item.id}
@@ -394,13 +397,18 @@ export function ActivityBar({
               aria-label={item.label}
               title={item.label}
               aria-current={active ? "page" : undefined}
-              onClick={() => onSelect(item.id)}
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) {
+                  onSelect(item.id);
+                }
+              }}
               onKeyDown={handleKeyDown}
               className={`flex h-9 w-9 items-center justify-center rounded text-base transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 active
                   ? "bg-muted-bg text-primary"
                   : "text-muted hover:bg-muted-bg hover:text-foreground"
-              }`}
+              } disabled:cursor-not-allowed disabled:opacity-35`}
             >
               <span aria-hidden="true">{item.glyph}</span>
             </button>

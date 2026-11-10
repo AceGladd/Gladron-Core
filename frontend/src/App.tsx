@@ -3,16 +3,13 @@
  * bottom telemetry dock, triage overlay, override banner, settings modal, and onboarding.
  */
 
-import { useEffect, useState, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
 
 import { control as controlApi } from "./api/endpoints";
-import { BrainView } from "./components/brain/BrainView";
 import { ChatPane } from "./components/chat/ChatPane";
 import { PlanReview } from "./components/chat/PlanReview";
 import { InceptionWizard } from "./components/inception/InceptionWizard";
-import { CodeMapView, CostView, RadarView } from "./components/insight/InsightView";
-import { Inspector } from "./components/inspector/Inspector";
-import { PipelineView } from "./components/pipeline/PipelineView";
+import { ProjectHub } from "./components/project/ProjectHub";
 import { MiniWidget, Onboarding, SettingsModal } from "./components/settings/SettingsModal";
 import {
   ActivityBar,
@@ -26,11 +23,55 @@ import {
 import { TelemetryDock } from "./components/telemetry/telemetry";
 import { isHaltedState, OverrideBanner, TriageConsole } from "./components/triage/TriageConsole";
 import { Card, ErrorBoundary } from "./components/ui/primitives";
-import { CommandPalette, Tabs, type CommandItem } from "./components/ui/primitives2";
+import { CommandPalette, type CommandItem } from "./components/ui/primitives2";
+import { useChatsStore } from "./store/chats";
 import { useProjectsStore } from "./store/projects";
 import { useRunStore } from "./store/run";
 import { useSessionStore } from "./store/session";
 import { useSettingsStore } from "./store/settings";
+
+const Inspector = lazy(() =>
+  import("./components/inspector/Inspector").then((module) => ({
+    default: module.Inspector,
+  })),
+);
+const BrainView = lazy(() =>
+  import("./components/brain/BrainView").then((module) => ({
+    default: module.BrainView,
+  })),
+);
+const CodeMapView = lazy(() =>
+  import("./components/insight/InsightView").then((module) => ({
+    default: module.CodeMapView,
+  })),
+);
+const RadarView = lazy(() =>
+  import("./components/insight/InsightView").then((module) => ({
+    default: module.RadarView,
+  })),
+);
+const CostView = lazy(() =>
+  import("./components/insight/InsightView").then((module) => ({
+    default: module.CostView,
+  })),
+);
+const PipelineView = lazy(() =>
+  import("./components/pipeline/PipelineView").then((module) => ({
+    default: module.PipelineView,
+  })),
+);
+
+function ViewSkeleton(): ReactElement {
+  return (
+    <div
+      data-testid="view-skeleton"
+      role="status"
+      className="animate-pulse p-4 text-xs text-muted"
+    >
+      Loading view…
+    </div>
+  );
+}
 
 export type TabId = "chat" | "pipeline" | "brain" | "codemap" | "radar" | "cost";
 
@@ -41,7 +82,6 @@ export function App(): ReactElement {
   const { projects, activeProjectId, select } = useProjectsStore();
   const byProject = useRunStore((s) => s.byProject);
 
-  const [activeTab, setActiveTab] = useState<TabId>("chat");
   const [activeView, setActiveView] = useState<ActivityView>("chat");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
@@ -60,12 +100,10 @@ export function App(): ReactElement {
   };
 
   const handleSelectView = (view: ActivityView): void => {
-    setActiveView(view);
     if (view === "explorer") {
       setSidebarCollapsed(false);
-      return;
     }
-    setActiveTab(view);
+    setActiveView(view);
   };
 
   // 1. Boot session on mount if booting
@@ -97,6 +135,17 @@ export function App(): ReactElement {
       });
     }
   }, [status, connectStream, isMini]);
+
+  // 3. Per-project data: load routes, usage, chats, and analysis exactly once per switch.
+  useEffect(() => {
+    if (!activeProjectId) {
+      return;
+    }
+    void useSettingsStore.getState().loadRoutes(activeProjectId);
+    void useSettingsStore.getState().loadUsage(activeProjectId);
+    void useChatsStore.getState().load(activeProjectId).catch(() => undefined);
+    void useProjectsStore.getState().loadAnalysis(activeProjectId).catch(() => undefined);
+  }, [activeProjectId]);
 
   // Render MiniWidget on /mini route before the shell
   if (isMini) {
@@ -165,42 +214,42 @@ export function App(): ReactElement {
       id: "switch-chat",
       title: "Switch to Chat",
       hint: "Screen",
-      run: () => setActiveTab("chat"),
+      run: () => setActiveView("chat"),
       keywords: ["chat", "conversation", "inception", "plan"],
     },
     {
       id: "switch-pipeline",
       title: "Switch to Pipeline",
       hint: "Screen",
-      run: () => setActiveTab("pipeline"),
+      run: () => setActiveView("pipeline"),
       keywords: ["pipeline", "gates", "verification", "dag"],
     },
     {
       id: "switch-brain",
       title: "Switch to Brain",
       hint: "Screen",
-      run: () => setActiveTab("brain"),
+      run: () => setActiveView("brain"),
       keywords: ["brain", "rules", "decisions", "adr", "proposals"],
     },
     {
       id: "switch-codemap",
       title: "Switch to Codemap",
       hint: "Screen",
-      run: () => setActiveTab("codemap"),
+      run: () => setActiveView("codemap"),
       keywords: ["codemap", "graph", "symbols"],
     },
     {
       id: "switch-radar",
       title: "Switch to Radar",
       hint: "Screen",
-      run: () => setActiveTab("radar"),
+      run: () => setActiveView("radar"),
       keywords: ["radar", "dependencies", "tech-lock"],
     },
     {
       id: "switch-cost",
       title: "Switch to Cost",
       hint: "Screen",
-      run: () => setActiveTab("cost"),
+      run: () => setActiveView("cost"),
       keywords: ["cost", "budget", "tokens"],
     },
     {
@@ -275,6 +324,45 @@ export function App(): ReactElement {
       },
       keywords: ["abort", "emergency", "stop"],
     },
+    {
+      id: "new-project",
+      title: "New Project",
+      hint: "Project",
+      run: () => {
+        void useProjectsStore.getState().select(null);
+        setActiveView("explorer");
+      },
+      keywords: ["new", "project", "create", "folder"],
+    },
+    {
+      id: "new-chat",
+      title: "New Chat",
+      hint: "Chat",
+      run: () => {
+        const pid = useProjectsStore.getState().activeProjectId;
+        if (pid) {
+          void useChatsStore.getState().create(pid);
+          setActiveView("chat");
+        }
+      },
+      keywords: ["chat", "new", "conversation"],
+    },
+    {
+      id: "sync-models",
+      title: "Sync Models",
+      hint: "Models",
+      run: () => {
+        void useSettingsStore.getState().syncModels();
+      },
+      keywords: ["models", "sync", "catalog"],
+    },
+    {
+      id: "open-project-models",
+      title: "Open Project Models",
+      hint: "Settings",
+      run: () => openSettings("models"),
+      keywords: ["models", "routes", "fallback"],
+    },
     ...projects.map((proj) => ({
       id: `select-proj-${proj.id}`,
       title: `Select Project: ${proj.name}`,
@@ -286,17 +374,9 @@ export function App(): ReactElement {
     })),
   ];
 
-  const appTabs = [
-    { id: "chat", label: "Chat" },
-    { id: "pipeline", label: "Pipeline" },
-    { id: "brain", label: "Brain" },
-    { id: "codemap", label: "Codemap" },
-    { id: "radar", label: "Radar" },
-    { id: "cost", label: "Cost" },
-  ];
-
   // Check if onboarding is applicable: no vault keys set and no projects yet
   const showOnboarding = Boolean(isOnboardingActive && !onboardingDismissed);
+  const contentView: TabId = activeView === "explorer" ? "chat" : activeView;
 
   const showTriageOverlay =
     isHaltedState(runState) && dismissedHaltedState !== runState;
@@ -310,6 +390,7 @@ export function App(): ReactElement {
             activeView={activeView}
             onSelect={handleSelectView}
             onOpenSettings={() => openSettings()}
+            disableProjectViews={activeProjectId === null}
           />
         }
         sidebar={<Sidebar collapsed={sidebarCollapsed} onOpenSettings={openSettings} />}
@@ -348,19 +429,18 @@ export function App(): ReactElement {
               }}
             />
           </div>
+        ) : !activeProjectId ? (
+          <ProjectHub />
         ) : (
-          <Tabs
-            tabs={appTabs}
-            activeId={activeTab}
-            onChange={(id) => setActiveTab(id as TabId)}
-          >
-            {activeTab === "chat" && (
+          <div className="h-full">
+            {contentView === "chat" && (
               <ErrorBoundary>
                 <div className="space-y-6 p-4">
                   <h2 className="sr-only">Chat Screen</h2>
                   <ChatPane
                     projectId={activeProjectId}
-                    onNavigateTab={(tab) => setActiveTab(tab as TabId)}
+                    onNavigateTab={(tab) => setActiveView(tab as ActivityView)}
+                    onOpenSettings={openSettings}
                   />
                   <PlanReview projectId={activeProjectId} />
                   <InceptionWizard projectId={activeProjectId} />
@@ -368,14 +448,16 @@ export function App(): ReactElement {
               </ErrorBoundary>
             )}
 
-            {activeTab === "pipeline" && (
+            {contentView === "pipeline" && (
               <ErrorBoundary>
                 <div className="space-y-6 p-4">
                   <h2 className="sr-only">Pipeline Screen</h2>
-                  <PipelineView
-                    projectId={activeProjectId ?? undefined}
-                    onOpenInspector={(modId) => setInspectorModuleId(modId)}
-                  />
+                  <Suspense fallback={<ViewSkeleton />}>
+                    <PipelineView
+                      projectId={activeProjectId}
+                      onOpenInspector={(modId) => setInspectorModuleId(modId)}
+                    />
+                  </Suspense>
                   {inspectorModuleId && (
                     <div className="mt-4 rounded-lg border border-border bg-card p-4">
                       <div className="flex items-center justify-between pb-2 mb-2 border-b border-border">
@@ -390,52 +472,62 @@ export function App(): ReactElement {
                           Close Inspector
                         </button>
                       </div>
-                      <Inspector
-                        projectId={activeProjectId ?? "default"}
-                        moduleId={inspectorModuleId}
-                      />
+                      <Suspense fallback={<ViewSkeleton />}>
+                        <Inspector
+                          projectId={activeProjectId}
+                          moduleId={inspectorModuleId}
+                        />
+                      </Suspense>
                     </div>
                   )}
                 </div>
               </ErrorBoundary>
             )}
 
-            {activeTab === "brain" && (
+            {contentView === "brain" && (
               <ErrorBoundary>
                 <div className="p-4">
                   <h2 className="sr-only">Brain Screen</h2>
-                  <BrainView projectId={activeProjectId ?? "default"} />
+                  <Suspense fallback={<ViewSkeleton />}>
+                    <BrainView projectId={activeProjectId} />
+                  </Suspense>
                 </div>
               </ErrorBoundary>
             )}
 
-            {activeTab === "codemap" && (
+            {contentView === "codemap" && (
               <ErrorBoundary>
                 <div className="p-4">
                   <h2 className="sr-only">Codemap Screen</h2>
-                  <CodeMapView projectId={activeProjectId ?? "default"} />
+                  <Suspense fallback={<ViewSkeleton />}>
+                    <CodeMapView projectId={activeProjectId} />
+                  </Suspense>
                 </div>
               </ErrorBoundary>
             )}
 
-            {activeTab === "radar" && (
+            {contentView === "radar" && (
               <ErrorBoundary>
                 <div className="p-4">
                   <h2 className="sr-only">Radar Screen</h2>
-                  <RadarView projectId={activeProjectId ?? "default"} />
+                  <Suspense fallback={<ViewSkeleton />}>
+                    <RadarView projectId={activeProjectId} />
+                  </Suspense>
                 </div>
               </ErrorBoundary>
             )}
 
-            {activeTab === "cost" && (
+            {contentView === "cost" && (
               <ErrorBoundary>
                 <div className="p-4">
                   <h2 className="sr-only">Cost Screen</h2>
-                  <CostView projectId={activeProjectId ?? "default"} />
+                  <Suspense fallback={<ViewSkeleton />}>
+                    <CostView projectId={activeProjectId} />
+                  </Suspense>
                 </div>
               </ErrorBoundary>
             )}
-          </Tabs>
+          </div>
         )}
       </Layout>
 

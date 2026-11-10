@@ -322,7 +322,7 @@ export function SettingsModal({
   };
 
   const keyProviders =
-    catalog && catalog.brands.length > 0
+    catalog && Array.isArray(catalog.brands) && catalog.brands.length > 0
       ? catalog.brands
       : BUILTIN_PROVIDERS.map((id) => ({
           id,
@@ -350,7 +350,10 @@ export function SettingsModal({
     try {
       const res = await llmApi.test({
         provider: providerName,
-        model: defaultModelForProvider(providerName, catalog?.models ?? []),
+        model: defaultModelForProvider(
+          providerName,
+          Array.isArray(catalog?.models) ? catalog.models : [],
+        ),
       });
       const latencyMs = Math.round(monotonicNow() - start);
       setTestResults((prev) => ({

@@ -26,6 +26,7 @@ from app.api.chats import build_chats_router
 from app.api.codemap import build_codemap_router
 from app.api.control import build_control_router
 from app.api.doctor import build_doctor_router
+from app.api.flight_log import build_flight_log_router, install_flight_log_middleware
 from app.api.llm import build_llm_router
 from app.api.memory import build_memory_router
 from app.api.planning import build_planning_router
@@ -48,6 +49,7 @@ from app.core.config import DataDirs, Settings, WorkerPriority, load_policy, sav
 from app.core.enums import GateId, RunState
 from app.core.errors import ConfigError, GladronError, NotFoundError, VaultUnavailableError
 from app.core.event_log import EventBus, EventLog, EventRecord
+from app.core.flight_log import FlightRecorder
 from app.core.fsm_store import FsmStore
 from app.core.orchestrator import HaltReporter, Orchestrator
 from app.core.paths import resolve_within
@@ -981,6 +983,7 @@ def build_runtime(
     # (13) create_app with all routers
     token_auth = TokenAuth(overrides.token) if overrides.token is not None else TokenAuth()
     workspace_roots = WorkspaceRoots(active_settings[0], data_dir=dirs.root)
+    flight_recorder = FlightRecorder(log_dir=dirs.logs)
 
     static_dist = overrides.frontend_dist or (repo_root / "frontend" / "dist")
 
@@ -1061,6 +1064,10 @@ def build_runtime(
             secret_for=_webhook_secret_for,
             on_event=lambda ev: None,
         ),
+        build_flight_log_router(
+            token_auth=token_auth,
+            recorder=flight_recorder,
+        ),
         build_workers_router(
             token_auth=token_auth,
             registry=adapter_registry,
@@ -1068,6 +1075,7 @@ def build_runtime(
             save_priority=_save_worker_priority,
             vault=vault,
             session_factory=session_factory,
+            model_registry=llm_registry,
         ),
         build_static_router(dist=static_dist),
     ]
@@ -1078,6 +1086,10 @@ def build_runtime(
         event_bus=bus,
         routers=routers,
     )
+    app.state.flight_recorder = flight_recorder
+    app.state.model_registry = llm_registry
+    app.state.workspace_roots = workspace_roots
+    install_flight_log_middleware(app, flight_recorder)
 
     return Runtime(
         app=app,
@@ -1090,6 +1102,37 @@ def build_runtime(
         doctor_runner=doctor_runner,
         job_scheduler=job_scheduler,
     )
+
+
+async def _hourly_model_sync_loop(app: FastAPI) -> None:
+    """Refresh live model catalog prices on startup and every 3600 seconds."""
+    while True:
+        recorder = getattr(app.state, "flight_recorder", None)
+        registry = getattr(app.state, "model_registry", None)
+        if isinstance(registry, ModelRegistry):
+            try:
+                statuses = await registry.refresh(force=False)
+                if isinstance(recorder, FlightRecorder):
+                    recorder.record(
+                        source="lifecycle",
+                        category="llm.catalog.hourly_sync",
+                        level="INFO",
+                        component="model_registry",
+                        message="Hourly model catalog sync completed",
+                        detail={"statuses": dict(statuses)},
+                    )
+            except Exception as exc:
+                logger.debug("Hourly model catalog sync failed: %s", exc.__class__.__name__)
+                if isinstance(recorder, FlightRecorder):
+                    recorder.record(
+                        source="lifecycle",
+                        category="llm.catalog.hourly_sync",
+                        level="WARN",
+                        component="model_registry",
+                        message=f"Hourly model catalog sync failed: {exc.__class__.__name__}",
+                        detail={"error_type": exc.__class__.__name__},
+                    )
+        await asyncio.sleep(3600.0)
 
 
 @asynccontextmanager
@@ -1145,9 +1188,33 @@ async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
     start_pids = [pid for pid in all_pids if pid not in broken_pids]
     await runtime.orchestrator.start_all(start_pids)
 
+    recorder = getattr(runtime.app.state, "flight_recorder", None)
+    if isinstance(recorder, FlightRecorder):
+        recorder.record(
+            source="lifecycle",
+            category="lifespan.startup",
+            level="INFO",
+            component="bootstrap",
+            message="Runtime lifespan started",
+            detail={
+                "projects": len(all_pids),
+                "started": len(start_pids),
+                "broken": len(broken_pids),
+            },
+        )
+
+    sync_task = asyncio.create_task(
+        _hourly_model_sync_loop(runtime.app),
+        name="gladron-hourly-model-sync",
+    )
+
     try:
         yield
     finally:
+        sync_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sync_task
+
         # Shutdown (individually guarded with GladronError/OSError only)
         try:
             await runtime.orchestrator.stop_all()
@@ -1170,6 +1237,14 @@ async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
                 event_log.flush()
         except (GladronError, OSError) as exc:
             logger.warning("Shutdown failure in flush event log: %s", exc.__class__.__name__)
+
+        try:
+            shutdown_recorder = getattr(runtime.app.state, "flight_recorder", None)
+            if isinstance(shutdown_recorder, FlightRecorder):
+                shutdown_recorder.write_shutdown_report(reason="lifespan_shutdown")
+                shutdown_recorder.close()
+        except (GladronError, OSError) as exc:
+            logger.warning("Shutdown failure in flight_recorder: %s", exc.__class__.__name__)
 
 
 def create_production_app(

@@ -11,7 +11,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
@@ -32,6 +32,7 @@ from app.db import models_core, models_ext
 from app.db.session import session_scope
 from app.git.repo import GitRepo
 from app.memory.actor import UserActor
+from app.memory.brain_store import validate_project_id
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ __all__ = [
     "ProjectItemResponse",
     "ProjectStateResponse",
     "RetryFromLevelRequest",
+    "SafetyModesPayload",
     "SkipModuleRequest",
     "TimeMachineRequest",
     "ToggleAutoPilotRequest",
@@ -161,6 +163,15 @@ class HaltReportResponse(FrozenModel):
     content: str
 
 
+class SafetyModesPayload(FrozenModel):
+    """Per-project verification safety policy configuration."""
+
+    mutation_mode: Literal["off", "warn", "block"] = "warn"
+    red_team: Literal["off", "advisory", "block_high"] = "advisory"
+    visual_gate: Literal["off", "auto", "on"] = "auto"
+    strict_mode: bool = True
+
+
 def build_control_router(
     *,
     token_auth: TokenAuth,
@@ -169,6 +180,7 @@ def build_control_router(
     allowed_project_roots: Sequence[Path],
 ) -> APIRouter:
     """Build and configure the authenticated control API router."""
+    safety_fallback: dict[str, dict[str, Any]] = {}
     router = APIRouter(
         tags=["control"],
         dependencies=[Depends(make_auth_dependency(token_auth))],
@@ -467,5 +479,51 @@ def build_control_router(
         content = latest.read_text(encoding="utf-8")
         rel_path = str(latest.relative_to(target_repo / ".gladron_brain")).replace("\\", "/")
         return HaltReportResponse(path=rel_path, content=content)
+
+    @router.get("/api/projects/{project_id}/safety")
+    async def get_project_safety(project_id: str) -> dict[str, Any]:
+        """Return verification safety modes for a project."""
+        valid_id = validate_project_id(project_id)
+        stored: dict[str, Any] | None = None
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, valid_id)
+            if project is not None and isinstance(project.settings_json, dict):
+                raw_safety = project.settings_json.get("safety")
+                if isinstance(raw_safety, dict):
+                    stored = dict(raw_safety)
+
+        if stored is None:
+            stored = safety_fallback.get(valid_id)
+        if stored is not None:
+            try:
+                return SafetyModesPayload.model_validate(stored).model_dump()
+            except Exception as exc:
+                logger.debug(
+                    "Invalid safety config for project %s: %s",
+                    valid_id,
+                    exc.__class__.__name__,
+                )
+        return SafetyModesPayload().model_dump()
+
+    @router.put("/api/projects/{project_id}/safety")
+    async def put_project_safety(
+        project_id: str,
+        body: SafetyModesPayload,
+    ) -> dict[str, Any]:
+        """Persist verification safety modes for a project and return them."""
+        valid_id = validate_project_id(project_id)
+        payload = body.model_dump()
+        safety_fallback[valid_id] = dict(payload)
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, valid_id)
+            if project is not None:
+                s_json = (
+                    dict(project.settings_json)
+                    if isinstance(project.settings_json, dict)
+                    else {}
+                )
+                s_json["safety"] = dict(payload)
+                project.settings_json = s_json
+        return payload
 
     return router

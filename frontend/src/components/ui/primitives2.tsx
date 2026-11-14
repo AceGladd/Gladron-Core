@@ -17,13 +17,14 @@ export interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
 const MODAL_SIZES: Record<NonNullable<ModalProps['size']>, string> = {
   sm: 'max-w-md w-full',
   md: 'max-w-lg w-full',
-  lg: 'max-w-2xl w-full',
+  lg: 'max-w-4xl w-[90vw] max-h-[85vh]',
+  xl: 'max-w-[1220px] w-[94vw] h-[86vh]',
 };
 
 export function Modal({
@@ -113,9 +114,9 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
-      className={`rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 text-[var(--color-fg)] shadow-2xl backdrop:bg-black/65 focus:outline-none ${MODAL_SIZES[size]}`}
+      className={`m-auto open:flex flex-col max-h-[88vh] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 text-[var(--color-fg)] shadow-2xl backdrop:bg-black/65 focus:outline-none ${MODAL_SIZES[size]}`}
     >
-      <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-3">
+      <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] pb-3">
         <h2 id={titleId} className="text-lg font-semibold text-[var(--color-fg)]">
           {title}
         </h2>
@@ -129,10 +130,10 @@ export function Modal({
         </button>
       </div>
 
-      <div className="py-4">{children}</div>
+      <div className="py-4 flex-1 min-h-0 overflow-y-auto">{children}</div>
 
       {footer && (
-        <div className="flex items-center justify-end gap-3 border-t border-[var(--color-border)] pt-4">
+        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--color-border)] pt-4">
           {footer}
         </div>
       )}

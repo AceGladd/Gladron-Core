@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import logging
 import os
 import shutil
@@ -311,7 +312,9 @@ def _run_impl(
     """Launch Gladron Core with single-instance mutex, server thread, and tray icon."""
     parser = argparse.ArgumentParser(description="Gladron Core application launcher")
     parser.add_argument("--no-window", action="store_true", default=False)
+    parser.add_argument("--no-browser", action="store_true", default=False)
     parser.add_argument("--no-tray", action="store_true", default=False)
+    parser.add_argument("--emit-ready-json", action="store_true", default=False)
     parser.add_argument("--port", type=int, default=None)
     args = parser.parse_args(args=list(argv) if argv is not None else None)
 
@@ -363,41 +366,47 @@ def _run_impl(
         server.should_exit = True
 
     def _runtime_shutdown() -> None:
-        if hasattr(runtime, "shutdown") and callable(runtime.shutdown):
-            runtime.shutdown()
-        else:
-            if hasattr(runtime, "orchestrator") and hasattr(runtime.orchestrator, "stop_all"):
-                try:
-                    import asyncio
+        try:
+            if hasattr(runtime, "shutdown") and callable(runtime.shutdown):
+                runtime.shutdown()
+            else:
+                if hasattr(runtime, "orchestrator") and hasattr(runtime.orchestrator, "stop_all"):
+                    try:
+                        import asyncio
 
-                    try:
-                        loop = asyncio.get_running_loop()
-                    except RuntimeError:
-                        loop = None
-                    if loop and loop.is_running():
-                        fut = asyncio.run_coroutine_threadsafe(
-                            runtime.orchestrator.stop_all(), loop
-                        )
-                        fut.result(timeout=5.0)
-                    else:
-                        asyncio.run(runtime.orchestrator.stop_all())
-                except (GladronError, OSError, RuntimeError) as exc:
-                    logger.warning(
-                        "Shutdown error in orchestrator stop (%s): %s",
-                        exc.__class__.__name__,
-                        exc,
-                    )
-            if hasattr(runtime, "services") and hasattr(runtime.services, "event_log"):
-                el = runtime.services.event_log
-                if hasattr(el, "flush") and callable(el.flush):
-                    try:
-                        el.flush()
+                        try:
+                            loop = asyncio.get_running_loop()
+                        except RuntimeError:
+                            loop = None
+                        if loop and loop.is_running():
+                            fut = asyncio.run_coroutine_threadsafe(
+                                runtime.orchestrator.stop_all(), loop
+                            )
+                            fut.result(timeout=5.0)
+                        else:
+                            asyncio.run(runtime.orchestrator.stop_all())
                     except (GladronError, OSError, RuntimeError) as exc:
                         logger.warning(
-                            "Shutdown error in event log flush (%s): %s",
+                            "Shutdown error in orchestrator stop (%s): %s",
                             exc.__class__.__name__,
                             exc,
                         )
+                if hasattr(runtime, "services") and hasattr(runtime.services, "event_log"):
+                    el = runtime.services.event_log
+                    if hasattr(el, "flush") and callable(el.flush):
+                        try:
+                            el.flush()
+                        except (GladronError, OSError, RuntimeError) as exc:
+                            logger.warning(
+                                "Shutdown error in event log flush (%s): %s",
+                                exc.__class__.__name__,
+                                exc,
+                            )
+        finally:
+            flight_recorder = getattr(app.state, "flight_recorder", None)
+            if flight_recorder is not None:
+                with contextlib.suppress(Exception):
+                    flight_recorder.write_shutdown_report(reason="launcher_shutdown")
 
     def _mutex_release() -> None:
         mutex.release()
@@ -427,9 +436,22 @@ def _run_impl(
         server_thread.join(timeout=10.0)
         return 4
 
-    # 7. Open application window unless --no-window
-    if not args.no_window:
-        panel_url = build_panel_url(actual_port, token, "/")
+    panel_url = build_panel_url(actual_port, token, "/")
+    if args.emit_ready_json:
+        ready_line = json.dumps(
+            {
+                "event": "gladron.ready",
+                "panel_url": panel_url,
+                "health_url": f"http://127.0.0.1:{actual_port}/api/health",
+                "port": actual_port,
+            }
+        )
+        if sys.stdout is not None:
+            sys.stdout.write(ready_line + "\n")
+            sys.stdout.flush()
+
+    # 7. Open application window unless --no-window or --no-browser
+    if not (args.no_window or args.no_browser):
         mode = open_panel(
             panel_url,
             env=os.environ,

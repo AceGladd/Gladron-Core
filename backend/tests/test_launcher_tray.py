@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sys
@@ -746,3 +747,86 @@ def test_launcher_run_health_timeout_exit_4(tmp_path: Path) -> None:
         )
 
     assert exit_code == 4
+
+
+def test_launcher_run_no_browser_skips_open_panel_and_default_browser(tmp_path: Path) -> None:
+    fake_app = FastAPI()
+
+    @fake_app.get("/api/health")
+    def _health() -> dict[str, bool]:
+        return {"ok": True}
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("valid_length_token_1234567890_abcdefghij")
+            self.dirs = ensure_data_dirs(tmp_path)
+
+        def shutdown(self) -> None:
+            return None
+
+    spawn_calls: list[list[str]] = []
+    default_calls: list[str] = []
+
+    def _fake_open_default(url: str) -> bool:
+        default_calls.append(url)
+        return True
+
+    exit_code = run(
+        ["--port", "0", "--no-browser"],
+        runtime_factory=lambda s, d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        tray_factory=lambda **kw: _FakeTray(**kw),
+        spawn=lambda c: spawn_calls.append(list(c)),
+        open_default=_fake_open_default,
+    )
+
+    assert exit_code == 0
+    assert spawn_calls == []
+    assert default_calls == []
+
+
+def test_launcher_run_emit_ready_json_and_flushes_flight_recorder(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    token_secret = "ready_json_test_token_1234567890_abcdefgh"
+    fake_app = FastAPI()
+
+    @fake_app.get("/api/health")
+    def _health() -> dict[str, bool]:
+        return {"ok": True}
+
+    shutdown_reasons: list[str] = []
+
+    class _FakeFlightRecorder:
+        def write_shutdown_report(self, *, reason: str) -> None:
+            shutdown_reasons.append(reason)
+
+    fake_app.state.flight_recorder = _FakeFlightRecorder()
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth(token_secret)
+            self.dirs = ensure_data_dirs(tmp_path)
+
+        def shutdown(self) -> None:
+            return None
+
+    exit_code = run(
+        ["--port", "0", "--no-browser", "--emit-ready-json"],
+        runtime_factory=lambda s, d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        tray_factory=lambda **kw: _FakeTray(**kw),
+    )
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    ready_lines = [line for line in captured.out.splitlines() if line.strip()]
+    assert len(ready_lines) == 1
+    payload = json.loads(ready_lines[0])
+    assert payload["event"] == "gladron.ready"
+    assert isinstance(payload["port"], int)
+    assert payload["port"] > 0
+    assert payload["health_url"] == f"http://127.0.0.1:{payload['port']}/api/health"
+    assert payload["panel_url"] == f"http://127.0.0.1:{payload['port']}/#token={token_secret}"
+    assert shutdown_reasons == ["launcher_shutdown"]

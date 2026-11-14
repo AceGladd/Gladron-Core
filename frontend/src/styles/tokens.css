@@ -1,24 +1,88 @@
 @import "tailwindcss";
 
-@theme {
-  --color-background: #0b0e14;
-  --color-card: #10141c;
-  --color-raised: #161b25;
-  --color-border: #222a38;
-  --color-foreground: #e6e9ef;
-  --color-muted: #8a94a6;
-  --color-muted-bg: #1a2030;
-  --color-primary: #4fb3ff;
-  --color-primary-fg: #04121f;
-  --color-success: #22c55e;
-  --color-warning: #f5a524;
-  --color-danger: #f2556b;
-  --color-info: #4fb3ff;
-  --color-activity: #080a0f;
-  --color-statusbar: #0d1a2b;
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/assets/zed/fonts/IBMPlexSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/assets/zed/fonts/IBMPlexSans-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/assets/zed/fonts/IBMPlexSans-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/assets/zed/fonts/IBMPlexSans-SemiBoldItalic.ttf") format("truetype");
+  font-weight: 600;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lilex";
+  src: url("/assets/zed/fonts/Lilex-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lilex";
+  src: url("/assets/zed/fonts/Lilex-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lilex";
+  src: url("/assets/zed/fonts/Lilex-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lilex";
+  src: url("/assets/zed/fonts/Lilex-BoldItalic.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@theme {
+  --color-background: #050507;
+  --color-card: #0a0a0f;
+  --color-raised: #12121a;
+  --color-border: #261922;
+  --color-foreground: #f4f4f6;
+  --color-muted: #9ca3af;
+  --color-muted-bg: #17121a;
+  --color-primary: #e11d48;
+  --color-primary-fg: #ffffff;
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #f43f5e;
+  --color-info: #fb7185;
+  --color-activity: #030305;
+  --color-statusbar: #19080e;
+
+  --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Lilex", "Cascadia Code", "Cascadia Mono", Consolas, monospace;
 
   --radius-base: 6px;
 }
@@ -30,6 +94,7 @@
   --color-fg: var(--color-foreground);
   --color-fg-muted: var(--color-muted);
   --color-accent: var(--color-primary);
+  --accent-glow: rgba(225, 29, 72, 0.28);
 }
 
 html,
@@ -85,6 +150,28 @@ body {
 ::selection {
   background-color: var(--color-primary);
   color: var(--color-primary-fg);
+}
+
+dialog {
+  margin: auto;
+  inset: 0;
+  max-height: 90vh;
+  color: var(--color-foreground);
+  background-color: var(--color-card);
+  border: 1px solid var(--color-border);
+}
+
+dialog::backdrop {
+  background: rgba(3, 3, 5, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.agy-titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.agy-titlebar-nodrag {
+  -webkit-app-region: no-drag;
 }
 
 @media (prefers-reduced-motion: reduce) {

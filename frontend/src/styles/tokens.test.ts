@@ -111,4 +111,36 @@ describe("design tokens", () => {
     const missing = REQUIRED_TOKENS.filter((token) => !defined.has(token));
     expect(missing).toEqual([]);
   });
+
+  it("uses Antigravity dark crimson and obsidian palette, Zed @font-face fonts, and centered dialogs", () => {
+    const css = readFileSync(TOKENS_PATH, "utf8");
+
+    expect(css).toContain("--color-primary: #e11d48;");
+    expect(css).toContain("--color-background: #050507;");
+    expect(css).toContain("--color-card: #0a0a0f;");
+    expect(css).toContain("--color-raised: #12121a;");
+    expect(css).toContain("--accent-glow: rgba(225, 29, 72, 0.28);");
+
+    expect(css).toContain("@font-face");
+    expect(css).toContain('font-family: "IBM Plex Sans";');
+    expect(css).toContain('font-family: "Lilex";');
+    for (const fontFile of [
+      "/assets/zed/fonts/IBMPlexSans-Regular.ttf",
+      "/assets/zed/fonts/IBMPlexSans-Italic.ttf",
+      "/assets/zed/fonts/IBMPlexSans-SemiBold.ttf",
+      "/assets/zed/fonts/IBMPlexSans-SemiBoldItalic.ttf",
+      "/assets/zed/fonts/Lilex-Regular.ttf",
+      "/assets/zed/fonts/Lilex-Italic.ttf",
+      "/assets/zed/fonts/Lilex-Bold.ttf",
+      "/assets/zed/fonts/Lilex-BoldItalic.ttf",
+    ]) {
+      expect(css).toContain(fontFile);
+    }
+
+    expect(css).toMatch(/dialog\s*\{[\s\S]*margin:\s*auto;/);
+    expect(css).toMatch(/dialog\s*\{[\s\S]*inset:\s*0;/);
+    expect(css).toContain("dialog::backdrop");
+    expect(css).toContain(".agy-titlebar-drag");
+    expect(css).toContain(".agy-titlebar-nodrag");
+  });
 });

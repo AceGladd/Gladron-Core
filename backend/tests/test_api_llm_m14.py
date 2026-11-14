@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ from keyring.backend import KeyringBackend
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.testclient import TestClient
 
+from app.api.control import build_control_router
 from app.api.llm import build_llm_router
 from app.api.vault import build_vault_router
 from app.core.auth import TokenAuth
@@ -538,3 +540,207 @@ async def test_models_get_single_flight_stale_while_revalidate(
         assert "gpt-4o-live-new" in ids
         await asyncio.sleep(0.02)
         assert slow_openai.list_calls == 1
+
+
+def test_put_project_llm_budget_persists_and_updates_status(tmp_path: Path) -> None:
+    """PUT /api/projects/{id}/llm/budget accepts budget/budget_usd and persists to SQLite."""
+    client, headers, _, _, _ = _setup_env(tmp_path)
+
+    initial = client.get(f"/api/projects/{PROJ_B}/llm/budget", headers=headers)
+    assert initial.status_code == 200
+    assert initial.json()["budget"] is None
+
+    put_primary = client.put(
+        f"/api/projects/{PROJ_B}/llm/budget",
+        headers=headers,
+        json={"budget": 50.0},
+    )
+    assert put_primary.status_code == 200
+    assert put_primary.json()["budget"] == 50.0
+
+    put_alias = client.put(
+        f"/api/projects/{PROJ_B}/llm/budget",
+        headers=headers,
+        json={"budget_usd": 25.0},
+    )
+    assert put_alias.status_code == 200
+    alias_body = put_alias.json()
+    assert alias_body["budget"] == 25.0
+    assert alias_body["remaining"] == 25.0
+    assert alias_body["spent_today"] == 0.0
+    assert alias_body["warn"] is False
+
+    fetched = client.get(f"/api/projects/{PROJ_B}/llm/budget", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["budget"] == 25.0
+
+    # Zero is valid and does not count as missing
+    zero_res = client.put(
+        f"/api/projects/{PROJ_B}/llm/budget",
+        headers=headers,
+        json={"budget": 0.0},
+    )
+    assert zero_res.status_code == 200
+    assert zero_res.json()["budget"] == 0.0
+
+    # Validation and not-found checks
+    assert (
+        client.put(f"/api/projects/{PROJ_B}/llm/budget", headers=headers, json={})
+    ).status_code == 400
+    assert (
+        client.put(
+            f"/api/projects/{PROJ_B}/llm/budget",
+            headers=headers,
+            json={"budget": -1.0},
+        )
+    ).status_code == 422
+    assert (
+        client.put(
+            f"/api/projects/{'c' * 32}/llm/budget",
+            headers=headers,
+            json={"budget": 10.0},
+        )
+    ).status_code == 404
+    assert (
+        client.put(
+            "/api/projects/not-a-hex-id/llm/budget",
+            headers=headers,
+            json={"budget": 10.0},
+        )
+    ).status_code == 400
+
+
+def test_post_custom_llm_endpoint_persists_into_catalog_and_models(
+    tmp_path: Path,
+) -> None:
+    """POST /api/llm/endpoints registers custom models visible in catalog and models routes."""
+    client, headers, _, _, _ = _setup_env(tmp_path)
+
+    res = client.post(
+        "/api/llm/endpoints",
+        headers=headers,
+        json={
+            "provider": "custom_vllm",
+            "base_url": "http://127.0.0.1:8000/v1",
+            "model_id": "qwen-coder-custom",
+            "display_name": "Local vLLM Qwen",
+            "context_window": 65536,
+            "input_price_per_mtok": 0.0,
+            "output_price_per_mtok": 0.0,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["registered"] is True
+    assert body["base_url"] == "http://127.0.0.1:8000/v1"
+    assert body["model"]["provider"] == "custom_vllm"
+    assert body["model"]["id"] == "qwen-coder-custom"
+    assert body["model"]["context_window"] == 65536
+
+    cat_res = client.get("/api/llm/catalog", headers=headers)
+    assert cat_res.status_code == 200
+    assert any(
+        m["provider"] == "custom_vllm" and m["id"] == "qwen-coder-custom"
+        for m in cat_res.json()["models"]
+    )
+
+    models_res = client.get("/api/llm/models?provider=custom_vllm", headers=headers)
+    assert models_res.status_code == 200
+    assert any(m["id"] == "qwen-coder-custom" for m in models_res.json())
+
+    # Reject invalid schemes, missing hosts, or empty fields
+    for bad_payload in (
+        {"provider": "custom_vllm", "base_url": "ftp://127.0.0.1:8000", "model_id": "m1"},
+        {"provider": "custom_vllm", "base_url": "http://", "model_id": "m1"},
+        {"provider": "  ", "base_url": "https://example.com/v1", "model_id": "m1"},
+        {"provider": "custom_vllm", "base_url": "https://example.com/v1", "model_id": ""},
+    ):
+        bad_res = client.post("/api/llm/endpoints", headers=headers, json=bad_payload)
+        assert bad_res.status_code == 400
+
+
+def test_project_safety_modes_get_put_round_trip_and_fallback(tmp_path: Path) -> None:
+    """GET/PUT /api/projects/{id}/safety validates, persists to DB, and falls back cleanly."""
+    engine = make_engine(tmp_path / "safety.db")
+    Base.metadata.create_all(engine)
+    session_factory = make_session_factory(engine)
+    with session_factory() as session:
+        session.add(
+            Project(
+                id=PROJ_A,
+                name="Safety Project",
+                target_repo_path=str(tmp_path / "repo_safety"),
+                settings_json={},
+            )
+        )
+        session.commit()
+
+    auth = TokenAuth(token="s" * 48)
+    headers = {"Authorization": f"Bearer {auth.token}"}
+    control_router = build_control_router(
+        token_auth=auth,
+        commander=MagicMock(),
+        session_factory=session_factory,
+        allowed_project_roots=[tmp_path],
+    )
+    app = create_app(settings=Settings(), token_auth=auth, routers=[control_router])
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+
+    default_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
+    assert default_res.status_code == 200
+    assert default_res.json() == {
+        "mutation_mode": "warn",
+        "red_team": "advisory",
+        "visual_gate": "auto",
+        "strict_mode": True,
+    }
+
+    updated_payload = {
+        "mutation_mode": "block",
+        "red_team": "block_high",
+        "visual_gate": "on",
+        "strict_mode": False,
+    }
+    put_res = client.put(
+        f"/api/projects/{PROJ_A}/safety",
+        headers=headers,
+        json=updated_payload,
+    )
+    assert put_res.status_code == 200
+    assert put_res.json() == updated_payload
+
+    get_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
+    assert get_res.status_code == 200
+    assert get_res.json() == updated_payload
+
+    with session_factory() as session:
+        proj = session.get(Project, PROJ_A)
+        assert proj is not None
+        assert proj.settings_json["safety"] == updated_payload
+
+    # In-memory fallback persists when project row is absent from DB
+    absent_id = "c" * 32
+    fallback_payload = {
+        "mutation_mode": "off",
+        "red_team": "off",
+        "visual_gate": "off",
+        "strict_mode": True,
+    }
+    assert (
+        client.put(f"/api/projects/{absent_id}/safety", headers=headers, json=fallback_payload)
+    ).status_code == 200
+    get_fallback = client.get(f"/api/projects/{absent_id}/safety", headers=headers)
+    assert get_fallback.status_code == 200
+    assert get_fallback.json() == fallback_payload
+
+    # Invalid project ID returns 400 and invalid Literal mode returns 422
+    assert (
+        client.get("/api/projects/not-valid-hex/safety", headers=headers)
+    ).status_code == 400
+    assert (
+        client.put(
+            f"/api/projects/{PROJ_A}/safety",
+            headers=headers,
+            json={"mutation_mode": "invalid_mode"},
+        )
+    ).status_code == 422

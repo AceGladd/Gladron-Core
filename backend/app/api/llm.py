@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -20,10 +21,17 @@ from app.core.security import SecretVault
 from app.core.types import FrozenModel
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
+from app.db.session import session_scope
 from app.llm.factory import PROVIDER_BRANDS
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter
-from app.llm.types import PURPOSES, CompletionRequest, LLMMessage, ProviderClient
+from app.llm.types import (
+    PURPOSES,
+    CompletionRequest,
+    LLMMessage,
+    ModelInfo,
+    ProviderClient,
+)
 from app.memory.brain_store import validate_project_id
 
 
@@ -67,6 +75,27 @@ class TestLLMRequest(FrozenModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     provider: str
     model: str
+
+
+class BudgetUpdateRequest(FrozenModel):
+    """Payload to update a project's daily LLM spending cap in USD."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    budget: float | None = Field(default=None, ge=0.0, le=100000.0)
+    budget_usd: float | None = Field(default=None, ge=0.0, le=100000.0)
+
+
+class CustomEndpointRequest(FrozenModel):
+    """Payload to register a custom OpenAI-compatible or local LLM model endpoint."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    provider: str
+    base_url: str
+    model_id: str
+    display_name: str | None = None
+    context_window: int = Field(default=128000, ge=1024)
+    input_price_per_mtok: float = Field(default=0.0, ge=0.0)
+    output_price_per_mtok: float = Field(default=0.0, ge=0.0)
 
 
 def _is_key_set_for_brand(
@@ -202,6 +231,44 @@ def build_llm_router(
         result: dict[str, Any] = dict(statuses)
         result["catalog_status"] = registry.catalog_status()
         return result
+
+    @api_router.post("/api/llm/endpoints")
+    async def register_custom_endpoint(req: CustomEndpointRequest) -> dict[str, Any]:
+        """Validate and register a custom LLM endpoint model in the model registry cache."""
+        provider_clean = req.provider.strip()
+        model_id_clean = req.model_id.strip()
+        base_url_clean = req.base_url.strip()
+
+        if not provider_clean:
+            raise ValidationFailure("provider must not be empty")
+        if not model_id_clean:
+            raise ValidationFailure("model_id must not be empty")
+        if not base_url_clean.startswith(("http://", "https://")):
+            raise ValidationFailure(
+                "base_url must start with http:// or https://",
+                details={"base_url": base_url_clean},
+            )
+        after_scheme = base_url_clean.split("://", 1)[1].strip()
+        if not after_scheme:
+            raise ValidationFailure(
+                "base_url must include a host",
+                details={"base_url": base_url_clean},
+            )
+
+        info = ModelInfo(
+            id=model_id_clean,
+            provider=provider_clean,
+            context_window=req.context_window,
+            input_price_per_mtok=req.input_price_per_mtok,
+            output_price_per_mtok=req.output_price_per_mtok,
+            tags=["coding"],
+        )
+        registered = registry.register_custom_model(info)
+        return {
+            "registered": True,
+            "model": registered.model_dump(),
+            "base_url": base_url_clean,
+        }
 
     @api_router.post("/api/llm/test")
     async def test_provider_model(body: TestLLMRequest) -> dict[str, Any]:
@@ -403,6 +470,34 @@ def build_llm_router(
                     f"Project {valid_id!r} not found",
                     details={"project_id": valid_id},
                 )
+        return router.budget_status(valid_id)
+
+    @api_router.put("/api/projects/{project_id}/llm/budget")
+    async def put_project_budget(
+        project_id: str,
+        req: BudgetUpdateRequest,
+    ) -> dict[str, Any]:
+        """Persist a project's daily LLM budget limit and return updated budget status."""
+        new_budget = req.budget if req.budget is not None else req.budget_usd
+        if new_budget is None:
+            raise ValidationFailure("budget is required")
+        if not math.isfinite(new_budget):
+            raise ValidationFailure("budget must be finite")
+
+        valid_id = validate_project_id(project_id)
+        with session_scope(session_factory) as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+            raw_llm = s_json.get("llm")
+            llm_sec = dict(raw_llm) if isinstance(raw_llm, dict) else {}
+            llm_sec["daily_budget_usd"] = float(new_budget)
+            s_json["llm"] = llm_sec
+            proj.settings_json = s_json
         return router.budget_status(valid_id)
 
     @api_router.get("/api/projects/{project_id}/llm/usage")

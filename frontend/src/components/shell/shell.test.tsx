@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../../App";
 import { control as controlApi } from "../../api/endpoints";
+import { clearRecentUiEvents, getRecentUiEvents } from "../../api/uiLogger";
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSessionStore } from "../../store/session";
@@ -603,6 +604,102 @@ describe("Application Shell & Navigation", () => {
       fireEvent.click(pipelineOption);
 
       expect(screen.getByText("Pipeline Screen")).toBeInTheDocument();
+    });
+  });
+
+  describe("TopBar Window Controls & Antigravity Titlebar", () => {
+    it("renders window controls with Emergency stop unclipped and logs UI events when Tauri bridge is absent", () => {
+      clearRecentUiEvents();
+      const win = window as unknown as {
+        __TAURI_INTERNALS__?: {
+          invoke?: (cmd: string, args?: Record<string, unknown>) => unknown;
+        };
+      };
+      delete win.__TAURI_INTERNALS__;
+
+      render(<TopBar />);
+
+      const stopBtn = screen.getByRole("button", { name: /Emergency stop/ });
+      expect(stopBtn).toBeInTheDocument();
+      expect(stopBtn.className).toContain("agy-titlebar-nodrag");
+      expect(stopBtn.className).toContain("whitespace-nowrap");
+
+      expect(screen.getByTestId("window-controls")).toBeInTheDocument();
+      const minBtn = screen.getByTestId("window-minimize");
+      const maxBtn = screen.getByTestId("window-maximize");
+      const closeBtn = screen.getByTestId("window-close");
+
+      expect(minBtn).toHaveAttribute("aria-label", "Minimize window");
+      expect(maxBtn).toHaveAttribute("aria-label", "Maximize window");
+      expect(closeBtn).toHaveAttribute("aria-label", "Close window");
+
+      fireEvent.click(minBtn);
+      fireEvent.click(maxBtn);
+      fireEvent.click(closeBtn);
+
+      const events = getRecentUiEvents().filter((ev) => ev.category === "window.control");
+      expect(events).toHaveLength(3);
+      expect(events[0]?.detail).toMatchObject({
+        action: "minimize",
+        command: "plugin:window|minimize",
+        available: false,
+      });
+      expect(events[1]?.detail).toMatchObject({
+        action: "maximize",
+        command: "plugin:window|toggle_maximize",
+        available: false,
+      });
+      expect(events[2]?.detail).toMatchObject({
+        action: "close",
+        command: "plugin:window|close",
+        available: false,
+      });
+    });
+
+    it("invokes Tauri window commands and logs ERROR events if invoke rejects", async () => {
+      clearRecentUiEvents();
+      const invokeMock = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("permission denied"));
+
+      const win = window as unknown as {
+        __TAURI_INTERNALS__?: {
+          invoke?: (cmd: string, args?: Record<string, unknown>) => unknown;
+        };
+      };
+      win.__TAURI_INTERNALS__ = { invoke: invokeMock };
+
+      try {
+        render(<TopBar />);
+
+        fireEvent.click(screen.getByTestId("window-minimize"));
+        fireEvent.click(screen.getByTestId("window-maximize"));
+        fireEvent.click(screen.getByTestId("window-close"));
+
+        expect(invokeMock).toHaveBeenNthCalledWith(1, "plugin:window|minimize", {
+          label: "main",
+        });
+        expect(invokeMock).toHaveBeenNthCalledWith(
+          2,
+          "plugin:window|toggle_maximize",
+          { label: "main" },
+        );
+        expect(invokeMock).toHaveBeenNthCalledWith(3, "plugin:window|close", {
+          label: "main",
+        });
+
+        await waitFor(() => {
+          const errEvent = getRecentUiEvents().find(
+            (ev) => ev.category === "window.control" && ev.level === "ERROR",
+          );
+          expect(errEvent).toBeDefined();
+          expect(errEvent?.message).toContain("permission denied");
+        });
+      } finally {
+        delete win.__TAURI_INTERNALS__;
+      }
     });
   });
 });

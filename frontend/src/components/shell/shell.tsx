@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 
 import { control as controlApi } from "../../api/endpoints";
+import { logUiEvent } from "../../api/uiLogger";
 import { useProjectsStore } from "../../store/projects";
 import { selectBadge, useRunStore } from "../../store/run";
 import { useSessionStore } from "../../store/session";
@@ -274,8 +275,9 @@ export function Layout({
         >
           <header
             data-testid="layout-topbar"
+            data-tauri-drag-region=""
             style={{ height: `${TOP_BAR_HEIGHT}px` }}
-            className="shrink-0 border-b border-border bg-card"
+            className="agy-titlebar-drag shrink-0 overflow-hidden border-b border-border bg-card shadow-[inset_0_-1px_0_rgba(225,29,72,0.18)]"
           >
             {topBar}
           </header>
@@ -593,6 +595,63 @@ export function Sidebar({ collapsed = false, onOpenSettings }: SidebarProps): Re
 // TopBar Component
 // ============================================================================
 
+type WindowControlAction = "minimize" | "maximize" | "close";
+type WindowControlCommand =
+  | "plugin:window|minimize"
+  | "plugin:window|toggle_maximize"
+  | "plugin:window|close";
+
+interface TauriInternalsBridge {
+  invoke?: (command: string, args?: Record<string, unknown>) => unknown;
+}
+
+type TauriInternalsWindow = Window & {
+  __TAURI_INTERNALS__?: TauriInternalsBridge;
+};
+
+async function triggerWindowControl(
+  action: WindowControlAction,
+  command: WindowControlCommand,
+): Promise<void> {
+  const win =
+    typeof window !== "undefined"
+      ? (window as unknown as TauriInternalsWindow)
+      : undefined;
+  const invoke = win?.__TAURI_INTERNALS__?.invoke;
+
+  if (typeof invoke !== "function") {
+    logUiEvent({
+      category: "window.control",
+      level: "INFO",
+      component: "TopBar",
+      message: `Window control clicked: ${action}`,
+      detail: { action, command, available: false },
+    });
+    return;
+  }
+
+  logUiEvent({
+    category: "window.control",
+    level: "INFO",
+    component: "TopBar",
+    message: `Window control invoked: ${action}`,
+    detail: { action, command, available: true },
+  });
+
+  try {
+    await Promise.resolve(invoke(command, { label: "main" }));
+  } catch (err: unknown) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    logUiEvent({
+      category: "window.control",
+      level: "ERROR",
+      component: "TopBar",
+      message: `Window control failed (${action}): ${errorMessage}`,
+      detail: { action, command, error: errorMessage },
+    });
+  }
+}
+
 export interface TopBarProps {
   onCommandResult?: (message: string) => void;
   onOpenSettings?: ((tab?: ShellSettingsTab) => void) | undefined;
@@ -662,32 +721,47 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
   };
 
   return (
-    <div className="flex h-full items-center justify-between gap-3 px-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <Badge tone={badge.tone}>{badge.label}</Badge>
+    <div
+      data-tauri-drag-region=""
+      className="agy-titlebar-drag flex h-full min-w-0 items-center justify-between gap-1.5 bg-gradient-to-r from-primary/[0.06] via-transparent to-transparent px-2"
+    >
+      <div
+        data-tauri-drag-region=""
+        className="flex min-w-0 flex-1 items-center gap-1.5"
+      >
         <span
-          className="max-w-[200px] truncate text-xs font-semibold text-foreground"
+          aria-hidden="true"
+          title="Gladron Core"
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-primary/50 bg-primary/15 text-[10px] font-bold tracking-tight text-primary shadow-[0_0_8px_var(--accent-glow)]"
+        >
+          G
+        </span>
+        <Badge tone={badge.tone} className="shrink-0 whitespace-nowrap">
+          {badge.label}
+        </Badge>
+        <span
+          className="min-w-0 max-w-[160px] truncate text-xs font-semibold text-foreground"
           title={moduleTitle}
         >
           {moduleTitle}
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           data-testid="model-pill"
           aria-label="Configure models"
           title="Configure models in Settings"
           onClick={() => onOpenSettings?.("models")}
-          className="max-w-[220px] truncate rounded border border-border bg-muted-bg px-2 py-1 font-mono text-[11px] text-foreground hover:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="agy-titlebar-nodrag max-w-[180px] shrink-0 cursor-pointer truncate whitespace-nowrap rounded border border-border bg-muted-bg px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           {model.label}
         </button>
 
         <div
           title="Autonomy mode is set during project inception"
-          className="cursor-help rounded border border-border bg-muted-bg px-2 py-1 text-xs text-muted"
+          className="hidden shrink-0 cursor-help whitespace-nowrap rounded border border-border bg-muted-bg px-2 py-0.5 text-[11px] text-muted 2xl:inline-block"
         >
           Autonomy: Collaborative Partner
         </div>
@@ -706,19 +780,21 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
               : undefined
           }
           onClick={handleToggleAutoPilot}
+          className="agy-titlebar-nodrag shrink-0 whitespace-nowrap px-2! py-0.5! gap-1! text-[11px]!"
         >
           Auto-pilot
         </Button>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5">
         <Button
           size="sm"
           variant="primary"
-          icon={<Play size={14} aria-hidden="true" />}
+          icon={<Play size={12} aria-hidden="true" />}
           disabled={!isStartResumeEnabled}
           loading={loadingCommand === "start" || loadingCommand === "resume"}
           onClick={handleStartResume}
+          className="agy-titlebar-nodrag shrink-0 whitespace-nowrap px-2! py-0.5! gap-1! text-[11px]!"
         >
           Start / Resume
         </Button>
@@ -726,10 +802,11 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
         <Button
           size="sm"
           variant="secondary"
-          icon={<SkipForward size={14} aria-hidden="true" />}
+          icon={<SkipForward size={12} aria-hidden="true" />}
           disabled={!isApproveEnabled}
           loading={loadingCommand === "approve"}
           onClick={() => void sendCommand("approve")}
+          className="agy-titlebar-nodrag shrink-0 whitespace-nowrap px-2! py-0.5! gap-1! text-[11px]!"
         >
           Approve & next
         </Button>
@@ -737,10 +814,11 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
         <Button
           size="sm"
           variant="secondary"
-          icon={<Pause size={14} aria-hidden="true" />}
+          icon={<Pause size={12} aria-hidden="true" />}
           disabled={!isPauseEnabled}
           loading={loadingCommand === "pause"}
           onClick={() => void sendCommand("pause")}
+          className="agy-titlebar-nodrag shrink-0 whitespace-nowrap px-2! py-0.5! gap-1! text-[11px]!"
         >
           Pause
         </Button>
@@ -748,7 +826,7 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
         <Button
           size="sm"
           variant="danger"
-          icon={<OctagonX size={14} aria-hidden="true" />}
+          icon={<OctagonX size={12} aria-hidden="true" />}
           disabled={!isStopEnabled}
           loading={loadingCommand === "abort"}
           confirm={{
@@ -756,6 +834,7 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
             body: "Are you sure you want to abort the current run?",
           }}
           onClick={() => void sendCommand("abort")}
+          className="agy-titlebar-nodrag shrink-0 whitespace-nowrap px-2! py-0.5! gap-1! text-[11px]!"
         >
           Emergency stop
         </Button>
@@ -763,9 +842,81 @@ export function TopBar({ onCommandResult, onOpenSettings }: TopBarProps): ReactE
         <div
           role="status"
           aria-live="polite"
-          className="px-2 text-xs font-medium text-primary"
+          className={
+            toastMessage
+              ? "max-w-[120px] shrink-0 truncate px-1 text-[11px] font-medium text-primary"
+              : "sr-only"
+          }
         >
           {toastMessage}
+        </div>
+
+        <div
+          data-testid="window-controls"
+          className="agy-titlebar-nodrag ml-0.5 flex shrink-0 items-center gap-0.5 border-l border-border pl-1.5"
+        >
+          <button
+            type="button"
+            data-testid="window-minimize"
+            aria-label="Minimize window"
+            title="Minimize window"
+            onClick={() => {
+              void triggerWindowControl("minimize", "plugin:window|minimize");
+            }}
+            className="agy-titlebar-nodrag inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded text-muted transition-colors hover:bg-raised hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path
+                d="M2.5 6.5H9.5"
+                stroke="currentColor"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="window-maximize"
+            aria-label="Maximize window"
+            title="Maximize window"
+            onClick={() => {
+              void triggerWindowControl("maximize", "plugin:window|toggle_maximize");
+            }}
+            className="agy-titlebar-nodrag inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded text-muted transition-colors hover:bg-raised hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <rect
+                x="2.5"
+                y="2.5"
+                width="7"
+                height="7"
+                rx="0.75"
+                stroke="currentColor"
+                strokeWidth="1.25"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="window-close"
+            aria-label="Close window"
+            title="Close window"
+            onClick={() => {
+              void triggerWindowControl("close", "plugin:window|close");
+            }}
+            className="agy-titlebar-nodrag inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded text-muted transition-colors hover:bg-[#e11d48] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path
+                d="M3 3L9 9M9 3L3 9"
+                stroke="currentColor"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
         </div>
       </div>
     </div>

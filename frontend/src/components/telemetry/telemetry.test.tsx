@@ -1,7 +1,13 @@
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { logs as logsApi } from "../../api/endpoints";
 import type { StreamEvent } from "../../api/events";
+import {
+  clearRecentUiEvents,
+  getRecentUiEvents,
+  logUiEvent,
+} from "../../api/uiLogger";
 import { useProjectsStore } from "../../store/projects";
 import { useSessionStore } from "../../store/session";
 import {
@@ -27,6 +33,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  clearRecentUiEvents();
   vi.restoreAllMocks();
 });
 
@@ -420,6 +427,172 @@ describe("TelemetryDock & Virtual List", () => {
 
       const elapsed = t1 - t0;
       expect(elapsed).toBeLessThan(1000);
+    });
+  });
+
+  describe("Flight Recorder Tab", () => {
+    it("switches to Flight Recorder, deduplicates client_event_id, filters by ERROR, exports report, and clears entries", async () => {
+      clearRecentUiEvents();
+
+      logUiEvent({
+        category: "button.click",
+        level: "INFO",
+        component: "TopBar",
+        message: "Clicked shared button event",
+      });
+      logUiEvent({
+        category: "ui.error",
+        level: "ERROR",
+        component: "Window",
+        message: "Live frontend exception",
+      });
+
+      const sharedEvent = getRecentUiEvents().find(
+        (ev) => ev.message === "Clicked shared button event",
+      );
+      expect(sharedEvent).toBeDefined();
+      const sharedClientId = sharedEvent?.detail?.client_event_id as string;
+
+      const listFlightSpy = vi
+        .spyOn(logsApi, "listFlight")
+        .mockResolvedValueOnce({
+          session_id: "sess-test-1",
+          entries: [
+            {
+              seq: 1,
+              ts: sharedEvent!.ts,
+              source: "frontend",
+              category: "button.click",
+              level: "INFO",
+              component: "TopBar",
+              message: "Clicked shared button event",
+              detail: { client_event_id: sharedClientId },
+            },
+            {
+              seq: 2,
+              ts: "2026-11-14T12:00:02.000Z",
+              source: "backend",
+              category: "http.request",
+              level: "WARN",
+              component: "API",
+              message: "Slow backend endpoint",
+              detail: {},
+            },
+            {
+              seq: 3,
+              ts: "2026-11-14T12:00:03.000Z",
+              source: "lifecycle",
+              category: "backend.error",
+              level: "ERROR",
+              component: "Engine",
+              message: "Backend worker verification error",
+              detail: {},
+            },
+          ],
+          counts_by_level: { INFO: 1, WARN: 1, ERROR: 1 },
+        })
+        .mockResolvedValueOnce({
+          session_id: "sess-test-1",
+          entries: [
+            {
+              seq: 4,
+              ts: "2026-11-14T12:00:04.000Z",
+              source: "backend",
+              category: "http.request",
+              level: "INFO",
+              component: "API",
+              message: "Refreshed backend entry",
+              detail: {},
+            },
+          ],
+          counts_by_level: { INFO: 1 },
+        });
+
+      const clearFlightSpy = vi
+        .spyOn(logsApi, "clearFlight")
+        .mockResolvedValueOnce({ cleared: 3 });
+
+      const exportReportSpy = vi
+        .spyOn(logsApi, "exportFlightReport")
+        .mockResolvedValueOnce({
+          session_id: "sess-test-1",
+          started_at: "2026-11-14T12:00:00.000Z",
+          ended_at: "2026-11-14T12:05:00.000Z",
+          uptime_s: 300,
+          total_events: 4,
+          counts_by_level: { INFO: 1, WARN: 1, ERROR: 2 },
+          counts_by_category: { "ui.error": 1 },
+          ui_clicks: 1,
+          http_requests: 1,
+          http_errors: 0,
+          unhandled_errors: [],
+          report_json_path: "/data/logs/last-session-report.json",
+          report_md_path: "/data/logs/last-session-report.md",
+        });
+
+      render(<TelemetryDock projectId="p1" />);
+
+      const streamTab = screen.getByTestId("telemetry-tab-stream");
+      const flightTab = screen.getByTestId("telemetry-tab-flight");
+      expect(streamTab).toHaveAttribute("aria-selected", "true");
+      expect(flightTab).toHaveAttribute("aria-selected", "false");
+      expect(screen.getByRole("log")).toBeInTheDocument();
+
+      fireEvent.click(flightTab);
+
+      const panel = await screen.findByTestId("flight-recorder-panel");
+      expect(flightTab).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("log")).not.toBeInTheDocument();
+
+      await waitFor(() => {
+        expect(listFlightSpy).toHaveBeenCalledWith({ limit: 200 });
+        expect(within(panel).getByText("Backend worker verification error")).toBeInTheDocument();
+      });
+
+      // Shared client_event_id between backend "frontend" entry and in-memory UI event renders once
+      expect(within(panel).getAllByText("Clicked shared button event")).toHaveLength(1);
+      expect(within(panel).getByText("Live frontend exception")).toBeInTheDocument();
+      expect(within(panel).getByText("Slow backend endpoint")).toBeInTheDocument();
+
+      // Filter by ERROR
+      fireEvent.click(within(panel).getByTestId("flight-level-error"));
+      expect(within(panel).getByText("Backend worker verification error")).toBeInTheDocument();
+      expect(within(panel).getByText("Live frontend exception")).toBeInTheDocument();
+      expect(within(panel).queryByText("Slow backend endpoint")).not.toBeInTheDocument();
+      expect(within(panel).queryByText("Clicked shared button event")).not.toBeInTheDocument();
+
+      // Reset filter to ALL
+      fireEvent.click(within(panel).getByTestId("flight-level-all"));
+      expect(within(panel).getByText("Slow backend endpoint")).toBeInTheDocument();
+
+      // Refresh fetches backend again
+      fireEvent.click(within(panel).getByTestId("flight-refresh-btn"));
+      await waitFor(() => {
+        expect(listFlightSpy).toHaveBeenCalledTimes(2);
+        expect(within(panel).getByText("Refreshed backend entry")).toBeInTheDocument();
+      });
+
+      // Export Session Report shows saved markdown path confirmation badge
+      fireEvent.click(within(panel).getByTestId("flight-export-btn"));
+      await waitFor(() => {
+        expect(exportReportSpy).toHaveBeenCalledTimes(1);
+        expect(within(panel).getByTestId("flight-report-path")).toHaveTextContent(
+          "Report saved: /data/logs/last-session-report.md",
+        );
+      });
+
+      // Clear resets in-memory UI events and invokes backend clearFlight
+      fireEvent.click(within(panel).getByTestId("flight-clear-btn"));
+      expect(clearFlightSpy).toHaveBeenCalledTimes(1);
+      expect(getRecentUiEvents()).toHaveLength(0);
+      expect(
+        within(panel).getByText("No flight recorder entries matching filter."),
+      ).toBeInTheDocument();
+
+      // Switch back to Telemetry Stream
+      fireEvent.click(streamTab);
+      expect(screen.getByRole("log")).toBeInTheDocument();
+      expect(screen.queryByTestId("flight-recorder-panel")).not.toBeInTheDocument();
     });
   });
 });

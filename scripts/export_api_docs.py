@@ -30,6 +30,7 @@ from app.api.chats import build_chats_router  # noqa: E402
 from app.api.codemap import build_codemap_router  # noqa: E402
 from app.api.control import build_control_router  # noqa: E402
 from app.api.doctor import build_doctor_router  # noqa: E402
+from app.api.flight_log import build_flight_log_router  # noqa: E402
 from app.api.llm import build_llm_router  # noqa: E402
 from app.api.memory import build_memory_router  # noqa: E402
 from app.api.planning import build_planning_router  # noqa: E402
@@ -274,6 +275,7 @@ def build_full_app() -> FastAPI:
             secret_for=lambda _pid: "webhook-secret",
             on_event=lambda _ev: None,
         ),
+        build_flight_log_router(token_auth=auth),
     ]
 
     return create_app(
@@ -498,12 +500,12 @@ def export_docs(docs_dir: Path | None = None) -> None:
     # Export openapi.json
     openapi_content = generate_openapi_json(app)
     openapi_path = target_dir / "openapi.json"
-    openapi_path.write_text(openapi_content, encoding="utf-8")
+    openapi_path.write_text(openapi_content, encoding="utf-8", newline="\n")
 
     # Export ws-events.md
     ws_events_content = generate_ws_events_markdown(app)
     ws_events_path = target_dir / "ws-events.md"
-    ws_events_path.write_text(ws_events_content, encoding="utf-8")
+    ws_events_path.write_text(ws_events_content, encoding="utf-8", newline="\n")
 
 
 def main() -> int:

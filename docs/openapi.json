@@ -578,6 +578,40 @@
         "title": "BrainTreeResponse",
         "type": "object"
       },
+      "BudgetUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Payload to update a project's daily LLM spending cap in USD.",
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          }
+        },
+        "title": "BudgetUpdateRequest",
+        "type": "object"
+      },
       "ChatExchangeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1011,6 +1045,60 @@
         "title": "CreateRuleRequest",
         "type": "object"
       },
+      "CustomEndpointRequest": {
+        "additionalProperties": false,
+        "description": "Payload to register a custom OpenAI-compatible or local LLM model endpoint.",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "context_window": {
+            "default": 128000,
+            "minimum": 1024.0,
+            "title": "Context Window",
+            "type": "integer"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "input_price_per_mtok": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Input Price Per Mtok",
+            "type": "number"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "output_price_per_mtok": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Output Price Per Mtok",
+            "type": "number"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "base_url",
+          "model_id"
+        ],
+        "title": "CustomEndpointRequest",
+        "type": "object"
+      },
       "DecomposeResponse": {
         "additionalProperties": false,
         "description": "Result of specification decomposition into an architectural plan.",
@@ -1270,6 +1358,223 @@
           "truncated"
         ],
         "title": "FileDiff",
+        "type": "object"
+      },
+      "FlightLogClearResponse": {
+        "additionalProperties": false,
+        "description": "Response returned by DELETE /api/logs/flight.",
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cleared"
+        ],
+        "title": "FlightLogClearResponse",
+        "type": "object"
+      },
+      "FlightLogEntry": {
+        "additionalProperties": false,
+        "description": "Immutable, redacted diagnostic event captured by the flight recorder.",
+        "properties": {
+          "category": {
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "component": {
+            "minLength": 1,
+            "title": "Component",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "level": {
+            "enum": [
+              "DEBUG",
+              "INFO",
+              "WARN",
+              "ERROR"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 1.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "backend",
+              "frontend",
+              "worker",
+              "tauri",
+              "lifecycle"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "ts": {
+            "minLength": 1,
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "source",
+          "category",
+          "level",
+          "component",
+          "message"
+        ],
+        "title": "FlightLogEntry",
+        "type": "object"
+      },
+      "FlightLogListResponse": {
+        "additionalProperties": false,
+        "description": "Response returned by GET /api/logs/flight.",
+        "properties": {
+          "counts_by_level": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts By Level",
+            "type": "object"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/FlightLogEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "entries",
+          "counts_by_level"
+        ],
+        "title": "FlightLogListResponse",
+        "type": "object"
+      },
+      "FlightSessionSummary": {
+        "additionalProperties": false,
+        "description": "Aggregate session diagnostics written on shutdown or manual report export.",
+        "properties": {
+          "counts_by_category": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts By Category",
+            "type": "object"
+          },
+          "counts_by_level": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts By Level",
+            "type": "object"
+          },
+          "ended_at": {
+            "minLength": 1,
+            "title": "Ended At",
+            "type": "string"
+          },
+          "http_errors": {
+            "minimum": 0.0,
+            "title": "Http Errors",
+            "type": "integer"
+          },
+          "http_requests": {
+            "minimum": 0.0,
+            "title": "Http Requests",
+            "type": "integer"
+          },
+          "report_json_path": {
+            "title": "Report Json Path",
+            "type": "string"
+          },
+          "report_md_path": {
+            "title": "Report Md Path",
+            "type": "string"
+          },
+          "session_id": {
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "started_at": {
+            "minLength": 1,
+            "title": "Started At",
+            "type": "string"
+          },
+          "total_events": {
+            "minimum": 0.0,
+            "title": "Total Events",
+            "type": "integer"
+          },
+          "ui_clicks": {
+            "minimum": 0.0,
+            "title": "Ui Clicks",
+            "type": "integer"
+          },
+          "unhandled_errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Unhandled Errors",
+            "type": "array"
+          },
+          "uptime_s": {
+            "minimum": 0.0,
+            "title": "Uptime S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "session_id",
+          "started_at",
+          "ended_at",
+          "uptime_s",
+          "total_events",
+          "counts_by_level",
+          "counts_by_category",
+          "ui_clicks",
+          "http_requests",
+          "http_errors",
+          "unhandled_errors",
+          "report_json_path",
+          "report_md_path"
+        ],
+        "title": "FlightSessionSummary",
         "type": "object"
       },
       "FolderInspectionResponse": {
@@ -2767,6 +3072,31 @@
         "title": "PutSecretRequest",
         "type": "object"
       },
+      "PutWorkerConfigRequest": {
+        "additionalProperties": false,
+        "description": "Payload to save active coding CLI tool and model configuration for a project.",
+        "properties": {
+          "active_model_id": {
+            "title": "Active Model Id",
+            "type": "string"
+          },
+          "active_tool_id": {
+            "title": "Active Tool Id",
+            "type": "string"
+          },
+          "auto_sync_models": {
+            "default": true,
+            "title": "Auto Sync Models",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active_tool_id",
+          "active_model_id"
+        ],
+        "title": "PutWorkerConfigRequest",
+        "type": "object"
+      },
       "QueryRequestBody": {
         "additionalProperties": false,
         "description": "Payload for code map ad-hoc semantic questions.",
@@ -3034,6 +3364,49 @@
           "malformed"
         ],
         "title": "RulesResponse",
+        "type": "object"
+      },
+      "SafetyModesPayload": {
+        "additionalProperties": false,
+        "description": "Per-project verification safety policy configuration.",
+        "properties": {
+          "mutation_mode": {
+            "default": "warn",
+            "enum": [
+              "off",
+              "warn",
+              "block"
+            ],
+            "title": "Mutation Mode",
+            "type": "string"
+          },
+          "red_team": {
+            "default": "advisory",
+            "enum": [
+              "off",
+              "advisory",
+              "block_high"
+            ],
+            "title": "Red Team",
+            "type": "string"
+          },
+          "strict_mode": {
+            "default": true,
+            "title": "Strict Mode",
+            "type": "boolean"
+          },
+          "visual_gate": {
+            "default": "auto",
+            "enum": [
+              "off",
+              "auto",
+              "on"
+            ],
+            "title": "Visual Gate",
+            "type": "string"
+          }
+        },
+        "title": "SafetyModesPayload",
         "type": "object"
       },
       "SectionReportModel": {
@@ -3412,6 +3785,103 @@
         "title": "ToggleAutoPilotRequest",
         "type": "object"
       },
+      "UiLogBatchInput": {
+        "additionalProperties": false,
+        "description": "Batch wrapper payload accepted by POST /api/logs/ui.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/UiLogEventInput"
+            },
+            "maxItems": 500,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "UiLogBatchInput",
+        "type": "object"
+      },
+      "UiLogEventInput": {
+        "additionalProperties": false,
+        "description": "Single frontend UI telemetry event payload accepted by POST /api/logs/ui.",
+        "properties": {
+          "category": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "component": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Component",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "level": {
+            "default": "INFO",
+            "enum": [
+              "DEBUG",
+              "INFO",
+              "WARN",
+              "ERROR"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "component"
+        ],
+        "title": "UiLogEventInput",
+        "type": "object"
+      },
+      "UiLogIngestResponse": {
+        "additionalProperties": false,
+        "description": "Response returned by POST /api/logs/ui.",
+        "properties": {
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recorded",
+          "seq"
+        ],
+        "title": "UiLogIngestResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -3727,6 +4197,50 @@
         ]
       }
     },
+    "/api/llm/endpoints": {
+      "post": {
+        "description": "Validate and register a custom LLM endpoint model in the model registry cache.",
+        "operationId": "register_custom_endpoint_api_llm_endpoints_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomEndpointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Register Custom Endpoint Api Llm Endpoints Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Custom Endpoint",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
     "/api/llm/models": {
       "get": {
         "description": "List registered LLM models, triggering a single-flight background refresh when stale.",
@@ -3883,6 +4397,188 @@
         "summary": "Test Provider Model",
         "tags": [
           "llm"
+        ]
+      }
+    },
+    "/api/logs/flight": {
+      "delete": {
+        "operationId": "clear_flight_logs_api_logs_flight_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightLogClearResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Clear Flight Logs",
+        "tags": [
+          "flight-log"
+        ]
+      },
+      "get": {
+        "operationId": "list_flight_logs_api_logs_flight_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightLogListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Flight Logs",
+        "tags": [
+          "flight-log"
+        ]
+      }
+    },
+    "/api/logs/flight/report": {
+      "post": {
+        "operationId": "export_flight_report_api_logs_flight_report_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightSessionSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Flight Report",
+        "tags": [
+          "flight-log"
+        ]
+      }
+    },
+    "/api/logs/ui": {
+      "post": {
+        "operationId": "ingest_ui_logs_api_logs_ui_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UiLogEventInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UiLogBatchInput"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiLogIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Ui Logs",
+        "tags": [
+          "flight-log"
         ]
       }
     },
@@ -6547,6 +7243,59 @@
         "tags": [
           "llm"
         ]
+      },
+      "put": {
+        "description": "Persist a project's daily LLM budget limit and return updated budget status.",
+        "operationId": "put_project_budget_api_projects__project_id__llm_budget_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BudgetUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Budget Api Projects  Project Id  Llm Budget Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Budget",
+        "tags": [
+          "llm"
+        ]
       }
     },
     "/api/projects/{project_id}/llm/privacy": {
@@ -7486,6 +8235,104 @@
         "summary": "Reject Proposal"
       }
     },
+    "/api/projects/{project_id}/safety": {
+      "get": {
+        "description": "Return verification safety modes for a project.",
+        "operationId": "get_project_safety_api_projects__project_id__safety_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Safety Api Projects  Project Id  Safety Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Safety",
+        "tags": [
+          "control"
+        ]
+      },
+      "put": {
+        "description": "Persist verification safety modes for a project and return them.",
+        "operationId": "put_project_safety_api_projects__project_id__safety_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafetyModesPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Safety Api Projects  Project Id  Safety Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Safety",
+        "tags": [
+          "control"
+        ]
+      }
+    },
     "/api/projects/{project_id}/slice/apply": {
       "post": {
         "operationId": "slice_apply_api_projects__project_id__slice_apply_post",
@@ -7588,6 +8435,104 @@
           }
         },
         "summary": "Get Telemetry Summary"
+      }
+    },
+    "/api/projects/{project_id}/workers/config": {
+      "get": {
+        "description": "Return active coding CLI tool and model configuration for a project.",
+        "operationId": "get_project_worker_config_api_projects__project_id__workers_config_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Worker Config Api Projects  Project Id  Workers Config Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Worker Config",
+        "tags": [
+          "workers"
+        ]
+      },
+      "put": {
+        "description": "Validate and persist active coding CLI tool and model configuration for a project.",
+        "operationId": "put_project_worker_config_api_projects__project_id__workers_config_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutWorkerConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Worker Config Api Projects  Project Id  Workers Config Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Worker Config",
+        "tags": [
+          "workers"
+        ]
       }
     },
     "/api/techintel/components": {
@@ -8075,6 +9020,30 @@
         "summary": "Handle Git Event"
       }
     },
+    "/api/workers/catalog": {
+      "get": {
+        "description": "Return all 6 supported coding CLI tools with live compatible models and setup guides.",
+        "operationId": "get_workers_catalog_api_workers_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Workers Catalog Api Workers Catalog Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Workers Catalog",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
     "/api/workers/priority": {
       "get": {
         "description": "Return currently configured worker adapter priority.",
@@ -8160,6 +9129,51 @@
           }
         },
         "summary": "Get Worker Probes",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/workers/{tool_id}/verify": {
+      "post": {
+        "description": "Verify installation and version of a coding CLI tool.",
+        "operationId": "verify_worker_tool_api_workers__tool_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Worker Tool Api Workers  Tool Id  Verify Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Worker Tool",
         "tags": [
           "workers"
         ]

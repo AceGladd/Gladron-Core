@@ -573,6 +573,8 @@ All HTTP endpoints are prefixed with `/api/`. Authentication headers:
 | `GET` | `/api/projects/{pid}/halt-report` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/projects/{pid}/modules/{mid}/diff` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/projects/{pid}/state` | Bearer Token (Authorization: Bearer <token>) |
+| `GET` | `/api/projects/{project_id}/safety` | Bearer Token (Authorization: Bearer <token>) |
+| `PUT` | `/api/projects/{project_id}/safety` | Bearer Token (Authorization: Bearer <token>) |
 ### Area: Doctor
 
 | Method | Path | Authentication |
@@ -580,16 +582,26 @@ All HTTP endpoints are prefixed with `/api/`. Authentication headers:
 | `GET` | `/api/doctor` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/doctor/` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/doctor/table` | Bearer Token (Authorization: Bearer <token>) |
+### Area: Flight-Log
+
+| Method | Path | Authentication |
+| :--- | :--- | :--- |
+| `DELETE` | `/api/logs/flight` | Bearer Token (Authorization: Bearer <token>) |
+| `GET` | `/api/logs/flight` | Bearer Token (Authorization: Bearer <token>) |
+| `POST` | `/api/logs/flight/report` | Bearer Token (Authorization: Bearer <token>) |
+| `POST` | `/api/logs/ui` | Bearer Token (Authorization: Bearer <token>) |
 ### Area: Llm
 
 | Method | Path | Authentication |
 | :--- | :--- | :--- |
 | `GET` | `/api/llm/brands` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/llm/catalog` | Bearer Token (Authorization: Bearer <token>) |
+| `POST` | `/api/llm/endpoints` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/llm/models` | Bearer Token (Authorization: Bearer <token>) |
 | `POST` | `/api/llm/models/refresh` | Bearer Token (Authorization: Bearer <token>) |
 | `POST` | `/api/llm/test` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/projects/{project_id}/llm/budget` | Bearer Token (Authorization: Bearer <token>) |
+| `PUT` | `/api/projects/{project_id}/llm/budget` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/projects/{project_id}/llm/privacy` | Bearer Token (Authorization: Bearer <token>) |
 | `PUT` | `/api/projects/{project_id}/llm/privacy` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/projects/{project_id}/llm/routes` | Bearer Token (Authorization: Bearer <token>) |
@@ -635,9 +647,13 @@ All HTTP endpoints are prefixed with `/api/`. Authentication headers:
 | `POST` | `/api/projects/{project_id}/hooks/install` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/projects/{project_id}/hooks/status` | Bearer Token (Authorization: Bearer <token>) |
 | `POST` | `/api/projects/{project_id}/hooks/uninstall` | Bearer Token (Authorization: Bearer <token>) |
+| `GET` | `/api/projects/{project_id}/workers/config` | Bearer Token (Authorization: Bearer <token>) |
+| `PUT` | `/api/projects/{project_id}/workers/config` | Bearer Token (Authorization: Bearer <token>) |
+| `GET` | `/api/workers/catalog` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/workers/priority` | Bearer Token (Authorization: Bearer <token>) |
 | `PUT` | `/api/workers/priority` | Bearer Token (Authorization: Bearer <token>) |
 | `GET` | `/api/workers/probe` | Bearer Token (Authorization: Bearer <token>) |
+| `POST` | `/api/workers/{tool_id}/verify` | Bearer Token (Authorization: Bearer <token>) |
 ### Area: Workspace
 
 | Method | Path | Authentication |

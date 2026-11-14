@@ -10,6 +10,7 @@
 import {
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import type { ReactElement } from "react";
@@ -19,17 +20,24 @@ import {
   control as controlApi,
   doctor as doctorApi,
   llm as llmApi,
+  projects as projectsApi,
+  workers as workersApi,
 } from "../../api/endpoints";
+import { logUiEvent } from "../../api/uiLogger";
 import type {
   CatalogModel,
+  CliToolEntry,
+  CliToolVerifyResponse,
   PrivacyConfig,
   ProbeResult,
+  ProjectCliWorkerConfig,
 } from "../../api/types";
 import { ChevronDown, ChevronUp, PartyPopper } from "lucide-react";
 
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
+import { BrandIcon } from "../ui/BrandIcon";
 import {
   Badge,
   Button,
@@ -189,6 +197,482 @@ function monotonicNow(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
+function formatMtokPrice(price: number): string {
+  return `$${price.toFixed(2)}`;
+}
+
+function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000;
+    return Number.isInteger(millions) ? `${millions}M` : `${millions.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}k`;
+  }
+  return String(tokens);
+}
+
+function resolvePreferredCliModel(
+  tool: CliToolEntry,
+  config: ProjectCliWorkerConfig | null,
+): string {
+  if (
+    config &&
+    config.active_tool_id === tool.tool_id &&
+    tool.available_models.some((m) => m.id === config.active_model_id)
+  ) {
+    return config.active_model_id;
+  }
+  if (tool.available_models.some((m) => m.id === tool.default_model)) {
+    return tool.default_model;
+  }
+  return tool.available_models[0]?.id ?? tool.default_model ?? "";
+}
+
+// ============================================================================
+// Coding CLI Tool Integration & 5-Step Setup Wizard
+// ============================================================================
+
+interface CliToolWizardSectionProps {
+  projectId: string | null;
+}
+
+function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactElement {
+  const modelSelectId = useId();
+  const manualSelectRef = useRef<boolean>(false);
+
+  const [tools, setTools] = useState<CliToolEntry[]>([]);
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState<boolean>(true);
+  const [selectedToolId, setSelectedToolId] = useState<string>("");
+  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [projectConfig, setProjectConfig] = useState<ProjectCliWorkerConfig | null>(null);
+  const [verifyResults, setVerifyResults] = useState<Record<string, CliToolVerifyResponse>>({});
+  const [verifyingToolId, setVerifyingToolId] = useState<string | null>(null);
+  const [savingConfig, setSavingConfig] = useState<boolean>(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [copiedStep, setCopiedStep] = useState<number | null>(null);
+  const [copyFailedStep, setCopyFailedStep] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    manualSelectRef.current = false;
+
+    let loadedToolsCache: CliToolEntry[] = [];
+    let loadedConfigCache: ProjectCliWorkerConfig | null = null;
+
+    const applyPreferredSelection = (
+      loadedTools: CliToolEntry[],
+      loadedConfig: ProjectCliWorkerConfig | null,
+    ): void => {
+      if (manualSelectRef.current || loadedTools.length === 0) return;
+      const preferredTool =
+        (loadedConfig
+          ? loadedTools.find((t) => t.tool_id === loadedConfig.active_tool_id)
+          : undefined) ?? loadedTools[0];
+      if (!preferredTool) return;
+      setSelectedToolId(preferredTool.tool_id);
+      setSelectedModelId(resolvePreferredCliModel(preferredTool, loadedConfig));
+    };
+
+    const catalogPromise = workersApi
+      .catalog()
+      .then((res) => {
+        if (cancelled) return;
+        loadedToolsCache = res.tools;
+        setTools(res.tools);
+        setSyncedAt(res.synced_at);
+        applyPreferredSelection(res.tools, loadedConfigCache);
+      })
+      .catch(() => undefined);
+
+    const configPromise = projectId
+      ? workersApi
+          .getProjectConfig(projectId)
+          .then((cfg) => {
+            if (cancelled) return;
+            loadedConfigCache = cfg;
+            setProjectConfig(cfg);
+            if (loadedToolsCache.length > 0) {
+              applyPreferredSelection(loadedToolsCache, cfg);
+            }
+          })
+          .catch(() => undefined)
+      : Promise.resolve();
+
+    void Promise.all([catalogPromise, configPromise]).finally(() => {
+      if (!cancelled) {
+        setLoadingCatalog(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  const selectedTool =
+    tools.find((t) => t.tool_id === selectedToolId) ?? tools[0] ?? null;
+
+  const selectedModel =
+    selectedTool?.available_models.find((m) => m.id === selectedModelId) ??
+    selectedTool?.available_models[0] ??
+    null;
+
+  const activeVerifyResult = selectedTool ? verifyResults[selectedTool.tool_id] : undefined;
+
+  const handleSelectTool = (tool: CliToolEntry): void => {
+    manualSelectRef.current = true;
+    setSelectedToolId(tool.tool_id);
+    const nextModel = resolvePreferredCliModel(tool, projectConfig);
+    setSelectedModelId(nextModel);
+    setSaveStatus("idle");
+    setSaveError(null);
+    logUiEvent({
+      category: "settings.workers",
+      level: "INFO",
+      component: "SettingsModal",
+      message: `Selected CLI tool ${tool.tool_id}`,
+      detail: { tool_id: tool.tool_id, model_id: nextModel },
+    });
+  };
+
+  const handleSaveCliConfig = async (): Promise<void> => {
+    if (!selectedTool || !projectId) return;
+    const modelToSave = selectedModelId || selectedTool.default_model;
+    setSavingConfig(true);
+    setSaveStatus("idle");
+    setSaveError(null);
+    try {
+      const updated = await workersApi.updateProjectConfig(projectId, {
+        active_tool_id: selectedTool.tool_id,
+        active_model_id: modelToSave,
+        auto_sync_models: true,
+      });
+      setProjectConfig(updated);
+      setSaveStatus("saved");
+      logUiEvent({
+        category: "settings.workers",
+        level: "INFO",
+        component: "SettingsModal",
+        message: "Saved project Coding CLI tool and model configuration",
+        detail: {
+          project_id: projectId,
+          tool_id: updated.active_tool_id,
+          model_id: updated.active_model_id,
+        },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSaveStatus("error");
+      setSaveError(msg);
+      logUiEvent({
+        category: "settings.workers",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed saving CLI tool configuration: ${msg}`,
+        detail: { project_id: projectId, tool_id: selectedTool.tool_id, error: msg },
+      });
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleVerifyTool = async (): Promise<void> => {
+    if (!selectedTool) return;
+    const toolId = selectedTool.tool_id;
+    setVerifyingToolId(toolId);
+    try {
+      const res = await workersApi.verifyTool(toolId);
+      setVerifyResults((prev) => ({ ...prev, [toolId]: res }));
+      setTools((prev) =>
+        prev.map((item) => (item.tool_id === res.tool.tool_id ? res.tool : item)),
+      );
+      logUiEvent({
+        category: "settings.workers",
+        level: res.ready ? "INFO" : "WARN",
+        component: "SettingsModal",
+        message: `Verified CLI tool ${toolId}: ${res.ready ? "ready" : "setup required"}`,
+        detail: { tool_id: toolId, ready: res.ready },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setVerifyResults((prev) => ({
+        ...prev,
+        [toolId]: {
+          tool: selectedTool,
+          ready: false,
+          diagnostic: msg,
+        },
+      }));
+      logUiEvent({
+        category: "settings.workers",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed verifying CLI tool ${toolId}: ${msg}`,
+        detail: { tool_id: toolId, error: msg },
+      });
+    } finally {
+      setVerifyingToolId(null);
+    }
+  };
+
+  const handleCopyStepCommand = async (cmd: string, stepNumber: number): Promise<void> => {
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(cmd);
+      setCopyFailedStep(null);
+      setCopiedStep(stepNumber);
+      logUiEvent({
+        category: "settings.workers",
+        level: "INFO",
+        component: "SettingsModal",
+        message: `Copied CLI setup step ${stepNumber} command`,
+        detail: { tool_id: selectedTool?.tool_id, step_number: stepNumber },
+      });
+      setTimeout(() => {
+        setCopiedStep((prev) => (prev === stepNumber ? null : prev));
+      }, 2000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setCopyFailedStep(stepNumber);
+      logUiEvent({
+        category: "settings.workers",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed copying CLI setup step ${stepNumber} command: ${msg}`,
+        detail: { tool_id: selectedTool?.tool_id, step_number: stepNumber, error: msg },
+      });
+    }
+  };
+
+  return (
+    <Card
+      title="Coding CLI Tool Integration & Model Sync"
+      actions={
+        syncedAt ? (
+          <Badge tone="neutral">{`Synced: ${syncedAt.slice(0, 10)}`}</Badge>
+        ) : undefined
+      }
+    >
+      <div className="space-y-4" data-testid="cli-tool-wizard">
+        {loadingCatalog && tools.length === 0 ? (
+          <div className="text-[var(--color-fg-muted)]">Loading coding CLI catalog...</div>
+        ) : tools.length === 0 ? (
+          <div className="text-[var(--color-fg-muted)]">
+            No Coding CLI catalog entries available.
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {tools.map((tool) => {
+                const isSelected = selectedTool?.tool_id === tool.tool_id;
+                return (
+                  <button
+                    key={tool.tool_id}
+                    type="button"
+                    data-testid={`cli-tool-card-${tool.tool_id}`}
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectTool(tool)}
+                    className={`cursor-pointer rounded-md border p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      isSelected
+                        ? "border-primary bg-primary/10"
+                        : "border-border bg-[var(--color-surface)] hover:border-primary/60 hover:bg-raised"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <BrandIcon brand={tool.brand} size={18} />
+                        <span className="truncate font-semibold text-sm text-foreground">
+                          {tool.display_name}
+                        </span>
+                      </div>
+                      <Badge tone={tool.installed ? "success" : "warning"} className="shrink-0">
+                        {tool.installed
+                          ? `Installed${tool.version ? ` v${tool.version}` : ""}`
+                          : "Setup Required"}
+                      </Badge>
+                    </div>
+                    <div
+                      className="mt-1.5 truncate font-mono text-[11px] text-muted"
+                      title={tool.resolved_path ?? tool.binary_names.join(", ")}
+                    >
+                      {tool.resolved_path ?? tool.binary_names[0] ?? "Not found on PATH"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedTool && (
+              <div className="space-y-4 rounded-md border border-border bg-[var(--color-surface-hover)] p-3.5">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div className="min-w-[260px] flex-1 space-y-1">
+                    <label
+                      htmlFor={modelSelectId}
+                      className="block font-medium text-foreground"
+                    >
+                      {`Active Model for ${selectedTool.display_name}`}
+                    </label>
+                    <select
+                      id={modelSelectId}
+                      data-testid="cli-tool-model-select"
+                      aria-label="Active CLI model"
+                      value={selectedModel?.id ?? selectedModelId}
+                      onChange={(e) => {
+                        setSelectedModelId(e.target.value);
+                        setSaveStatus("idle");
+                        setSaveError(null);
+                      }}
+                      className="w-full rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      {selectedTool.available_models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {`${m.display_name} — ${formatMtokPrice(m.input_price_per_mtok)} / ${formatMtokPrice(m.output_price_per_mtok)} per 1M tokens · ${formatContextWindow(m.context_window)}`}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedModel && (
+                      <div
+                        data-testid="cli-selected-model-meta"
+                        className="flex flex-wrap items-center gap-2 pt-0.5 font-mono text-[11px] text-muted"
+                      >
+                        <span>{`Provider: ${selectedModel.provider}`}</span>
+                        <span>·</span>
+                        <span>{`${formatMtokPrice(selectedModel.input_price_per_mtok)} / ${formatMtokPrice(selectedModel.output_price_per_mtok)} per 1M tokens`}</span>
+                        <span>·</span>
+                        <span>{`Context: ${formatContextWindow(selectedModel.context_window)}`}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      data-testid="cli-tool-save-btn"
+                      loading={savingConfig}
+                      disabled={!projectId || savingConfig || selectedTool.available_models.length === 0}
+                      onClick={() => {
+                        void handleSaveCliConfig();
+                      }}
+                    >
+                      Save CLI Tool & Model
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="cli-tool-verify-btn"
+                      loading={verifyingToolId === selectedTool.tool_id}
+                      disabled={verifyingToolId === selectedTool.tool_id}
+                      onClick={() => {
+                        void handleVerifyTool();
+                      }}
+                    >
+                      Verify & Probe CLI Now
+                    </Button>
+                  </div>
+                </div>
+
+                {(saveStatus === "saved" || saveStatus === "error") && (
+                  <div data-testid="cli-tool-save-status" className="flex items-center gap-2">
+                    {saveStatus === "saved" ? (
+                      <Badge tone="success">CLI configuration saved</Badge>
+                    ) : (
+                      <Badge tone="danger">{`Save failed: ${saveError ?? "error"}`}</Badge>
+                    )}
+                  </div>
+                )}
+
+                {activeVerifyResult && (
+                  <div
+                    data-testid="cli-tool-verify-result"
+                    className={`rounded border p-2.5 text-xs ${
+                      activeVerifyResult.ready
+                        ? "border-emerald-700/60 bg-emerald-950/30 text-emerald-200"
+                        : "border-amber-700/60 bg-amber-950/30 text-amber-200"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        {activeVerifyResult.ready
+                          ? `${activeVerifyResult.tool.display_name} Verified Ready`
+                          : `${activeVerifyResult.tool.display_name} Requires Setup`}
+                      </span>
+                      <Badge tone={activeVerifyResult.ready ? "success" : "warning"}>
+                        {activeVerifyResult.ready ? "Ready" : "Setup Required"}
+                      </Badge>
+                    </div>
+                    <div className="mt-1 font-mono text-[11px]">{activeVerifyResult.diagnostic}</div>
+                  </div>
+                )}
+
+                <div className="space-y-2" data-testid="cli-setup-steps">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-foreground">
+                      {`5-Step Setup & Integration Guide (${selectedTool.display_name})`}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {`Env: ${selectedTool.env_var_name}`}
+                    </span>
+                  </div>
+                  <ol className="space-y-2">
+                    {selectedTool.setup_steps.map((step) => (
+                      <li
+                        key={step.step_number}
+                        data-testid={`cli-setup-step-${step.step_number}`}
+                        className="rounded border border-border bg-[var(--color-surface)] p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[11px] font-bold text-primary">
+                              {step.step_number}
+                            </span>
+                            <span className="font-semibold text-foreground">{step.title}</span>
+                          </div>
+                          {copyFailedStep === step.step_number && (
+                            <span className="text-[11px] text-red-400">Copy failed</span>
+                          )}
+                        </div>
+                        <p className="text-[var(--color-fg-muted)]">{step.description}</p>
+                        <div className="flex items-center justify-between gap-2 rounded border border-border bg-background px-2.5 py-1.5">
+                          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] text-foreground">
+                            {step.command}
+                          </code>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`cli-step-copy-${step.step_number}`}
+                            onClick={() => {
+                              void handleCopyStepCommand(step.command, step.step_number);
+                            }}
+                          >
+                            {copiedStep === step.step_number
+                              ? "Copied"
+                              : copyFailedStep === step.step_number
+                              ? "Copy failed"
+                              : "Copy"}
+                          </Button>
+                        </div>
+                        <div className="text-[11px] text-muted">
+                          {`Verify: ${step.verification_hint}`}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 // ============================================================================
 // SettingsModal Component
 // ============================================================================
@@ -198,18 +682,27 @@ export function SettingsModal({
   onClose,
   projectId,
   defaultTab = "providers",
-  hasCustomEndpointApi = false,
-  hasSafetyModesApi = false,
-  hasBudgetEditEndpoint = false,
-  hasDoctorEndpoint = false,
+  hasCustomEndpointApi = true,
+  hasSafetyModesApi = true,
+  hasBudgetEditEndpoint = true,
+  hasDoctorEndpoint = true,
   className,
 }: SettingsModalProps): ReactElement | null {
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const projects = useProjectsStore((s) => s.projects);
   const initialProjectId = projectId ?? activeProjectId ?? "default";
 
-  const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const [tabSelection, setTabSelection] = useState<{
+    sessionKey: string;
+    tab: string;
+  } | null>(null);
+  const modalSessionKey = `${String(open)}:${defaultTab}`;
+  const activeTab =
+    tabSelection && tabSelection.sessionKey === modalSessionKey
+      ? tabSelection.tab
+      : defaultTab;
   const [scopeOverride, setScopeOverride] = useState<string | null>(null);
+  const targetProjectId = scopeOverride ?? projectId ?? activeProjectId ?? null;
   const scopeProjectId = scopeOverride ?? initialProjectId;
 
   // Settings Store bindings
@@ -236,6 +729,7 @@ export function SettingsModal({
   const saveWorkersPriority = useSettingsStore((s) => s.saveWorkersPriority);
   const loadHooksStatus = useSettingsStore((s) => s.loadHooksStatus);
   const installHooks = useSettingsStore((s) => s.installHooks);
+  const uninstallHooks = useSettingsStore((s) => s.uninstallHooks);
   const runDoctor = useSettingsStore((s) => s.runDoctor);
 
   // Providers state
@@ -255,8 +749,11 @@ export function SettingsModal({
     keyless: false,
     confirmedRemote: false,
   });
+  const [customModelId, setCustomModelId] = useState<string>("");
   const [customFormErrors, setCustomFormErrors] = useState<Record<string, string>>({});
   const [customFormSuccess, setCustomFormSuccess] = useState(false);
+  const [customFormSubmitError, setCustomFormSubmitError] = useState<string | null>(null);
+  const [isRegisteringCustom, setIsRegisteringCustom] = useState(false);
 
   // Models & Routing state
   // (ModelsPanel owns catalog browsing, usage, and routing drafts.)
@@ -268,9 +765,15 @@ export function SettingsModal({
     visual_gate: "auto",
     strict_mode: true,
   });
+  const [isSavingSafety, setIsSavingSafety] = useState(false);
+  const [safetyStatus, setSafetyStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [safetyError, setSafetyError] = useState<string | null>(null);
 
   // Budget state
   const [editBudgetValue, setEditBudgetValue] = useState<string>("");
+  const [isSavingBudget, setIsSavingBudget] = useState(false);
+  const [budgetStatus, setBudgetStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [budgetError, setBudgetError] = useState<string | null>(null);
 
   // Doctor state
   const [copiedFixIndex, setCopiedFixIndex] = useState<number | null>(null);
@@ -278,6 +781,7 @@ export function SettingsModal({
 
   const customNameId = useId();
   const customUrlId = useId();
+  const customModelInputId = useId();
   const customKeyNameId = useId();
   const customKeylessId = useId();
   const customRemoteId = useId();
@@ -289,27 +793,45 @@ export function SettingsModal({
   // Load store data on modal open
   useEffect(() => {
     if (!open) return;
-    void loadVault();
+    let cancelled = false;
+
+    void loadVault().catch(() => undefined);
     if (activeTab === "providers" || activeTab === "models") {
-      void loadCatalog();
+      void loadCatalog().catch(() => undefined);
     }
     if (activeTab === "models") {
-      void loadRoutes(scopeProjectId);
-      void loadPrivacy(scopeProjectId);
-      void loadUsage(scopeProjectId);
+      void loadRoutes(scopeProjectId).catch(() => undefined);
+      void loadPrivacy(scopeProjectId).catch(() => undefined);
+      void loadUsage(scopeProjectId).catch(() => undefined);
     }
     if (activeTab === "budget") {
-      void loadBudget(scopeProjectId);
+      void loadBudget(scopeProjectId).catch(() => undefined);
     }
     if (activeTab === "workers") {
-      void loadWorkersProbe();
-      void loadWorkersPriority();
-      void loadHooksStatus(scopeProjectId);
+      void loadWorkersProbe().catch(() => undefined);
+      void loadWorkersPriority().catch(() => undefined);
+      void loadHooksStatus(scopeProjectId).catch(() => undefined);
     }
+    if (activeTab === "safety" && hasSafetyModesApi && targetProjectId) {
+      void projectsApi
+        .getSafety(targetProjectId)
+        .then((cfg) => {
+          if (!cancelled) {
+            setSafetyModes(cfg);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     open,
     activeTab,
     scopeProjectId,
+    targetProjectId,
+    hasSafetyModesApi,
     loadVault,
     loadCatalog,
     loadRoutes,
@@ -352,6 +874,13 @@ export function SettingsModal({
 
     if (valueToSubmit.trim().length > 0) {
       await putKey(providerName, valueToSubmit);
+      logUiEvent({
+        category: "settings.vault",
+        level: "INFO",
+        component: "SettingsModal",
+        message: `Updated vault key for provider ${providerName}`,
+        detail: { provider: providerName },
+      });
     }
   };
 
@@ -375,6 +904,13 @@ export function SettingsModal({
           statusText: res.ok ? `OK (${latencyMs}ms)` : `FAILED (${latencyMs}ms)`,
         },
       }));
+      logUiEvent({
+        category: "settings.providers",
+        level: res.ok ? "INFO" : "WARN",
+        component: "SettingsModal",
+        message: `Provider test ${providerName}: ${res.ok ? "ok" : "failed"}`,
+        detail: { provider: providerName, ok: res.ok, latency_ms: latencyMs },
+      });
     } catch (err: unknown) {
       const latencyMs = Math.round(monotonicNow() - start);
       let errCode = "FAILED";
@@ -392,6 +928,13 @@ export function SettingsModal({
           statusText: `ERROR ${errCode} (${latencyMs}ms)`,
         },
       }));
+      logUiEvent({
+        category: "settings.providers",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Provider test ${providerName} failed (${errCode})`,
+        detail: { provider: providerName, error_code: errCode, latency_ms: latencyMs },
+      });
     } finally {
       setTestingProvider(null);
     }
@@ -403,19 +946,150 @@ export function SettingsModal({
     const target = deleteTargetProvider;
     setDeleteTargetProvider(null);
     await deleteKey(target);
+    logUiEvent({
+      category: "settings.vault",
+      level: "INFO",
+      component: "SettingsModal",
+      message: `Removed vault key for provider ${target}`,
+      detail: { provider: target },
+    });
   };
 
   // 4. Custom Endpoint Form Submit
-  const handleCustomFormSubmit = (e: React.FormEvent): void => {
+  const handleCustomFormSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     const res = validateCustomEndpoint(customForm);
     if (!res.valid) {
       setCustomFormErrors(res.errors);
       setCustomFormSuccess(false);
+      setCustomFormSubmitError(null);
       return;
     }
     setCustomFormErrors({});
-    setCustomFormSuccess(true);
+    setCustomFormSubmitError(null);
+    setCustomFormSuccess(false);
+
+    const modelId = customModelId.trim() || customForm.name.trim();
+    if (!hasCustomEndpointApi) {
+      setCustomFormSuccess(true);
+      return;
+    }
+
+    setIsRegisteringCustom(true);
+    try {
+      await llmApi.registerCustomEndpoint({
+        provider: "custom",
+        base_url: customForm.baseUrl.trim(),
+        model_id: modelId,
+      });
+      void loadCatalog().catch(() => undefined);
+      setCustomFormSuccess(true);
+      logUiEvent({
+        category: "settings.custom",
+        level: "INFO",
+        component: "SettingsModal",
+        message: `Registered custom endpoint model ${modelId}`,
+        detail: { provider: "custom", model_id: modelId },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setCustomFormSubmitError(msg);
+      logUiEvent({
+        category: "settings.custom",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed registering custom endpoint: ${msg}`,
+        detail: { provider: "custom", model_id: modelId, error: msg },
+      });
+    } finally {
+      setIsRegisteringCustom(false);
+    }
+  };
+
+  // 4b. Save Safety Modes
+  const handleSaveSafety = async (): Promise<void> => {
+    if (!targetProjectId) {
+      setSafetyStatus("error");
+      setSafetyError("No active project selected");
+      return;
+    }
+    setIsSavingSafety(true);
+    setSafetyStatus("idle");
+    setSafetyError(null);
+    try {
+      const updated = await projectsApi.updateSafety(targetProjectId, safetyModes);
+      setSafetyModes(updated);
+      setSafetyStatus("saved");
+      logUiEvent({
+        category: "settings.safety",
+        level: "INFO",
+        component: "SettingsModal",
+        message: "Saved project safety modes",
+        detail: {
+          project_id: targetProjectId,
+          mutation_mode: updated.mutation_mode,
+          red_team: updated.red_team,
+          visual_gate: updated.visual_gate,
+          strict_mode: updated.strict_mode,
+        },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSafetyStatus("error");
+      setSafetyError(msg);
+      logUiEvent({
+        category: "settings.safety",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed saving project safety modes: ${msg}`,
+        detail: { project_id: targetProjectId, error: msg },
+      });
+    } finally {
+      setIsSavingSafety(false);
+    }
+  };
+
+  // 4c. Save Daily Budget
+  const handleSaveBudget = async (): Promise<void> => {
+    const parsedBudget = Number.parseFloat(editBudgetValue);
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      setBudgetStatus("error");
+      setBudgetError("Enter a valid non-negative USD amount");
+      return;
+    }
+    if (!targetProjectId) {
+      setBudgetStatus("error");
+      setBudgetError("No active project selected");
+      return;
+    }
+    setIsSavingBudget(true);
+    setBudgetStatus("idle");
+    setBudgetError(null);
+    try {
+      const updated = await llmApi.updateProjectBudget(targetProjectId, parsedBudget);
+      useSettingsStore.setState({ budget: updated });
+      setBudgetStatus("saved");
+      logUiEvent({
+        category: "settings.budget",
+        level: "INFO",
+        component: "SettingsModal",
+        message: `Saved project daily budget ($${parsedBudget.toFixed(2)})`,
+        detail: { project_id: targetProjectId, budget: parsedBudget },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBudgetStatus("error");
+      setBudgetError(msg);
+      logUiEvent({
+        category: "settings.budget",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed saving project daily budget: ${msg}`,
+        detail: { project_id: targetProjectId, error: msg },
+      });
+    } finally {
+      setIsSavingBudget(false);
+    }
   };
 
   // 5. Worker Priority Reordering
@@ -434,14 +1108,39 @@ export function SettingsModal({
     list[index] = neighbor;
     list[targetIndex] = item;
     await saveWorkersPriority(list);
+    logUiEvent({
+      category: "settings.workers",
+      level: "INFO",
+      component: "SettingsModal",
+      message: `Reordered worker priority (${item} ${direction})`,
+      detail: { adapter: item, direction },
+    });
   };
 
   // 6. Copy Fix Command
   const handleCopyFix = async (cmd: string, index: number): Promise<void> => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedFixIndex(index);
-      setTimeout(() => setCopiedFixIndex(null), 2000);
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cmd);
+        setCopiedFixIndex(index);
+        logUiEvent({
+          category: "settings.doctor",
+          level: "INFO",
+          component: "SettingsModal",
+          message: "Copied doctor fix command",
+          detail: { index },
+        });
+        setTimeout(() => setCopiedFixIndex(null), 2000);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logUiEvent({
+        category: "settings.doctor",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed copying doctor fix command: ${msg}`,
+        detail: { index, error: msg },
+      });
     }
   };
 
@@ -450,6 +1149,12 @@ export function SettingsModal({
     setIsDiagnosing(true);
     try {
       await runDoctor();
+      logUiEvent({
+        category: "settings.doctor",
+        level: "INFO",
+        component: "SettingsModal",
+        message: "Executed system diagnostics",
+      });
     } finally {
       setIsDiagnosing(false);
     }
@@ -459,7 +1164,7 @@ export function SettingsModal({
     { id: "models", label: "Project models" },
     { id: "providers", label: "API keys" },
     { id: "custom", label: "Custom endpoint" },
-    { id: "workers", label: "Workers" },
+    { id: "workers", label: "Workers (CLI)" },
     { id: "safety", label: "Safety" },
     { id: "budget", label: "Budget" },
     { id: "doctor", label: "Doctor" },
@@ -470,7 +1175,7 @@ export function SettingsModal({
     <Modal
       open={open}
       title="System Settings"
-      size="lg"
+      size="xl"
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
@@ -481,7 +1186,7 @@ export function SettingsModal({
       }
     >
       <div
-        className={`flex h-[78vh] min-h-[520px] flex-col ${className ?? ""}`}
+        className={`flex h-[72vh] min-h-[540px] flex-col ${className ?? ""}`}
         data-testid="settings-modal"
       >
         <div className="flex min-h-0 flex-1">
@@ -495,7 +1200,20 @@ export function SettingsModal({
                 type="button"
                 data-testid={`settings-nav-${item.id}`}
                 aria-current={activeTab === item.id ? "page" : undefined}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  setTabSelection({ sessionKey: modalSessionKey, tab: item.id });
+                  setBudgetStatus("idle");
+                  setBudgetError(null);
+                  setSafetyStatus("idle");
+                  setSafetyError(null);
+                  logUiEvent({
+                    category: "settings.nav",
+                    level: "INFO",
+                    component: "SettingsModal",
+                    message: `Switched settings tab to ${item.id}`,
+                    detail: { tab: item.id },
+                  });
+                }}
                 className={`w-full rounded px-2 py-1.5 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                   activeTab === item.id
                     ? "bg-muted-bg font-medium text-foreground"
@@ -514,7 +1232,13 @@ export function SettingsModal({
                 <select
                   aria-label="Project scope"
                   value={scopeProjectId}
-                  onChange={(event) => setScopeOverride(event.target.value)}
+                  onChange={(event) => {
+                    setScopeOverride(event.target.value);
+                    setBudgetStatus("idle");
+                    setBudgetError(null);
+                    setSafetyStatus("idle");
+                    setSafetyError(null);
+                  }}
                   className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                 >
                   {projects.length === 0 && (
@@ -701,7 +1425,9 @@ export function SettingsModal({
                 </div>
               ) : (
                 <form
-                  onSubmit={handleCustomFormSubmit}
+                  onSubmit={(e) => {
+                    void handleCustomFormSubmit(e);
+                  }}
                   className="space-y-4 text-xs"
                   data-testid="custom-endpoint-form"
                 >
@@ -747,6 +1473,21 @@ export function SettingsModal({
                         {customFormErrors["baseUrl"]}
                       </p>
                     )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor={customModelInputId} className="block font-medium text-[var(--color-fg)]">
+                      Model ID
+                    </label>
+                    <input
+                      id={customModelInputId}
+                      type="text"
+                      aria-label="Model ID"
+                      value={customModelId}
+                      onChange={(e) => setCustomModelId(e.target.value)}
+                      placeholder="e.g. qwen2.5-coder:32b"
+                      className="w-full px-3 py-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
+                    />
                   </div>
 
                   <div className="space-y-1">
@@ -805,17 +1546,32 @@ export function SettingsModal({
                   </div>
 
                   <div className="flex justify-end">
-                    <Button variant="primary" size="sm" type="submit">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      type="submit"
+                      loading={isRegisteringCustom}
+                      disabled={isRegisteringCustom}
+                    >
                       Register Endpoint
                     </Button>
                   </div>
+
+                  {customFormSubmitError && (
+                    <div
+                      data-testid="custom-endpoint-error"
+                      className="p-3 bg-red-950/50 border border-red-800 text-red-300 rounded text-xs"
+                    >
+                      {customFormSubmitError}
+                    </div>
+                  )}
 
                   {customFormSuccess && (
                     <div
                       data-testid="custom-endpoint-success"
                       className="p-3 bg-emerald-950/50 border border-emerald-800 text-emerald-300 rounded text-xs"
                     >
-                      Custom endpoint validated and registered successfully.
+                      Custom endpoint registered successfully.
                     </div>
                   )}
                 </form>
@@ -899,6 +1655,12 @@ export function SettingsModal({
               ================================================================ */}
           {activeTab === "workers" && (
             <div className="space-y-4 text-xs" data-testid="tab-workers">
+              {/* Coding CLI Tool Integration, Model Sync & 5-Step Setup Wizard */}
+              <CliToolWizardSection
+                key={targetProjectId ?? "none"}
+                projectId={targetProjectId}
+              />
+
               {/* Adapter Priority Reordering */}
               <Card title="Adapter Priority Hierarchy">
                 <div className="space-y-2" data-testid="workers-priority-list">
@@ -948,7 +1710,26 @@ export function SettingsModal({
               </Card>
 
               {/* Live Probe Status */}
-              <Card title="Live Adapter Probes">
+              <Card
+                title="Live Adapter Probes"
+                actions={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      logUiEvent({
+                        category: "settings.workers",
+                        level: "INFO",
+                        component: "SettingsModal",
+                        message: "Triggered live worker probes",
+                      });
+                      void loadWorkersProbe().catch(() => undefined);
+                    }}
+                  >
+                    Probe all
+                  </Button>
+                }
+              >
                 {workersProbe === null || Object.keys(workersProbe).length === 0 ? (
                   <div className="text-[var(--color-fg-muted)]">No probe records available.</div>
                 ) : (
@@ -991,15 +1772,40 @@ export function SettingsModal({
                       </span>
                     </div>
                   </div>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => {
-                      void installHooks(scopeProjectId);
-                    }}
-                  >
-                    Install/Repair hooks
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        logUiEvent({
+                          category: "settings.hooks",
+                          level: "INFO",
+                          component: "SettingsModal",
+                          message: "Installing git verification hooks",
+                          detail: { project_id: scopeProjectId },
+                        });
+                        void installHooks(scopeProjectId).catch(() => undefined);
+                      }}
+                    >
+                      Install/Repair hooks
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        logUiEvent({
+                          category: "settings.hooks",
+                          level: "INFO",
+                          component: "SettingsModal",
+                          message: "Removing git verification hooks",
+                          detail: { project_id: scopeProjectId },
+                        });
+                        void uninstallHooks(scopeProjectId).catch(() => undefined);
+                      }}
+                    >
+                      Remove hooks
+                    </Button>
+                  </div>
                 </div>
               </Card>
             </div>
@@ -1113,11 +1919,39 @@ export function SettingsModal({
                         type="checkbox"
                         aria-label="Strict mode"
                         checked={safetyModes.strict_mode}
-                        onChange={(e) =>
-                          setSafetyModes({ ...safetyModes, strict_mode: e.target.checked })
-                        }
+                        onChange={(e) => {
+                          setSafetyStatus("idle");
+                          setSafetyModes({ ...safetyModes, strict_mode: e.target.checked });
+                        }}
                         className="w-4 h-4"
                       />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
+                      <div className="flex items-center gap-2">
+                        {safetyStatus === "saved" && (
+                          <span data-testid="safety-save-status">
+                            <Badge tone="success">Safety policy saved</Badge>
+                          </span>
+                        )}
+                        {safetyStatus === "error" && (
+                          <span data-testid="safety-save-status">
+                            <Badge tone="danger">{safetyError ?? "Save failed"}</Badge>
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="safety-save-btn"
+                        loading={isSavingSafety}
+                        disabled={isSavingSafety}
+                        onClick={() => {
+                          void handleSaveSafety();
+                        }}
+                      >
+                        Save Safety Modes
+                      </Button>
                     </div>
                   </div>
                 </Card>
@@ -1151,24 +1985,49 @@ export function SettingsModal({
                   </div>
 
                   {hasBudgetEditEndpoint && (
-                    <div className="pt-2 flex gap-2 items-center" data-testid="budget-edit-form">
-                      <label htmlFor={budgetInputId} className="sr-only">
-                        Daily budget amount
-                      </label>
-                      <input
-                        id={budgetInputId}
-                        type="number"
-                        step="0.50"
-                        min="0"
-                        aria-label="Daily budget amount"
-                        value={editBudgetValue}
-                        onChange={(e) => setEditBudgetValue(e.target.value)}
-                        placeholder="Enter daily USD budget..."
-                        className="flex-1 px-3 py-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                      />
-                      <Button variant="primary" size="sm">
-                        Save budget
-                      </Button>
+                    <div className="space-y-2 pt-2">
+                      <div className="flex gap-2 items-center" data-testid="budget-edit-form">
+                        <label htmlFor={budgetInputId} className="sr-only">
+                          Daily budget amount
+                        </label>
+                        <input
+                          id={budgetInputId}
+                          type="number"
+                          step="0.50"
+                          min="0"
+                          aria-label="Daily budget amount"
+                          value={editBudgetValue}
+                          onChange={(e) => {
+                            setBudgetStatus("idle");
+                            setBudgetError(null);
+                            setEditBudgetValue(e.target.value);
+                          }}
+                          placeholder="Enter daily USD budget..."
+                          className="flex-1 px-3 py-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
+                        />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          data-testid="budget-save-btn"
+                          loading={isSavingBudget}
+                          disabled={isSavingBudget}
+                          onClick={() => {
+                            void handleSaveBudget();
+                          }}
+                        >
+                          Save budget
+                        </Button>
+                      </div>
+                      {budgetStatus === "saved" && (
+                        <div data-testid="budget-save-status">
+                          <Badge tone="success">Budget saved</Badge>
+                        </div>
+                      )}
+                      {budgetStatus === "error" && (
+                        <div data-testid="budget-save-status">
+                          <Badge tone="danger">{budgetError ?? "Save failed"}</Badge>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

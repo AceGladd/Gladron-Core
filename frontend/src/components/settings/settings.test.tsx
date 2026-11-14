@@ -13,7 +13,7 @@ import {
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
-import type { CatalogResponse, RouteEntry } from "../../api/types";
+import type { CatalogResponse, CliToolEntry, RouteEntry } from "../../api/types";
 import {
   MiniWidget,
   Onboarding,
@@ -851,6 +851,433 @@ describe("ModelsPanel and project-scoped settings", () => {
 
     expect(screen.getByLabelText("Project scope")).toHaveValue("p1");
     expect(screen.getByTestId("models-panel")).toBeInTheDocument();
+  });
+});
+
+function makeCliToolCatalog(): CliToolEntry[] {
+  const buildSteps = (toolId: string, cliCmd: string, envVar: string) => [
+    {
+      step_number: 1,
+      title: "Prerequisites",
+      description: `Ensure PowerShell 7 and Node/Python runtime are ready for ${toolId}.`,
+      command: "node --version",
+      verification_hint: "Returns v20+ runtime version",
+    },
+    {
+      step_number: 2,
+      title: "Install CLI",
+      description: `Install ${toolId} binary globally.`,
+      command: `npm install -g ${cliCmd}`,
+      verification_hint: `where.exe ${cliCmd} resolves path`,
+    },
+    {
+      step_number: 3,
+      title: "Configure API Key / Auth",
+      description: `Export ${envVar} or save the credential in Vault.`,
+      command: `$env:${envVar} = "<key>"`,
+      verification_hint: "Key authenticated without errors",
+    },
+    {
+      step_number: 4,
+      title: "Bind Project Hooks",
+      description: "Install Gladron pre-commit verification hooks.",
+      command: "gladron hooks install",
+      verification_hint: "Hooks report Installed status",
+    },
+    {
+      step_number: 5,
+      title: "Verify Integration",
+      description: `Run non-interactive probe on ${cliCmd}.`,
+      command: `${cliCmd} --version`,
+      verification_hint: "Exits 0 with version banner",
+    },
+  ];
+
+  return [
+    {
+      tool_id: "opencode",
+      display_name: "OpenCode CLI",
+      brand: "opencode",
+      binary_names: ["opencode"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "claude-sonnet-4-5",
+      available_models: [
+        {
+          id: "claude-sonnet-4-5",
+          display_name: "Claude Sonnet 4.5",
+          provider: "anthropic",
+          brand: "claude",
+          context_window: 200000,
+          input_price_per_mtok: 3.0,
+          output_price_per_mtok: 15.0,
+          recommended: true,
+        },
+      ],
+      setup_steps: buildSteps("opencode", "opencode", "ANTHROPIC_API_KEY"),
+      docs_url: "",
+      env_var_name: "ANTHROPIC_API_KEY",
+    },
+    {
+      tool_id: "claude_code",
+      display_name: "Claude Code",
+      brand: "claude_code",
+      binary_names: ["claude"],
+      installed: true,
+      resolved_path: "C:/tools/claude.cmd",
+      version: "1.0.2",
+      default_model: "claude-sonnet-4-5",
+      available_models: [
+        {
+          id: "claude-sonnet-4-5",
+          display_name: "Claude Sonnet 4.5",
+          provider: "anthropic",
+          brand: "claude",
+          context_window: 200000,
+          input_price_per_mtok: 3.0,
+          output_price_per_mtok: 15.0,
+          recommended: true,
+        },
+      ],
+      setup_steps: buildSteps("claude_code", "claude", "ANTHROPIC_API_KEY"),
+      docs_url: "",
+      env_var_name: "ANTHROPIC_API_KEY",
+    },
+    {
+      tool_id: "antigravity",
+      display_name: "Antigravity CLI",
+      brand: "antigravity",
+      binary_names: ["agy"],
+      installed: true,
+      resolved_path: "C:/tools/agy.exe",
+      version: "2.0.0",
+      default_model: "gemini-2.5-pro",
+      available_models: [
+        {
+          id: "gemini-2.5-pro",
+          display_name: "Gemini 2.5 Pro",
+          provider: "gemini",
+          brand: "gemini",
+          context_window: 1000000,
+          input_price_per_mtok: 1.25,
+          output_price_per_mtok: 10.0,
+        },
+      ],
+      setup_steps: buildSteps("antigravity", "agy", "GEMINI_API_KEY"),
+      docs_url: "",
+      env_var_name: "GEMINI_API_KEY",
+    },
+    {
+      tool_id: "codex",
+      display_name: "OpenAI Codex",
+      brand: "codex",
+      binary_names: ["codex"],
+      installed: true,
+      resolved_path: "C:/tools/codex.cmd",
+      version: "0.9.0",
+      default_model: "gpt-5",
+      available_models: [
+        {
+          id: "gpt-5",
+          display_name: "GPT-5",
+          provider: "openai",
+          brand: "openai",
+          context_window: 128000,
+          input_price_per_mtok: 2.5,
+          output_price_per_mtok: 10.0,
+          recommended: true,
+        },
+        {
+          id: "o4-mini",
+          display_name: "o4-mini",
+          provider: "openai",
+          brand: "openai",
+          context_window: 200000,
+          input_price_per_mtok: 1.1,
+          output_price_per_mtok: 4.4,
+        },
+      ],
+      setup_steps: buildSteps("codex", "codex", "OPENAI_API_KEY"),
+      docs_url: "",
+      env_var_name: "OPENAI_API_KEY",
+    },
+    {
+      tool_id: "gemini_cli",
+      display_name: "Gemini CLI",
+      brand: "gemini_cli",
+      binary_names: ["gemini"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "gemini-2.5-flash",
+      available_models: [
+        {
+          id: "gemini-2.5-flash",
+          display_name: "Gemini 2.5 Flash",
+          provider: "gemini",
+          brand: "gemini",
+          context_window: 1000000,
+          input_price_per_mtok: 0.15,
+          output_price_per_mtok: 0.6,
+        },
+      ],
+      setup_steps: buildSteps("gemini_cli", "gemini", "GEMINI_API_KEY"),
+      docs_url: "",
+      env_var_name: "GEMINI_API_KEY",
+    },
+    {
+      tool_id: "aider",
+      display_name: "Aider",
+      brand: "aider",
+      binary_names: ["aider"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "deepseek-r1",
+      available_models: [
+        {
+          id: "deepseek-r1",
+          display_name: "DeepSeek R1",
+          provider: "deepseek",
+          brand: "deepseek",
+          context_window: 128000,
+          input_price_per_mtok: 0.55,
+          output_price_per_mtok: 2.19,
+        },
+      ],
+      setup_steps: buildSteps("aider", "aider", "DEEPSEEK_API_KEY"),
+      docs_url: "",
+      env_var_name: "DEEPSEEK_API_KEY",
+    },
+  ];
+}
+
+describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => {
+  beforeEach(() => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "test-proj",
+          repo_path: "C:/test",
+          base_branch: "master",
+          created_at: "2026-11-08",
+        },
+      ],
+      activeProjectId: "p1",
+    });
+    useSettingsStore.setState({
+      budget: {
+        spent_today: 0.5,
+        budget: 5.0,
+        remaining: 4.5,
+        share_used: 0.1,
+        warn: false,
+      },
+      workersPriority: ["claude-worker", "gemini-worker"],
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders Coding CLI catalog, selects tool & priced model, runs 5-step verify and saves config", async () => {
+    const tools = makeCliToolCatalog();
+    vi.spyOn(workersApi, "catalog").mockResolvedValue({
+      tools,
+      synced_at: "2026-11-14T18:00:00Z",
+    });
+    vi.spyOn(workersApi, "getProjectConfig").mockResolvedValue({
+      project_id: "p1",
+      active_tool_id: "claude_code",
+      active_model_id: "claude-sonnet-4-5",
+      auto_sync_models: true,
+    });
+    const codexTool = tools.find((t) => t.tool_id === "codex")!;
+    const verifySpy = vi.spyOn(workersApi, "verifyTool").mockResolvedValue({
+      tool: codexTool,
+      ready: true,
+      diagnostic: "codex 0.9.0 ready at C:/tools/codex.cmd",
+    });
+    const updateCfgSpy = vi.spyOn(workersApi, "updateProjectConfig").mockResolvedValue({
+      project_id: "p1",
+      active_tool_id: "codex",
+      active_model_id: "o4-mini",
+      auto_sync_models: true,
+    });
+    const writeSpy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
+
+    expect(screen.getByRole("dialog")).toHaveClass("max-w-[1220px]");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("cli-tool-card-codex")).toBeInTheDocument();
+    });
+    for (const tid of [
+      "opencode",
+      "claude_code",
+      "antigravity",
+      "codex",
+      "gemini_cli",
+      "aider",
+    ]) {
+      expect(screen.getByTestId(`cli-tool-card-${tid}`)).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByTestId("cli-tool-card-codex"));
+
+    const modelSelect = screen.getByTestId("cli-tool-model-select");
+    expect(modelSelect).toHaveTextContent("$2.50 / $10.00 per 1M tokens");
+    expect(modelSelect).toHaveTextContent("128k");
+
+    fireEvent.change(modelSelect, { target: { value: "o4-mini" } });
+    expect(screen.getByTestId("cli-selected-model-meta")).toHaveTextContent(
+      "$1.10 / $4.40 per 1M tokens",
+    );
+
+    const stepsContainer = screen.getByTestId("cli-setup-steps");
+    for (let step = 1; step <= 5; step += 1) {
+      expect(
+        within(stepsContainer).getByTestId(`cli-setup-step-${step}`),
+      ).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByTestId("cli-step-copy-1"));
+    await waitFor(() => {
+      expect(writeSpy).toHaveBeenCalledWith("node --version");
+    });
+
+    fireEvent.click(screen.getByTestId("cli-tool-verify-btn"));
+    await waitFor(() => {
+      expect(verifySpy).toHaveBeenCalledWith("codex");
+      expect(screen.getByTestId("cli-tool-verify-result")).toHaveTextContent(
+        "codex 0.9.0 ready at C:/tools/codex.cmd",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("cli-tool-save-btn"));
+    await waitFor(() => {
+      expect(updateCfgSpy).toHaveBeenCalledWith("p1", {
+        active_tool_id: "codex",
+        active_model_id: "o4-mini",
+        auto_sync_models: true,
+      });
+      expect(screen.getByTestId("cli-tool-save-status")).toHaveTextContent(
+        "CLI configuration saved",
+      );
+    });
+  });
+
+  it("saves project budget via PUT /api/projects/{id}/llm/budget", async () => {
+    const budgetSpy = vi.spyOn(llmApi, "updateProjectBudget").mockResolvedValue({
+      spent_today: 0.5,
+      budget: 25.0,
+      remaining: 24.5,
+      share_used: 0.02,
+      warn: false,
+    });
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="budget" />);
+
+    fireEvent.change(screen.getByLabelText("Daily budget amount"), {
+      target: { value: "25" },
+    });
+    fireEvent.click(screen.getByTestId("budget-save-btn"));
+
+    await waitFor(() => {
+      expect(budgetSpy).toHaveBeenCalledWith("p1", 25);
+      expect(screen.getByTestId("budget-save-status")).toHaveTextContent("Budget saved");
+      expect(screen.getByTestId("budget-display")).toHaveTextContent("$25.00");
+    });
+  });
+
+  it("loads and saves safety modes via GET/PUT /api/projects/{id}/safety", async () => {
+    const getSafetySpy = vi.spyOn(projectsApi, "getSafety").mockResolvedValue({
+      mutation_mode: "warn",
+      red_team: "advisory",
+      visual_gate: "auto",
+      strict_mode: true,
+    });
+    const updateSafetySpy = vi.spyOn(projectsApi, "updateSafety").mockResolvedValue({
+      mutation_mode: "block",
+      red_team: "block_high",
+      visual_gate: "auto",
+      strict_mode: false,
+    });
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="safety" />);
+
+    await waitFor(() => {
+      expect(getSafetySpy).toHaveBeenCalledWith("p1");
+    });
+
+    fireEvent.change(screen.getByLabelText("Mutation mode"), {
+      target: { value: "block" },
+    });
+    fireEvent.change(screen.getByLabelText("Red team"), {
+      target: { value: "block_high" },
+    });
+    fireEvent.click(screen.getByLabelText("Strict mode"));
+    fireEvent.click(screen.getByTestId("safety-save-btn"));
+
+    await waitFor(() => {
+      expect(updateSafetySpy).toHaveBeenCalledWith("p1", {
+        mutation_mode: "block",
+        red_team: "block_high",
+        visual_gate: "auto",
+        strict_mode: false,
+      });
+      expect(screen.getByTestId("safety-save-status")).toHaveTextContent(
+        "Safety policy saved",
+      );
+    });
+  });
+
+  it("registers a custom endpoint via POST /api/llm/endpoints and refreshes catalog", async () => {
+    const registerSpy = vi.spyOn(llmApi, "registerCustomEndpoint").mockResolvedValue({
+      registered: true,
+      base_url: "http://localhost:11434/v1",
+      model: {
+        id: "qwen2.5-coder:32b",
+        provider: "custom",
+        context_window: 32768,
+        input_price_per_mtok: 0,
+        output_price_per_mtok: 0,
+        tags: ["custom"],
+      },
+    });
+    const loadCatalogSpy = vi
+      .spyOn(useSettingsStore.getState(), "loadCatalog")
+      .mockResolvedValue();
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="custom" />);
+
+    fireEvent.change(screen.getByLabelText("Endpoint name"), {
+      target: { value: "local-vllm" },
+    });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "http://localhost:11434/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("Model ID"), {
+      target: { value: "qwen2.5-coder:32b" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Register Endpoint" }));
+
+    await waitFor(() => {
+      expect(registerSpy).toHaveBeenCalledWith({
+        provider: "custom",
+        base_url: "http://localhost:11434/v1",
+        model_id: "qwen2.5-coder:32b",
+      });
+      expect(loadCatalogSpy).toHaveBeenCalled();
+      expect(screen.getByTestId("custom-endpoint-success")).toHaveTextContent(
+        "Custom endpoint registered",
+      );
+    });
   });
 });
 

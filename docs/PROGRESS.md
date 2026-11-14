@@ -62,4 +62,37 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | M14.16 | 2026-11-10 | be510c5 | PASS | project-first app assembly and code splitting |
 | M14.17 | 2026-11-10 | 75ff792 | PASS | native dark desktop window |
 | M14.18 | 2026-11-10 | 87ac4f9 | PASS | console-free start and shortcuts |
-| M14.19 | 2026-11-10 | pending | PASS | m14 docs, e2e proof and closing |
+| M14.19 | 2026-11-10 | f8d2337 | PASS | m14 docs, e2e proof and closing |
+| M14.20 | 2026-11-14 | 751c56f | PASS | launcher pythonw fix, shortcut installer, mojibake and legacy wizard cleanup |
+| M15.1 | 2026-11-14 | d49fa11 | PASS | FlightRecorder service, /api/logs/flight endpoints, and shutdown report |
+| M15.2 | 2026-11-14 | 4aa80dc | PASS | hourly live model & token pricing sync and 2026 frontier catalog |
+| M15.3 | 2026-11-14 | 9cec9e4 | PASS | coding CLI tool catalog, live model discovery, and 5-step setup guide API |
+| M15.4 | 2026-11-14 | 4f894d6 | PASS | budget PUT, safety GET/PUT, and custom LLM endpoint POST routes |
+| M15.4a | 2026-11-14 | 7a48f19 | PASS | FlightRecorder, flight log router/middleware, hourly sync lifespan, and ModelRegistry wiring |
+| M15.4b | 2026-11-14 | f5f1527 | PASS | OpenAPI schema export and endpoint docs for M15 routes |
+| M15.5a | 2026-11-14 | b163ed3 | PASS | staged assets_zed fonts, audio, and brand SVGs plus BrandIcon |
+| M15.5b | 2026-11-14 | d5b88f3 | PASS | BrandIcon unit tests and Zed asset manifest integrity tests |
+| M15.5c | 2026-11-14 | 83dae49 | PASS | Antigravity dark crimson & obsidian theme tokens, IBM Plex Sans + Lilex fonts, and dialog centering |
+| M15.6a | 2026-11-14 | b31f581 | PASS | frontend UI flight logger, global click/error listeners, and xl centered Modal |
+| M15.6b | 2026-11-14 | 636305f | PASS | frontend types, API client methods, and MockBackend routes for M15 |
+| M15.7a | 2026-11-14 | c5def91 | PASS | Antigravity frameless TopBar, window controls, and 1280x800 layout fix |
+| M15.7b | 2026-11-14 | 190d0b6 | PASS | xl SettingsModal, Coding CLI 5-step setup wizard, and end-to-end Settings persistence |
+| M15.7c | 2026-11-14 | 91659dd | PASS | ModelsPanel live token pricing display, BrandIcon, and hourly sync badge |
+| M15.8a | 2026-11-14 | 85cc7d5 | PASS | unstacked ChatPane, PlanReview, and InceptionWizard workspace sub-tabs in App.tsx |
+| M15.8b | 2026-11-14 | 0a01026 | PASS | ChatPane action error banner, UI event logging, and agent_done.wav audio cue |
+| M15.8c | 2026-11-14 | ca1d467 | PASS | live Flight Recorder tab and session report export in TelemetryDock |
+| M15.9a | 2026-11-14 | f35aa61 | PASS | Tauri v2 Cargo.toml, tauri.conf.json, and schema-valid tech-lock components |
+| M15.9b | 2026-11-14 | c611859 | PASS | Tauri v2 build.rs, capabilities, and dark crimson icon.ico generator |
+| M15.9c | 2026-11-14 | 6400ba0 | PASS | native Rust desktop supervisor and launcher --no-browser/--emit-ready-json handshake |
+| M15.9d | 2026-11-14 | ced9e90 | PASS | scripts/build_exe.ps1 native GladronCore.exe builder and doctor bundle check |
+| M15.10 | 2026-11-14 | pending | PASS | Visual E2E (7/7), audit hygiene gate, offline ModelRegistry test guard (pytest 1948 passed, 3 skipped), and GladronCore.exe |
+
+## Module 15 — Native Tauri v2 Desktop IDE, Antigravity Dark Crimson Theme, Hourly Live Model/Pricing Sync, Coding CLI Setup Wizard & Full-Lifecycle Flight Logger
+
+- **Scope (`M15.1`–`M15.10`)**:
+  - Backend: Full-lifecycle `FlightRecorder` and `/api/logs/flight*` endpoints (`M15.1`, `M15.4a`), hourly live model catalog & token pricing sync (`M15.2`, `M15.4a`), Coding CLI tool catalog & 5-step setup guide API (`/api/workers/catalog`, `/api/workers/{tool_id}/verify`, `/api/projects/{project_id}/workers/config` in `M15.3`), budget/safety/custom-endpoint routes (`M15.4`), OpenAPI docs export (`M15.4b`), headless launcher handshake (`M15.9c`), and offline `ModelRegistry._fetch_openrouter_public` guard fixture in `backend/tests/conftest.py` (`M15.10`).
+  - Frontend: Bundled Zed fonts (`IBM Plex Sans`, `Lilex`), `agent_done.wav`, and SVG icons with `BrandIcon` (`M15.5a`–`M15.5b`), Antigravity Dark Crimson & Obsidian tokens (`--color-background: #050507`) (`M15.5c`), UI flight logger & centered `xl` `Modal` (`M15.6a`–`M15.6b`), unclipped `1280x800` `TopBar` + window controls (`M15.7a`), `SettingsModal` 5-step CLI wizard (`M15.7b`), `ModelsPanel` live pricing & hourly sync badge (`M15.7c`), workspace sub-tabs (`M15.8a`), `ChatPane` alert banner & audio (`M15.8b`), `TelemetryDock` `Flight Recorder` tab (`M15.8c`), and Playwright E2E coverage + refreshed `docs/screens/*.png` (`M15.10`).
+  - Native Windows Bundle: Tauri v2 manifest/config/capabilities/icon (`M15.9a`–`M15.9c`) and `scripts/build_exe.ps1` producing `GladronCore.exe` (`29696` bytes via Windows `csc.exe` `/target:winexe` fallback when `cargo` is unavailable, verified with `--verify-exe` -> `{"exe":"GladronCore.exe","status":"ok","version":"0.1.0"}`).
+- **Verification Summary**:
+  - Green: `scripts/build_exe.ps1`, `scripts/check_stubs.py`, `scripts/check_config_integrity.py`, `scripts/audit_scans.py --only hygiene` (`unaccepted_count=0`, `249` accepted), backend `ruff check app tests` & `ruff check tests/conftest.py`, backend `mypy --strict app tests` (`353` files) & `mypy --strict tests/conftest.py`, backend `pytest` (`1948 passed, 3 skipped` (`needs --run-external`), `88%` total coverage), frontend `npm run typecheck`, `npm run lint`, `npx vitest run` (`23` files, `372` tests), and `npx playwright test e2e/m14.spec.ts` (`7` passed).
+

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -15,12 +16,16 @@ from starlette.testclient import TestClient
 from app.api.workers import build_workers_router
 from app.core.auth import TokenAuth
 from app.core.config import Settings
+from app.core.errors import ExecError
+from app.core.safe_exec import ExecResult
 from app.core.security import SecretVault
 from app.core.types import ProbeResult
 from app.db.base import Base
 from app.db.models_core import Project
 from app.db.session import make_engine, make_session_factory
+from app.llm.registry import ModelRegistry
 from app.main import create_app
+from app.workers import cli_catalog
 from app.workers.base import DispatchHandle, TaskPackage, WorkerAdapter, WorkerPoll, WorkerState
 from app.workers.registry import AdapterRegistry
 
@@ -163,6 +168,11 @@ def ctx(tmp_path: Path) -> WorkersApiContext:
         worker_priority=["generic_cli", "mcp_file"],
     )
 
+    model_registry = ModelRegistry(
+        cache_path=tmp_path / "workers_models_cache.json",
+        providers={},
+    )
+
     router = build_workers_router(
         token_auth=auth,
         registry=registry,
@@ -170,6 +180,7 @@ def ctx(tmp_path: Path) -> WorkersApiContext:
         save_priority=save_priority,
         vault=vault,
         session_factory=session_factory,
+        model_registry=model_registry,
     )
 
     app = create_app(settings=settings, token_auth=auth, routers=[router])
@@ -191,6 +202,14 @@ def test_unauthenticated_requests_return_401(ctx: WorkersApiContext) -> None:
         ("GET", "/api/workers/probe", None),
         ("GET", "/api/workers/priority", None),
         ("PUT", "/api/workers/priority", {"priority": ["generic_cli"]}),
+        ("GET", "/api/workers/catalog", None),
+        ("POST", "/api/workers/claude_code/verify", None),
+        ("GET", f"/api/projects/{PROJECT_ID}/workers/config", None),
+        (
+            "PUT",
+            f"/api/projects/{PROJECT_ID}/workers/config",
+            {"active_tool_id": "claude_code", "active_model_id": "claude-sonnet-4-5"},
+        ),
         ("POST", f"/api/projects/{PROJECT_ID}/hooks/install", None),
         ("POST", f"/api/projects/{PROJECT_ID}/hooks/uninstall", None),
         ("GET", f"/api/projects/{PROJECT_ID}/hooks/status", None),
@@ -360,3 +379,212 @@ def test_unknown_project_returns_404(ctx: WorkersApiContext) -> None:
         headers=ctx.headers,
     )
     assert resp_uninstall.status_code == 404
+
+
+def test_workers_catalog_lists_six_tools_models_pricing_and_setup_guide(
+    ctx: WorkersApiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET /api/workers/catalog returns all 6 CLI tools with 5-step setup and priced models."""
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+
+    resp = ctx.client.get("/api/workers/catalog", headers=ctx.headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data["synced_at"], str) and data["synced_at"]
+
+    tools = data["tools"]
+    expected_ids = ["opencode", "claude_code", "antigravity", "codex", "gemini_cli", "aider"]
+    assert [t["tool_id"] for t in tools] == expected_ids
+
+    by_id = {t["tool_id"]: t for t in tools}
+    assert by_id["antigravity"]["binary_names"] == ["agy", "antigravity"]
+    assert by_id["antigravity"]["default_model"] == "gemini-3.8-flash"
+    assert by_id["claude_code"]["env_var_name"] == "ANTHROPIC_API_KEY"
+    assert by_id["aider"]["setup_steps"][0]["command"] == "uv --version"
+    assert by_id["aider"]["setup_steps"][1]["command"] == "uv tool install aider-chat"
+
+    for tool_id, tool in by_id.items():
+        steps = tool["setup_steps"]
+        assert len(steps) == 5, f"Expected 5 setup steps for {tool_id}"
+        assert [s["step_number"] for s in steps] == [1, 2, 3, 4, 5]
+        assert tool["env_var_name"] in steps[2]["command"]
+        assert "hooks install" in steps[3]["command"]
+        assert f"{tool['binary_names'][0]} --version" == steps[4]["command"]
+
+        models = tool["available_models"]
+        assert len(models) >= 1, f"Expected live models for {tool_id}"
+        for m in models:
+            assert isinstance(m["input_price_per_mtok"], float)
+            assert isinstance(m["output_price_per_mtok"], float)
+            assert isinstance(m["context_window"], int) and m["context_window"] > 0
+            assert m["brand"] == m["provider"]
+        assert any(m["id"] == tool["default_model"] and m["recommended"] for m in models)
+
+
+def test_verify_cli_tool_detects_binary_handles_errors_and_404s_unknown(
+    ctx: WorkersApiContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """POST /api/workers/{tool_id}/verify probes versions cleanly and 404s unknown tools."""
+    claude_bin = str(tmp_path / "claude.exe")
+    opencode_bin = str(tmp_path / "opencode.exe")
+
+    def fake_which(cmd: str) -> str | None:
+        if cmd == "claude":
+            return claude_bin
+        if cmd == "opencode":
+            return opencode_bin
+        return None
+
+    def fake_safe_run(args: Sequence[str], *, cwd: Path, timeout_s: float) -> ExecResult:
+        assert timeout_s == 5.0
+        assert cwd.is_dir()
+        if str(Path(opencode_bin)) in args[0]:
+            raise ExecError("shim crashed")
+        return ExecResult(
+            args=tuple(args),
+            returncode=0,
+            stdout="claude 2.1.0\n",
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            duration_s=0.05,
+        )
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    monkeypatch.setattr(cli_catalog, "safe_run", fake_safe_run)
+
+    # Installed tool with valid --version output
+    res_ok = ctx.client.post("/api/workers/claude_code/verify", headers=ctx.headers)
+    assert res_ok.status_code == 200
+    body_ok = res_ok.json()
+    assert body_ok["ready"] is True
+    assert body_ok["tool"]["installed"] is True
+    assert body_ok["tool"]["version"] == "claude 2.1.0"
+    assert "claude 2.1.0" in body_ok["diagnostic"]
+
+    # Installed binary whose --version invocation raises ExecError degrades gracefully
+    res_err = ctx.client.post("/api/workers/opencode/verify", headers=ctx.headers)
+    assert res_err.status_code == 200
+    assert res_err.json()["ready"] is True
+    assert res_err.json()["tool"]["version"] is None
+
+    # Missing binary reports ready=False cleanly
+    res_missing = ctx.client.post("/api/workers/codex/verify", headers=ctx.headers)
+    assert res_missing.status_code == 200
+    assert res_missing.json()["ready"] is False
+    assert res_missing.json()["tool"]["installed"] is False
+
+    # Unknown tool_id returns 404
+    res_404 = ctx.client.post("/api/workers/unknown_tool/verify", headers=ctx.headers)
+    assert res_404.status_code == 404
+
+
+def test_project_worker_config_get_put_round_trip_and_validation(ctx: WorkersApiContext) -> None:
+    """GET/PUT /api/projects/{project_id}/workers/config persists to DB and validates inputs."""
+    # Default config when unset
+    get_default = ctx.client.get(f"/api/projects/{PROJECT_ID}/workers/config", headers=ctx.headers)
+    assert get_default.status_code == 200
+    default_body = get_default.json()
+    assert default_body["project_id"] == PROJECT_ID
+    assert default_body["active_tool_id"] == "claude_code"
+    assert default_body["active_model_id"] == "claude-sonnet-4-5"
+    assert default_body["auto_sync_models"] is True
+    assert isinstance(default_body["updated_at"], str) and default_body["updated_at"]
+
+    # Update active tool and model and verify persistence in SQLite + GET response
+    put_res = ctx.client.put(
+        f"/api/projects/{PROJECT_ID}/workers/config",
+        json={
+            "active_tool_id": "antigravity",
+            "active_model_id": "gemini-3.8-flash",
+            "auto_sync_models": False,
+        },
+        headers=ctx.headers,
+    )
+    assert put_res.status_code == 200
+    put_body = put_res.json()
+    assert put_body["active_tool_id"] == "antigravity"
+    assert put_body["active_model_id"] == "gemini-3.8-flash"
+    assert put_body["auto_sync_models"] is False
+
+    get_updated = ctx.client.get(f"/api/projects/{PROJECT_ID}/workers/config", headers=ctx.headers)
+    assert get_updated.status_code == 200
+    assert get_updated.json()["active_tool_id"] == "antigravity"
+    assert get_updated.json()["active_model_id"] == "gemini-3.8-flash"
+    assert get_updated.json()["auto_sync_models"] is False
+
+    with ctx.session_factory() as session:
+        proj = session.get(Project, PROJECT_ID)
+        assert proj is not None
+        assert proj.settings_json["cli_worker"]["active_tool_id"] == "antigravity"
+        assert proj.settings_json["cli_worker"]["active_model_id"] == "gemini-3.8-flash"
+
+    # In-memory fallback still works cleanly for a valid project_id absent from DB
+    put_fallback = ctx.client.put(
+        f"/api/projects/{UNKNOWN_PROJECT_ID}/workers/config",
+        json={"active_tool_id": "aider", "active_model_id": "gpt-4o"},
+        headers=ctx.headers,
+    )
+    assert put_fallback.status_code == 200
+    get_fallback = ctx.client.get(
+        f"/api/projects/{UNKNOWN_PROJECT_ID}/workers/config",
+        headers=ctx.headers,
+    )
+    assert get_fallback.status_code == 200
+    assert get_fallback.json()["active_tool_id"] == "aider"
+    assert get_fallback.json()["active_model_id"] == "gpt-4o"
+
+    # Validation errors return 400
+    assert (
+        ctx.client.get("/api/projects/not-a-valid-hex-id/workers/config", headers=ctx.headers)
+    ).status_code == 400
+    assert (
+        ctx.client.put(
+            f"/api/projects/{PROJECT_ID}/workers/config",
+            json={"active_tool_id": "bad_cli", "active_model_id": "gpt-4o"},
+            headers=ctx.headers,
+        )
+    ).status_code == 400
+    assert (
+        ctx.client.put(
+            f"/api/projects/{PROJECT_ID}/workers/config",
+            json={"active_tool_id": "codex", "active_model_id": "   "},
+            headers=ctx.headers,
+        )
+    ).status_code == 400
+
+
+def test_build_workers_router_without_model_registry_uses_default_seed_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Calling build_workers_router without model_registry still serves live seed models."""
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    engine = make_engine(tmp_path / "default_reg.db")
+    Base.metadata.create_all(bind=engine)
+    session_factory = make_session_factory(engine)
+    auth = TokenAuth()
+    vault = SecretVault(
+        index_path=tmp_path / "vault.json",
+        backend=InMemoryKeyring(),
+        trusted_backend_names=frozenset({"InMemoryKeyring"}),
+    )
+    registry = AdapterRegistry(
+        {"generic_cli": DummyAdapter("generic_cli")},
+        priority=["generic_cli"],
+    )
+    settings = Settings(allowed_project_roots=[str(tmp_path)], worker_priority=["generic_cli"])
+    router = build_workers_router(
+        token_auth=auth,
+        registry=registry,
+        settings_store=lambda: settings,
+        save_priority=lambda _p: None,
+        vault=vault,
+        session_factory=session_factory,
+    )
+    client = TestClient(
+        create_app(settings=settings, token_auth=auth, routers=[router]),
+        base_url="http://127.0.0.1:8420",
+    )
+    res = client.get("/api/workers/catalog", headers={"Authorization": f"Bearer {auth.token}"})
+    assert res.status_code == 200
+    assert len(res.json()["tools"]) == 6

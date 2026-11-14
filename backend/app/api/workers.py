@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable, Sequence
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +31,13 @@ from app.git.hooks import (
     uninstall_hooks,
 )
 from app.git.repo import GitRepo
+from app.llm.registry import ModelRegistry
+from app.memory.brain_store import validate_project_id
+from app.workers.cli_catalog import (
+    SUPPORTED_CLI_TOOL_IDS,
+    list_cli_catalog,
+    probe_cli_tool,
+)
 from app.workers.registry import AdapterRegistry
 
 logger = logging.getLogger(__name__)
@@ -39,12 +49,49 @@ class PutPriorityRequest(FrozenModel):
     priority: list[str] = Field(min_length=1)
 
 
+class PutWorkerConfigRequest(FrozenModel):
+    """Payload to save active coding CLI tool and model configuration for a project."""
+
+    active_tool_id: str
+    active_model_id: str
+    auto_sync_models: bool = True
+
+
 def _serialize_hook_status(status: HookStatus) -> dict[str, Any]:
     return {
         "name": status.name,
         "installed": status.installed,
         "managed": status.managed,
         "has_backup": status.has_backup,
+    }
+
+
+def _normalize_worker_config(
+    project_id: str, raw: Mapping[str, object] | None
+) -> dict[str, Any]:
+    source = raw if raw is not None else {}
+    tool_id = source.get("active_tool_id")
+    model_id = source.get("active_model_id")
+    auto_sync = source.get("auto_sync_models")
+    updated_at = source.get("updated_at")
+    return {
+        "project_id": project_id,
+        "active_tool_id": (
+            tool_id
+            if isinstance(tool_id, str) and tool_id in SUPPORTED_CLI_TOOL_IDS
+            else "claude_code"
+        ),
+        "active_model_id": (
+            model_id
+            if isinstance(model_id, str) and model_id.strip()
+            else "claude-sonnet-4-5"
+        ),
+        "auto_sync_models": auto_sync if isinstance(auto_sync, bool) else True,
+        "updated_at": (
+            updated_at
+            if isinstance(updated_at, str) and updated_at.strip()
+            else datetime.now(UTC).isoformat()
+        ),
     }
 
 
@@ -56,8 +103,19 @@ def build_workers_router(
     save_priority: Callable[[Sequence[str]], None],
     vault: SecretVault,
     session_factory: sessionmaker[Session],
+    model_registry: ModelRegistry | None = None,
 ) -> APIRouter:
     """Build and configure the FastAPI router for worker and Git hook operations."""
+    active_model_registry = (
+        model_registry
+        if model_registry is not None
+        else ModelRegistry(
+            cache_path=Path(tempfile.gettempdir()) / "gladron_workers_models.json",
+            providers={},
+        )
+    )
+    worker_config_fallback: dict[str, dict[str, Any]] = {}
+
     router = APIRouter(
         tags=["workers"],
         dependencies=[Depends(make_auth_dependency(token_auth))],
@@ -175,5 +233,92 @@ def build_workers_router(
         repo = _get_project_repo(project_id)
         statuses = hook_status(repo)
         return {"hooks": [_serialize_hook_status(s) for s in statuses]}
+
+    @router.get("/api/workers/catalog", status_code=200)
+    async def get_workers_catalog() -> dict[str, Any]:
+        """Return all 6 supported coding CLI tools with live compatible models and setup guides."""
+        tools = await asyncio.to_thread(list_cli_catalog, active_model_registry)
+        return {
+            "tools": [tool.model_dump() for tool in tools],
+            "synced_at": datetime.now(UTC).isoformat(),
+        }
+
+    @router.post("/api/workers/{tool_id}/verify", status_code=200)
+    async def verify_worker_tool(tool_id: str) -> dict[str, Any]:
+        """Verify installation and version of a coding CLI tool."""
+        entry = await asyncio.to_thread(probe_cli_tool, tool_id, active_model_registry)
+        if entry.installed:
+            ver_suffix = f" ({entry.version})" if entry.version else ""
+            diagnostic = f"{entry.display_name} detected at {entry.resolved_path}{ver_suffix}"
+        else:
+            binaries = ", ".join(entry.binary_names)
+            diagnostic = f"{entry.display_name} executable ({binaries}) was not found on PATH"
+        return {
+            "tool": entry.model_dump(),
+            "ready": entry.installed,
+            "diagnostic": diagnostic,
+        }
+
+    @router.get("/api/projects/{project_id}/workers/config", status_code=200)
+    async def get_project_worker_config(project_id: str) -> dict[str, Any]:
+        """Return active coding CLI tool and model configuration for a project."""
+        valid_id = validate_project_id(project_id)
+        stored_raw: Mapping[str, object] | None = None
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, valid_id)
+            if project is not None and isinstance(project.settings_json, dict):
+                candidate = project.settings_json.get("cli_worker")
+                if isinstance(candidate, dict):
+                    stored_raw = candidate
+
+        if stored_raw is None:
+            stored_raw = worker_config_fallback.get(valid_id)
+        return _normalize_worker_config(valid_id, stored_raw)
+
+    @router.put("/api/projects/{project_id}/workers/config", status_code=200)
+    async def put_project_worker_config(
+        project_id: str,
+        body: PutWorkerConfigRequest,
+    ) -> dict[str, Any]:
+        """Validate and persist active coding CLI tool and model configuration for a project."""
+        valid_id = validate_project_id(project_id)
+        tool_id_clean = body.active_tool_id.strip()
+        if tool_id_clean not in SUPPORTED_CLI_TOOL_IDS:
+            raise ValidationFailure(
+                f"Unsupported coding CLI tool: {body.active_tool_id!r}",
+                details={
+                    "active_tool_id": body.active_tool_id,
+                    "supported": list(SUPPORTED_CLI_TOOL_IDS),
+                },
+            )
+
+        model_id_clean = body.active_model_id.strip()
+        if not model_id_clean:
+            raise ValidationFailure(
+                "active_model_id must not be empty",
+                details={"active_model_id": body.active_model_id},
+            )
+
+        updated_cfg: dict[str, Any] = {
+            "project_id": valid_id,
+            "active_tool_id": tool_id_clean,
+            "active_model_id": model_id_clean,
+            "auto_sync_models": body.auto_sync_models,
+            "updated_at": datetime.now(UTC).isoformat(),
+        }
+        worker_config_fallback[valid_id] = dict(updated_cfg)
+
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, valid_id)
+            if project is not None:
+                settings_map = (
+                    dict(project.settings_json)
+                    if isinstance(project.settings_json, dict)
+                    else {}
+                )
+                settings_map["cli_worker"] = dict(updated_cfg)
+                project.settings_json = settings_map
+
+        return updated_cfg
 
     return router

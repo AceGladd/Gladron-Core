@@ -636,6 +636,120 @@ export interface EditModuleRequest {
 }
 
 // ============================================================================
+// M15 Schemas: Safety, Coding CLI Catalog, Custom Endpoints & Flight Recorder
+// ============================================================================
+
+export interface SafetyModesConfig {
+  mutation_mode: "off" | "warn" | "block";
+  red_team: "off" | "advisory" | "block_high";
+  visual_gate: "off" | "auto" | "on";
+  strict_mode: boolean;
+}
+
+export interface CliSetupStep {
+  step_number: number;
+  title: string;
+  description: string;
+  command: string;
+  verification_hint: string;
+}
+
+export interface CliToolModelOption {
+  id: string;
+  display_name: string;
+  provider: string;
+  brand: string;
+  context_window: number;
+  input_price_per_mtok: number;
+  output_price_per_mtok: number;
+  recommended?: boolean | undefined;
+}
+
+export interface CliToolEntry {
+  tool_id: string;
+  display_name: string;
+  brand: string;
+  binary_names: string[];
+  installed: boolean;
+  resolved_path: string | null;
+  version: string | null;
+  default_model: string;
+  available_models: CliToolModelOption[];
+  setup_steps: CliSetupStep[];
+  docs_url: string;
+  env_var_name: string;
+}
+
+export interface CliToolCatalogResponse {
+  tools: CliToolEntry[];
+  synced_at: string;
+}
+
+export interface CliToolVerifyResponse {
+  tool: CliToolEntry;
+  ready: boolean;
+  diagnostic: string;
+}
+
+export interface ProjectCliWorkerConfig {
+  project_id: string;
+  active_tool_id: string;
+  active_model_id: string;
+  auto_sync_models: boolean;
+  updated_at?: string | undefined;
+}
+
+export interface CustomEndpointRegisterPayload {
+  provider: string;
+  base_url: string;
+  model_id: string;
+  display_name?: string | undefined;
+  context_window?: number | undefined;
+  input_price_per_mtok?: number | undefined;
+  output_price_per_mtok?: number | undefined;
+}
+
+export interface CustomEndpointRegisterResponse {
+  registered: boolean;
+  model: CatalogModel;
+  base_url: string;
+}
+
+export interface FlightLogEntryDTO {
+  seq: number;
+  ts: string;
+  source: "backend" | "frontend" | "worker" | "tauri" | "lifecycle";
+  category: string;
+  level: "DEBUG" | "INFO" | "WARN" | "ERROR";
+  component: string;
+  message: string;
+  detail: Record<string, unknown>;
+  duration_ms?: number | null | undefined;
+}
+
+export interface FlightLogListResponse {
+  session_id: string;
+  entries: FlightLogEntryDTO[];
+  counts_by_level: Record<string, number>;
+}
+
+export interface FlightSessionReportDTO {
+  session_id: string;
+  started_at: string;
+  ended_at: string;
+  uptime_s: number;
+  total_events: number;
+  counts_by_level: Record<string, number>;
+  counts_by_category: Record<string, number>;
+  ui_clicks: number;
+  http_requests: number;
+  http_errors: number;
+  unhandled_errors: Array<Record<string, unknown>>;
+  report_json_path: string;
+  report_md_path: string;
+}
+
+// ============================================================================
 // Type Guards Driving Control Flow
 // ============================================================================
 

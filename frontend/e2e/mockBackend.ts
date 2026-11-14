@@ -5,6 +5,13 @@
  */
 
 import type { Page, WebSocketRoute } from "@playwright/test";
+import type {
+  CliToolEntry,
+  CustomEndpointRegisterPayload,
+  FlightLogEntryDTO,
+  ProjectCliWorkerConfig,
+  SafetyModesConfig,
+} from "../src/api/types";
 
 export interface MockBackendState {
   authenticated: boolean;
@@ -76,6 +83,270 @@ export async function setupMockBackend(
     whispersReceived: [],
     ...initialStatePartial,
   };
+
+  let dailyBudgetUsd: number | null = 10.0;
+  const spentTodayUsd = 1.25;
+  let safetyConfig: SafetyModesConfig = {
+    mutation_mode: "warn",
+    red_team: "advisory",
+    visual_gate: "auto",
+    strict_mode: true,
+  };
+  let workerConfig: ProjectCliWorkerConfig = {
+    project_id: state.projectId,
+    active_tool_id: "claude_code",
+    active_model_id: "claude-sonnet-4-5",
+    auto_sync_models: true,
+    updated_at: "2026-11-14T18:00:00Z",
+  };
+  const customModels: Array<{
+    id: string;
+    provider: string;
+    context_window: number | null;
+    input_price_per_mtok: number | null;
+    output_price_per_mtok: number | null;
+    tags: string[];
+  }> = [];
+
+  const cliTools: CliToolEntry[] = [
+    {
+      tool_id: "opencode",
+      display_name: "OpenCode CLI",
+      brand: "opencode",
+      binary_names: ["opencode"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "claude-sonnet-4-5",
+      available_models: [
+        {
+          id: "claude-sonnet-4-5",
+          display_name: "claude-sonnet-4-5",
+          provider: "anthropic",
+          brand: "anthropic",
+          context_window: 200000,
+          input_price_per_mtok: 3.0,
+          output_price_per_mtok: 15.0,
+          recommended: true,
+        },
+      ],
+      setup_steps: [
+        {
+          step_number: 1,
+          title: "Verify runtime prerequisite",
+          description: "Ensure Node.js/npm or Go is available on PATH.",
+          command: "node --version",
+          verification_hint: "Expected Node.js v20+ output.",
+        },
+        {
+          step_number: 2,
+          title: "Install OpenCode CLI",
+          description: "Install the OpenCode CLI package globally.",
+          command: "npm install -g opencode-ai",
+          verification_hint: "Install finishes cleanly.",
+        },
+        {
+          step_number: 3,
+          title: "Configure API credentials",
+          description: "Set OPENAI_API_KEY in PowerShell.",
+          command: "$env:OPENAI_API_KEY = 'sk-...'",
+          verification_hint: "Environment variable set.",
+        },
+        {
+          step_number: 4,
+          title: "Verify CLI installation",
+          description: "Check version on PATH.",
+          command: "opencode --version",
+          verification_hint: "Prints version string.",
+        },
+        {
+          step_number: 5,
+          title: "Save selection in Gladron Core",
+          description: "Click Save CLI Configuration.",
+          command: "glc workers select opencode",
+          verification_hint: "Badge turns active.",
+        },
+      ],
+      docs_url: "https://opencode.ai/docs",
+      env_var_name: "OPENAI_API_KEY",
+    },
+    {
+      tool_id: "claude_code",
+      display_name: "Claude Code CLI",
+      brand: "claude_code",
+      binary_names: ["claude"],
+      installed: true,
+      resolved_path: "C:/Users/operator/AppData/Roaming/npm/claude.cmd",
+      version: "1.0.24",
+      default_model: "claude-sonnet-4-5",
+      available_models: [
+        {
+          id: "claude-sonnet-4-5",
+          display_name: "claude-sonnet-4-5",
+          provider: "anthropic",
+          brand: "anthropic",
+          context_window: 200000,
+          input_price_per_mtok: 3.0,
+          output_price_per_mtok: 15.0,
+          recommended: true,
+        },
+      ],
+      setup_steps: [
+        {
+          step_number: 1,
+          title: "Verify runtime prerequisite",
+          description: "Ensure Node.js is installed.",
+          command: "node --version",
+          verification_hint: "Expected v20+.",
+        },
+        {
+          step_number: 2,
+          title: "Install Claude Code CLI",
+          description: "Install Anthropic Claude Code CLI.",
+          command: "npm install -g @anthropic-ai/claude-code",
+          verification_hint: "CLI installed.",
+        },
+        {
+          step_number: 3,
+          title: "Configure API key",
+          description: "Set ANTHROPIC_API_KEY in session.",
+          command: "$env:ANTHROPIC_API_KEY = 'sk-ant-...'",
+          verification_hint: "Key set.",
+        },
+        {
+          step_number: 4,
+          title: "Verify CLI installation",
+          description: "Run claude --version.",
+          command: "claude --version",
+          verification_hint: "Version displayed.",
+        },
+        {
+          step_number: 5,
+          title: "Save selection in Gladron Core",
+          description: "Save project worker config.",
+          command: "claude -p 'ready'",
+          verification_hint: "Config persisted.",
+        },
+      ],
+      docs_url: "https://docs.anthropic.com/en/docs/claude-code/overview",
+      env_var_name: "ANTHROPIC_API_KEY",
+    },
+    {
+      tool_id: "antigravity",
+      display_name: "Antigravity CLI",
+      brand: "antigravity",
+      binary_names: ["agy", "antigravity"],
+      installed: true,
+      resolved_path: "C:/Program Files/Antigravity/bin/agy.cmd",
+      version: "2.0.0",
+      default_model: "gemini-3.8-flash",
+      available_models: [
+        {
+          id: "gemini-3.8-flash",
+          display_name: "gemini-3.8-flash",
+          provider: "gemini",
+          brand: "gemini",
+          context_window: 1048576,
+          input_price_per_mtok: 0.4,
+          output_price_per_mtok: 1.2,
+          recommended: true,
+        },
+      ],
+      setup_steps: [],
+      docs_url: "https://antigravity.google/docs",
+      env_var_name: "GEMINI_API_KEY",
+    },
+    {
+      tool_id: "codex",
+      display_name: "OpenAI Codex CLI",
+      brand: "codex",
+      binary_names: ["codex"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "gpt-4o",
+      available_models: [
+        {
+          id: "gpt-4o",
+          display_name: "gpt-4o",
+          provider: "openai",
+          brand: "openai",
+          context_window: 128000,
+          input_price_per_mtok: 2.5,
+          output_price_per_mtok: 10.0,
+          recommended: true,
+        },
+      ],
+      setup_steps: [],
+      docs_url: "https://github.com/openai/codex",
+      env_var_name: "OPENAI_API_KEY",
+    },
+    {
+      tool_id: "gemini_cli",
+      display_name: "Gemini CLI",
+      brand: "gemini_cli",
+      binary_names: ["gemini"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "gemini-2.5-pro",
+      available_models: [
+        {
+          id: "gemini-2.5-pro",
+          display_name: "gemini-2.5-pro",
+          provider: "gemini",
+          brand: "gemini",
+          context_window: 1048576,
+          input_price_per_mtok: 1.25,
+          output_price_per_mtok: 10.0,
+          recommended: true,
+        },
+      ],
+      setup_steps: [],
+      docs_url: "https://github.com/google-gemini/gemini-cli",
+      env_var_name: "GEMINI_API_KEY",
+    },
+    {
+      tool_id: "aider",
+      display_name: "Aider CLI",
+      brand: "aider",
+      binary_names: ["aider"],
+      installed: false,
+      resolved_path: null,
+      version: null,
+      default_model: "deepseek-chat",
+      available_models: [
+        {
+          id: "deepseek-chat",
+          display_name: "deepseek-chat",
+          provider: "deepseek",
+          brand: "deepseek",
+          context_window: 128000,
+          input_price_per_mtok: 0.27,
+          output_price_per_mtok: 1.1,
+          recommended: true,
+        },
+      ],
+      setup_steps: [],
+      docs_url: "https://aider.chat/docs/",
+      env_var_name: "OPENAI_API_KEY",
+    },
+  ];
+
+  let flightSeq = 1;
+  const flightEntries: FlightLogEntryDTO[] = [
+    {
+      seq: 1,
+      ts: "2026-11-14T18:00:00Z",
+      source: "lifecycle",
+      category: "lifespan.startup",
+      level: "INFO",
+      component: "bootstrap",
+      message: "Backend lifespan initialized",
+      detail: {},
+      duration_ms: null,
+    },
+  ];
 
   // Ensure setTimeout and clearTimeout are bound to window to prevent Illegal invocation
   await page.addInitScript(() => {
@@ -535,17 +806,254 @@ export async function setupMockBackend(
       return;
     }
 
-    // 16. LLM Budget
-    if (pathname === `/api/projects/${state.projectId}/llm/budget`) {
+    // 16. LLM Budget & Custom Endpoints
+    const budgetMatch = /^\/api\/projects\/([^/]+)\/llm\/budget$/.exec(pathname);
+    if (budgetMatch !== null) {
+      if (method === "PUT") {
+        const rawBody = req.postDataJSON() as Record<string, unknown> | null;
+        const candidate =
+          typeof rawBody?.budget === "number"
+            ? rawBody.budget
+            : typeof rawBody?.budget_usd === "number"
+              ? rawBody.budget_usd
+              : null;
+        if (candidate !== null) {
+          dailyBudgetUsd = candidate;
+        }
+      }
+      const remaining =
+        dailyBudgetUsd === null ? null : Math.max(0, dailyBudgetUsd - spentTodayUsd);
+      const shareUsed =
+        dailyBudgetUsd === null || dailyBudgetUsd === 0
+          ? 0
+          : spentTodayUsd / dailyBudgetUsd;
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          spent_today: 1.25,
-          budget: 10.0,
-          remaining: 8.75,
-          share_used: 0.125,
-          warn: false,
+          spent_today: spentTodayUsd,
+          budget: dailyBudgetUsd,
+          remaining,
+          share_used: shareUsed,
+          warn: shareUsed >= 0.8,
+        }),
+      });
+      return;
+    }
+
+    if (pathname === "/api/llm/endpoints" && method === "POST") {
+      const body = (req.postDataJSON() ?? {}) as Partial<CustomEndpointRegisterPayload>;
+      const registeredModel = {
+        id: body.model_id ?? "custom-model",
+        provider: body.provider ?? "custom",
+        context_window: body.context_window ?? 128000,
+        input_price_per_mtok: body.input_price_per_mtok ?? 0,
+        output_price_per_mtok: body.output_price_per_mtok ?? 0,
+        tags: ["coding"],
+      };
+      customModels.push(registeredModel);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          registered: true,
+          model: registeredModel,
+          base_url: body.base_url ?? "http://127.0.0.1:11434/v1",
+        }),
+      });
+      return;
+    }
+
+    // 16b. Project Safety Modes
+    const safetyMatch = /^\/api\/projects\/([^/]+)\/safety$/.exec(pathname);
+    if (safetyMatch !== null) {
+      if (method === "PUT") {
+        const body = (req.postDataJSON() ?? {}) as Partial<SafetyModesConfig>;
+        safetyConfig = {
+          mutation_mode: body.mutation_mode ?? safetyConfig.mutation_mode,
+          red_team: body.red_team ?? safetyConfig.red_team,
+          visual_gate: body.visual_gate ?? safetyConfig.visual_gate,
+          strict_mode: body.strict_mode ?? safetyConfig.strict_mode,
+        };
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(safetyConfig),
+      });
+      return;
+    }
+
+    // 16c. Coding CLI Workers Catalog, Verify & Project Config
+    if (pathname === "/api/workers/catalog" && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          tools: cliTools,
+          synced_at: "2026-11-14T18:00:00Z",
+        }),
+      });
+      return;
+    }
+
+    const verifyToolMatch = /^\/api\/workers\/([^/]+)\/verify$/.exec(pathname);
+    if (verifyToolMatch !== null && method === "POST") {
+      const toolId = decodeURIComponent(verifyToolMatch[1] ?? "");
+      const found = cliTools.find((entry) => entry.tool_id === toolId) ?? cliTools[0];
+      if (!found) {
+        await route.fulfill({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "NOT_FOUND", message: "Unknown CLI tool" } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          tool: found,
+          ready: found.installed,
+          diagnostic: found.installed
+            ? `${found.display_name} detected at ${found.resolved_path} (${found.version})`
+            : `${found.display_name} executable (${found.binary_names.join(", ")}) was not found on PATH`,
+        }),
+      });
+      return;
+    }
+
+    const workerConfigMatch = /^\/api\/projects\/([^/]+)\/workers\/config$/.exec(pathname);
+    if (workerConfigMatch !== null) {
+      const pid = decodeURIComponent(workerConfigMatch[1] ?? state.projectId);
+      if (method === "PUT") {
+        const body = (req.postDataJSON() ?? {}) as Partial<ProjectCliWorkerConfig>;
+        workerConfig = {
+          project_id: pid,
+          active_tool_id: body.active_tool_id ?? workerConfig.active_tool_id,
+          active_model_id: body.active_model_id ?? workerConfig.active_model_id,
+          auto_sync_models: body.auto_sync_models ?? workerConfig.auto_sync_models,
+          updated_at: new Date().toISOString(),
+        };
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...workerConfig,
+          project_id: pid,
+        }),
+      });
+      return;
+    }
+
+    // 16d. Continuous Flight Recorder Logs
+    if (pathname === "/api/logs/ui" && method === "POST") {
+      const raw = req.postDataJSON() as Record<string, unknown> | null;
+      const items = Array.isArray(raw?.events)
+        ? (raw.events as Array<Record<string, unknown>>)
+        : raw !== null
+          ? [raw]
+          : [];
+      for (const item of items) {
+        flightSeq += 1;
+        flightEntries.push({
+          seq: flightSeq,
+          ts: new Date().toISOString(),
+          source: "frontend",
+          category: typeof item.category === "string" ? item.category : "ui.event",
+          level:
+            item.level === "DEBUG" ||
+            item.level === "INFO" ||
+            item.level === "WARN" ||
+            item.level === "ERROR"
+              ? item.level
+              : "INFO",
+          component: typeof item.component === "string" ? item.component : "UI",
+          message: typeof item.message === "string" ? item.message : "",
+          detail:
+            typeof item.detail === "object" && item.detail !== null
+              ? (item.detail as Record<string, unknown>)
+              : {},
+          duration_ms: typeof item.duration_ms === "number" ? item.duration_ms : null,
+        });
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ recorded: items.length, seq: flightSeq }),
+      });
+      return;
+    }
+
+    if (pathname === "/api/logs/flight" && method === "GET") {
+      const levelParam = url.searchParams.get("level");
+      const sourceParam = url.searchParams.get("source");
+      const categoryParam = url.searchParams.get("category");
+      const limitParam = Number.parseInt(url.searchParams.get("limit") ?? "200", 10);
+      const limit = Number.isFinite(limitParam) && limitParam >= 0 ? limitParam : 200;
+
+      const filtered = flightEntries.filter((entry) => {
+        if (levelParam && entry.level !== levelParam) return false;
+        if (sourceParam && entry.source !== sourceParam) return false;
+        if (categoryParam && entry.category !== categoryParam) return false;
+        return true;
+      });
+      const counts: Record<string, number> = { DEBUG: 0, INFO: 0, WARN: 0, ERROR: 0 };
+      for (const entry of flightEntries) {
+        counts[entry.level] = (counts[entry.level] ?? 0) + 1;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          session_id: "mock-session-001",
+          entries: limit === 0 ? [] : filtered.slice(-limit),
+          counts_by_level: counts,
+        }),
+      });
+      return;
+    }
+
+    if (pathname === "/api/logs/flight" && method === "DELETE") {
+      const cleared = flightEntries.length;
+      flightEntries.length = 0;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ cleared }),
+      });
+      return;
+    }
+
+    if (pathname === "/api/logs/flight/report" && method === "POST") {
+      const countsByLevel: Record<string, number> = { DEBUG: 0, INFO: 0, WARN: 0, ERROR: 0 };
+      const countsByCategory: Record<string, number> = {};
+      let uiClicks = 0;
+      for (const entry of flightEntries) {
+        countsByLevel[entry.level] = (countsByLevel[entry.level] ?? 0) + 1;
+        countsByCategory[entry.category] = (countsByCategory[entry.category] ?? 0) + 1;
+        if (entry.category === "button.click") {
+          uiClicks += 1;
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          session_id: "mock-session-001",
+          started_at: "2026-11-14T18:00:00Z",
+          ended_at: new Date().toISOString(),
+          uptime_s: 12.5,
+          total_events: flightEntries.length,
+          counts_by_level: countsByLevel,
+          counts_by_category: countsByCategory,
+          ui_clicks: uiClicks,
+          http_requests: 1,
+          http_errors: 0,
+          unhandled_errors: [],
+          report_json_path: "logs/last-session-report.json",
+          report_md_path: "logs/last-session-report.md",
         }),
       });
       return;
@@ -722,7 +1230,7 @@ export async function setupMockBackend(
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ brands: [], models: [] }),
+        body: JSON.stringify({ brands: [], models: customModels }),
       });
       return;
     }

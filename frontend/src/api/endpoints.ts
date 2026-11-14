@@ -25,6 +25,8 @@ import {
   type CatalogResponse,
   type ChatMessage,
   type ChatSession,
+  type CliToolCatalogResponse,
+  type CliToolVerifyResponse,
   type CommandResult,
   type ContextResponse,
   type ContractTestGenRequest,
@@ -33,9 +35,13 @@ import {
   type CreateChatRequest,
   type CreateProjectRequest,
   type CreateRuleRequest,
+  type CustomEndpointRegisterPayload,
+  type CustomEndpointRegisterResponse,
   type DecomposeResponse,
   type DeleteChatResponse,
   type ExplainRequestBody,
+  type FlightLogListResponse,
+  type FlightSessionReportDTO,
   type FolderInspection,
   type GateResultView,
   type HaltReportResponse,
@@ -53,6 +59,7 @@ import {
   type PreviewPromptResponse,
   type PrivacyConfig,
   type ProbeResult,
+  type ProjectCliWorkerConfig,
   type ProjectItemResponse,
   type ProjectUsageResponse,
   type ProposalKind,
@@ -73,6 +80,7 @@ import {
   type Rule,
   type RulesResponse,
   type RunStateResponse,
+  type SafetyModesConfig,
   type SendMessageResponse,
   type SliceApplyRequest,
   type SliceApplyResponse,
@@ -156,6 +164,26 @@ export const projects = {
     return request<HaltReportResponse>(
       "GET",
       `/api/projects/${encodeURIComponent(pid)}/halt-report`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/safety
+  async getSafety(projectId: string): Promise<SafetyModesConfig> {
+    return request<SafetyModesConfig>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/safety`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/safety
+  async updateSafety(
+    projectId: string,
+    payload: SafetyModesConfig,
+  ): Promise<SafetyModesConfig> {
+    return request<SafetyModesConfig>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/safety`,
+      { body: payload },
     );
   },
 };
@@ -807,6 +835,27 @@ export const llm = {
     );
   },
 
+  // PUT /api/projects/{project_id}/llm/budget
+  async updateProjectBudget(
+    projectId: string,
+    budget: number,
+  ): Promise<BudgetStatus> {
+    return request<BudgetStatus>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/llm/budget`,
+      { body: { budget, budget_usd: budget }, guard: isBudgetStatus },
+    );
+  },
+
+  // POST /api/llm/endpoints
+  async registerCustomEndpoint(
+    payload: CustomEndpointRegisterPayload,
+  ): Promise<CustomEndpointRegisterResponse> {
+    return request<CustomEndpointRegisterResponse>("POST", "/api/llm/endpoints", {
+      body: payload,
+    });
+  },
+
   // GET /api/projects/{project_id}/llm/usage
   async usage(pid: string): Promise<ProjectUsageResponse> {
     return request<ProjectUsageResponse>(
@@ -890,6 +939,79 @@ export const workers = {
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/hooks/uninstall`,
     );
+  },
+
+  // GET /api/workers/catalog
+  async catalog(): Promise<CliToolCatalogResponse> {
+    return request<CliToolCatalogResponse>("GET", "/api/workers/catalog");
+  },
+
+  // POST /api/workers/{tool_id}/verify
+  async verifyTool(toolId: string): Promise<CliToolVerifyResponse> {
+    return request<CliToolVerifyResponse>(
+      "POST",
+      `/api/workers/${encodeURIComponent(toolId)}/verify`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/workers/config
+  async getProjectConfig(projectId: string): Promise<ProjectCliWorkerConfig> {
+    return request<ProjectCliWorkerConfig>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/workers/config`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/workers/config
+  async updateProjectConfig(
+    projectId: string,
+    payload: {
+      active_tool_id: string;
+      active_model_id: string;
+      auto_sync_models?: boolean | undefined;
+    },
+  ): Promise<ProjectCliWorkerConfig> {
+    return request<ProjectCliWorkerConfig>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/workers/config`,
+      { body: payload },
+    );
+  },
+};
+
+// ============================================================================
+// Flight Logs
+// ============================================================================
+
+export const logs = {
+  // GET /api/logs/flight
+  async listFlight(params?: {
+    limit?: number | undefined;
+    level?: string | undefined;
+    source?: string | undefined;
+    category?: string | undefined;
+  }): Promise<FlightLogListResponse> {
+    if (params === undefined) {
+      return request<FlightLogListResponse>("GET", "/api/logs/flight");
+    }
+    return request<FlightLogListResponse>("GET", "/api/logs/flight", {
+      query: {
+        limit: params.limit,
+        level: params.level,
+        source: params.source,
+        category: params.category,
+      },
+    });
+  },
+
+  // POST /api/logs/flight/report
+  async exportFlightReport(): Promise<FlightSessionReportDTO> {
+    return request<FlightSessionReportDTO>("POST", "/api/logs/flight/report");
+  },
+
+  // DELETE /api/logs/flight
+  async clearFlight(): Promise<{ cleared: number }> {
+    return request<{ cleared: number }>("DELETE", "/api/logs/flight");
   },
 };
 

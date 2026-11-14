@@ -1,0 +1,176 @@
+{
+  "fonts": {
+    "fonts/IBMPlexSans-Italic.ttf": {
+      "sha256": "a9c6ef9942c49e49d11e11a6dacc0b3a087978757e9b22a06b8ac22a6400fb15",
+      "size_bytes": 207920
+    },
+    "fonts/IBMPlexSans-Regular.ttf": {
+      "sha256": "975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5",
+      "size_bytes": 200500
+    },
+    "fonts/IBMPlexSans-SemiBold.ttf": {
+      "sha256": "a20caf8286023a6a7a85e40b1d2a4ae9fc3e3b1f9eda8f4c542dd4986af67bb1",
+      "size_bytes": 202632
+    },
+    "fonts/IBMPlexSans-SemiBoldItalic.ttf": {
+      "sha256": "147106b619423a82b40f6d64bace074ad5b786e59f48023bda69d63b1755fb82",
+      "size_bytes": 211072
+    },
+    "fonts/Lilex-Bold.ttf": {
+      "sha256": "3369214e2ecddb45ae5024b11d45dd637e99e9d2127ab729817d41d72b8a9c68",
+      "size_bytes": 192992
+    },
+    "fonts/Lilex-BoldItalic.ttf": {
+      "sha256": "9629bd65ee7376879414560e37281653ca82dcf33e143d7473341b2f88206985",
+      "size_bytes": 197532
+    },
+    "fonts/Lilex-Italic.ttf": {
+      "sha256": "a6e52046b91ed12a6af50bb74e70e27dea4a54eab2bed8947db4c1128ba83d45",
+      "size_bytes": 198216
+    },
+    "fonts/Lilex-Regular.ttf": {
+      "sha256": "8a467ad5a1941dc7c9cebaee34e3ed9364a73b48393034e363e4b528bd711d04",
+      "size_bytes": 194308
+    }
+  },
+  "icons": {
+    "icons/ai.svg": {
+      "sha256": "8364df0f01120a89130533dfef5571a377500794220a4874a149010fc18ba305",
+      "size_bytes": 4265
+    },
+    "icons/ai_anthropic.svg": {
+      "sha256": "a720ec78c6bb5bba616f45b1b45b9585d270ae647e11a3e8c00d7b754ffa29d8",
+      "size_bytes": 354
+    },
+    "icons/ai_claude.svg": {
+      "sha256": "293420cc16a35eb346439515a0dc49deb4dc357d804c89d073bb320601d48732",
+      "size_bytes": 2552
+    },
+    "icons/ai_deep_seek.svg": {
+      "sha256": "a53e25009171ccdbd2eda05d3240c41e36e593cffd638e542f13f7b8f788daa8",
+      "size_bytes": 3945
+    },
+    "icons/ai_gemini.svg": {
+      "sha256": "879b99554abd42954937664279a606b0a38bdc22548a941fe9bc66f78c208281",
+      "size_bytes": 762
+    },
+    "icons/ai_google.svg": {
+      "sha256": "a0b20426673f50a382d47238c854baa805665fa291a475fea639e053426afc7d",
+      "size_bytes": 569
+    },
+    "icons/ai_llama_cpp.svg": {
+      "sha256": "fca7344791a01a2f7a894a07c8a08e29318a94215571015cfb81993507843cc3",
+      "size_bytes": 334
+    },
+    "icons/ai_lm_studio.svg": {
+      "sha256": "35d34fb982d0988acb958f419e750718c1732db0a5d90433fa9d47342cdef697",
+      "size_bytes": 3735
+    },
+    "icons/ai_mistral.svg": {
+      "sha256": "6e035a2b2b76271d46773f9491aa48a572a9a922bc12611fcdce9519ef1e6b86",
+      "size_bytes": 640
+    },
+    "icons/ai_ollama.svg": {
+      "sha256": "6e5e2934c476bb928e9bef6472d8cb8a4efb168cc5c701391af8bfc9839464d6",
+      "size_bytes": 8569
+    },
+    "icons/ai_open_ai.svg": {
+      "sha256": "dd3cbf3f964dc34e772bf35aff26836b36b8215252bbe407edf2beea3e5b7b3e",
+      "size_bytes": 2614
+    },
+    "icons/ai_open_code.svg": {
+      "sha256": "4b97ec68daad9fc96553702bc041c3f2eebe7f8ae1924d5dcceb4c1a01d892d4",
+      "size_bytes": 180
+    },
+    "icons/ai_open_router.svg": {
+      "sha256": "e0e591a2bd1485c71f11fa9f3944dadb8235df4c166154fd9fbc89a13debfe32",
+      "size_bytes": 1083
+    },
+    "icons/ai_vercel.svg": {
+      "sha256": "33871b0eb8b3b805176e6de34c83c637ec8809755615dd1bdc951946a1bf8f0c",
+      "size_bytes": 150
+    },
+    "icons/ai_x_ai.svg": {
+      "sha256": "0d166247acf690be9ed07d50bc45dd1db7cbb84990e8cc29068f90e94dc136c0",
+      "size_bytes": 371
+    },
+    "icons/ai_zed.svg": {
+      "sha256": "bc4e207836c290376c618e7e4f8351f6858ac6428e8a5168c7cdb89fba045661",
+      "size_bytes": 861
+    },
+    "icons/check.svg": {
+      "sha256": "5062bae5ff0260ef4a28bbdb1ac81be1e842c6ca0f68af50e307dcc06b238e33",
+      "size_bytes": 243
+    },
+    "icons/close.svg": {
+      "sha256": "698d46fcdfd3be6bec156f5223f70436a4044b871c411ac9f65abb0dd7c4b619",
+      "size_bytes": 221
+    },
+    "icons/copy.svg": {
+      "sha256": "91a44e5c8af0e9b0fed70c22483b55d5de5a8cbeb5682b9a0c976cefec374c8b",
+      "size_bytes": 802
+    },
+    "icons/git_branch.svg": {
+      "sha256": "831d95452ef209f2290715082a6f16e32e0863e5f0345c629edc871cd997e22b",
+      "size_bytes": 712
+    },
+    "icons/lock.svg": {
+      "sha256": "caefe75fdc0f14df0403e6daf48af53a8ec01ced7d3fa0f17e0bae2463c675ca",
+      "size_bytes": 452
+    },
+    "icons/maximize.svg": {
+      "sha256": "f72db80db3a7d86c023ea4cc1b57b950d6179091ace7b4758b98449d40761a93",
+      "size_bytes": 525
+    },
+    "icons/minimize.svg": {
+      "sha256": "401a0f593c4d616f91421ebdcdc9e3179942e75cebcc20e29be331d8a16f82a8",
+      "size_bytes": 539
+    },
+    "icons/play_outlined.svg": {
+      "sha256": "fa50b5eb8a445aa7b54ad664edd687545da1089ed70ad5ae4f30a711a749def3",
+      "size_bytes": 214
+    },
+    "icons/rotate_cw.svg": {
+      "sha256": "981ac36ab677c57bb59909dfd0d86cf8e326f2fa282cb99da013fb0811d2f6fe",
+      "size_bytes": 337
+    },
+    "icons/settings.svg": {
+      "sha256": "5eea62b59176547a876c9e6cd0078b02a3b8a30755253481f454af26e33a4962",
+      "size_bytes": 2860
+    },
+    "icons/sparkle.svg": {
+      "sha256": "b48f415923539f26ab6c81ae2192b5c2aa08cc324478085452278739e7034cfd",
+      "size_bytes": 430
+    },
+    "icons/terminal.svg": {
+      "sha256": "af9a9b312d86a41256fdefdb3b3d5beb2e95ea9a63bb64948edfbd3fa968984e",
+      "size_bytes": 800
+    },
+    "icons/terminal_alt.svg": {
+      "sha256": "4b082d062ab8d3d17090d44d9b4bdf38f55b688e9e35a688b054de372e2adfe1",
+      "size_bytes": 981
+    },
+    "icons/threads_sidebar_left_open.svg": {
+      "sha256": "63f6cd378c26302dd0a64d02f54142c1bb471827dbe99c694212cde2f38e9126",
+      "size_bytes": 346
+    },
+    "icons/threads_sidebar_right_open.svg": {
+      "sha256": "ecfa1e63419abf5bd72aa69ec2cb9384630820d86adfa5dfe41ddb5862cbca19",
+      "size_bytes": 347
+    },
+    "icons/warning.svg": {
+      "sha256": "dbb893d572a06b4bfaad512afa4c9511b13342d53c148df825183eb9904855f1",
+      "size_bytes": 314
+    },
+    "icons/zed_agent.svg": {
+      "sha256": "7ccba97768621f15e304a7ef91471f207c484773e4d9968de1767b3febfb4685",
+      "size_bytes": 4483
+    }
+  },
+  "sounds": {
+    "sounds/agent_done.wav": {
+      "sha256": "b414f89874cf2761ce4f92835850806a266f72b11bc08b4b370e1da202dc7723",
+      "size_bytes": 459980
+    }
+  }
+}

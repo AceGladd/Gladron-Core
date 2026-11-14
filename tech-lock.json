@@ -3351,6 +3351,110 @@
       ],
       "decision": "sha=a1d282b36b6f3519aa1f3fc636f609c47dddb294",
       "adr": null
+    },
+    {
+      "id": "rustc",
+      "kind": "runtime",
+      "pinned": "1.95.0",
+      "pinned_released_at": "2026-10-01T00:00:00Z",
+      "latest_stable": "1.95.0",
+      "latest_released_at": "2026-10-01T00:00:00Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT OR Apache-2.0",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://www.rust-lang.org",
+          "retrieved_at": "2026-10-28T19:21:47Z",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "decision": "Pinned Rust toolchain for native Tauri desktop supervisor",
+      "adr": null
+    },
+    {
+      "id": "tauri",
+      "kind": "tool",
+      "pinned": "2.2.0",
+      "pinned_released_at": "2026-10-01T00:00:00Z",
+      "latest_stable": "2.2.0",
+      "latest_released_at": "2026-10-01T00:00:00Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "Apache-2.0 OR MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": true
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://tauri.app",
+          "retrieved_at": "2026-10-28T19:21:47Z",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "decision": "Pinned Tauri v2 desktop shell configuration",
+      "adr": null
+    },
+    {
+      "id": "serde",
+      "kind": "tool",
+      "pinned": "1.0.217",
+      "pinned_released_at": "2026-10-01T00:00:00Z",
+      "latest_stable": "1.0.217",
+      "latest_released_at": "2026-10-01T00:00:00Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT OR Apache-2.0",
+      "windows": {
+        "binary_artifact": false,
+        "native_build_required": true
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://crates.io/crates/serde",
+          "retrieved_at": "2026-10-28T19:21:47Z",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "decision": "Pinned serde crate for Rust launcher handshake",
+      "adr": null
+    },
+    {
+      "id": "serde-json",
+      "kind": "tool",
+      "pinned": "1.0.138",
+      "pinned_released_at": "2026-10-01T00:00:00Z",
+      "latest_stable": "1.0.138",
+      "latest_released_at": "2026-10-01T00:00:00Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT OR Apache-2.0",
+      "windows": {
+        "binary_artifact": false,
+        "native_build_required": true
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://crates.io/crates/serde_json",
+          "retrieved_at": "2026-10-28T19:21:47Z",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "decision": "Pinned serde_json crate for Rust launcher handshake",
+      "adr": null
     }
   ]
 }

@@ -214,6 +214,18 @@ async function setupM14(page: Page, options: M14Options = {}): Promise<M14Harnes
     const url = new URL(request.url());
     const pathname = url.pathname;
     const method = request.method();
+
+    if (
+      pathname === "/api/workers/catalog" ||
+      /^\/api\/workers\/[^/]+\/verify$/.test(pathname) ||
+      /^\/api\/projects\/[^/]+\/workers\/config$/.test(pathname) ||
+      pathname === "/api/logs/ui" ||
+      pathname === "/api/logs/flight" ||
+      pathname === "/api/logs/flight/report"
+    ) {
+      return route.fallback();
+    }
+
     const json = async (body: unknown, status = 200): Promise<void> => {
       await route.fulfill({
         status,
@@ -228,6 +240,21 @@ async function setupM14(page: Page, options: M14Options = {}): Promise<M14Harnes
         return {};
       }
     };
+
+    if (pathname === "/api/workers/probe" && method === "GET") {
+      return json({
+        claude: { ok: true, detail: "Detected on PATH", version: "1.0.24" },
+        opencode: { ok: false, detail: "Not found on PATH" },
+      });
+    }
+
+    if (pathname === "/api/workers/priority" && method === "GET") {
+      return json(["claude", "codex", "opencode"]);
+    }
+
+    if (pathname === "/api/workers/priority" && method === "PUT") {
+      return json({ ok: true });
+    }
 
     if (pathname === "/api/projects" && method === "GET") {
       return json(state.projects);
@@ -693,6 +720,83 @@ test.describe("M14 project-first experience", () => {
         fullPage: false,
       });
     }
+
+    expect(harness.errors).toEqual([]);
+  });
+
+  test("(h) Antigravity dark crimson theme, 1280x800 Emergency stop, centered Modal, CLI wizard & Flight Recorder", async ({
+    page,
+  }) => {
+    const projects: Project[] = [
+      {
+        id: "p1",
+        name: "Alpha Project",
+        repo_path: "C:/work/alpha",
+        base_branch: "main",
+        created_at: "2026-11-10T00:00:00.000Z",
+        onboarding_status: "ready",
+        is_existing_codebase: false,
+      },
+    ];
+    const harness = await setupM14(page, {
+      projects,
+      chats: { p1: [session("a1", "Alpha chat")] },
+      messages: { a1: [message("m1", "assistant", "M15 verification ready")] },
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/#token=bootstrap_token_123");
+    await expect(page.getByTestId("layout-workbench")).toBeVisible({ timeout: 10000 });
+
+    const bgColor = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--color-background").trim(),
+    );
+    expect(bgColor).toBe("#050507");
+
+    const viewport = page.viewportSize();
+    expect(viewport).not.toBeNull();
+    if (!viewport) {
+      throw new Error("Expected non-null viewport size");
+    }
+
+    const stopButton = page.getByRole("button", { name: "Emergency stop" });
+    await expect(stopButton).toBeVisible();
+    const stopBox = await stopButton.boundingBox();
+    expect(stopBox).not.toBeNull();
+    if (!stopBox) {
+      throw new Error("Expected Emergency stop bounding box");
+    }
+    expect(stopBox.x).toBeGreaterThanOrEqual(0);
+    expect(stopBox.x + stopBox.width).toBeLessThanOrEqual(viewport.width);
+
+    await page.getByTestId("telemetry-tab-flight").click();
+    await expect(page.getByTestId("flight-recorder-panel")).toBeVisible({ timeout: 5000 });
+    await page.screenshot({
+      path: path.join(SCREENS_DIR, "m15-flight-recorder.png"),
+      fullPage: false,
+    });
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible({ timeout: 5000 });
+    const modalBox = await dialog.boundingBox();
+    expect(modalBox).not.toBeNull();
+    if (!modalBox) {
+      throw new Error("Expected Settings modal bounding box");
+    }
+    expect(Math.abs(modalBox.x + modalBox.width / 2 - viewport.width / 2)).toBeLessThan(80);
+
+    await page.getByTestId("settings-nav-workers").click();
+    await expect(page.getByTestId("cli-tool-wizard")).toBeVisible({ timeout: 5000 });
+    await page.getByTestId("cli-tool-card-opencode").click();
+    await expect(page.getByTestId("cli-setup-steps")).toBeVisible({ timeout: 5000 });
+    expect(await page.locator('[data-testid^="cli-setup-step-"]').count()).toBe(5);
+    await expect(page.getByTestId("cli-tool-model-select")).toBeVisible();
+    await page.screenshot({
+      path: path.join(SCREENS_DIR, "m15-workers-cli.png"),
+      fullPage: false,
+      animations: "disabled",
+    });
 
     expect(harness.errors).toEqual([]);
   });

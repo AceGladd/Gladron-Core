@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from app.llm.registry import ModelRegistry
+    from app.llm.types import ModelInfo
 
 
 @pytest.fixture(autouse=True)
@@ -13,6 +18,37 @@ def _isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     data_dir = tmp_path / "gladron-data"
     data_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+
+
+@pytest.fixture(autouse=True)
+def _offline_model_registry_guard(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prevent unmocked OpenRouter catalog network sockets during offline test runs."""
+    if bool(request.config.getoption("--run-external", default=False)):
+        return
+
+    from app.llm.registry import ModelRegistry
+
+    original = ModelRegistry._fetch_openrouter_public
+
+    async def _guarded_fetch_openrouter_public(
+        self: ModelRegistry,
+        now: float,
+        fetched_at: dict[str, float],
+        *,
+        force: bool,
+    ) -> dict[str, list[ModelInfo]]:
+        if self._http_transport is None:
+            return {}
+        return await original(self, now, fetched_at, force=force)
+
+    monkeypatch.setattr(
+        ModelRegistry,
+        "_fetch_openrouter_public",
+        _guarded_fetch_openrouter_public,
+    )
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

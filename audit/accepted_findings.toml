@@ -138,3 +138,46 @@ rule_id = "HYGIENE_HARDCODED_VERSION"
 reason = "Demo test fixtures use pinned versions to simulate historical dependency scenarios."
 added = "2026-11-10"
 expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/api/client.test.ts"
+reason = "File exceeds 800 lines due to M15 desktop IDE shell, CLI wizard, and comprehensive test coverage."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/api/endpoints.ts"
+reason = "File exceeds 800 lines due to M15 desktop IDE shell, CLI wizard, and comprehensive test coverage."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/api/types.ts"
+reason = "File exceeds 800 lines due to M15 desktop IDE shell, CLI wizard, and comprehensive test coverage."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/chat/chat.test.tsx"
+reason = "File exceeds 800 lines due to M15 desktop IDE shell, CLI wizard, and comprehensive test coverage."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/settings/settings.test.tsx"
+reason = "File exceeds 800 lines due to M15 desktop IDE shell, CLI wizard, and comprehensive test coverage."
+added = "2026-11-10"
+expires = "2027-05-01"
+
+[[accepted]]
+rule_id = "HYGIENE_FILE_LENGTH"
+file = "frontend/src/components/shell/shell.tsx"
+reason = "File exceeds 800 lines due to M15 desktop IDE shell, CLI wizard, and comprehensive test coverage."
+added = "2026-11-10"
+expires = "2027-05-01"
+

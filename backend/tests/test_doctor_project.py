@@ -22,6 +22,7 @@ from app.doctor.checks_project import (
     check_brain_health,
     check_codemap_engine,
     check_codemap_freshness,
+    check_desktop_exe_bundle,
     check_gates_config,
     check_hooks_push_guard,
     check_hooks_signed,
@@ -805,3 +806,44 @@ def test_dependency_audit(tmp_path: Path) -> None:
         ),
     )
     assert check_self_dependency_audit(ctx_npm_missing, tool_deps_npm).status == CheckStatus.WARN
+
+
+def test_check_desktop_exe_bundle_missing_and_empty(tmp_path: Path) -> None:
+    """Warn with build fix action when GladronCore.exe or tauri.conf.json is missing or empty."""
+    res_missing = check_desktop_exe_bundle(tmp_path)
+    assert res_missing.id == "desktop.exe"
+    assert res_missing.group == "desktop"
+    assert res_missing.status == CheckStatus.WARN
+    assert res_missing.fix is not None
+    assert "scripts/build_exe.ps1" in (res_missing.fix.command or "")
+
+    conf_path = tmp_path / "src-tauri" / "tauri.conf.json"
+    conf_path.parent.mkdir(parents=True, exist_ok=True)
+    conf_path.write_text('{"productName":"GladronCore"}\n', encoding="utf-8")
+
+    exe_path = tmp_path / "GladronCore.exe"
+    exe_path.write_bytes(b"")
+    res_empty = check_desktop_exe_bundle(tmp_path)
+    assert res_empty.status == CheckStatus.WARN
+
+    exe_path.write_bytes(b"MZ")
+    conf_path.unlink()
+    res_no_conf = check_desktop_exe_bundle(tmp_path)
+    assert res_no_conf.status == CheckStatus.WARN
+
+
+def test_check_desktop_exe_bundle_present(tmp_path: Path) -> None:
+    """Return OK when non-empty GladronCore.exe and src-tauri/tauri.conf.json both exist."""
+    exe_path = tmp_path / "GladronCore.exe"
+    exe_path.write_bytes(b"MZ-test-binary")
+    conf_path = tmp_path / "src-tauri" / "tauri.conf.json"
+    conf_path.parent.mkdir(parents=True, exist_ok=True)
+    conf_path.write_text('{"productName":"GladronCore"}\n', encoding="utf-8")
+
+    res_ok = check_desktop_exe_bundle(tmp_path)
+    assert res_ok.id == "desktop.exe"
+    assert res_ok.group == "desktop"
+    assert res_ok.status == CheckStatus.OK
+    assert res_ok.cause == ""
+    assert res_ok.fix is None
+

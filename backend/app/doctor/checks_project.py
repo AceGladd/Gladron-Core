@@ -922,6 +922,33 @@ def check_gates_config(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
     )
 
 
+def check_desktop_exe_bundle(project_root: Path) -> CheckResult:
+    """Verify that the native GladronCore.exe bundle and Tauri config exist."""
+    exe_path = project_root / "GladronCore.exe"
+    conf_path = project_root / "src-tauri" / "tauri.conf.json"
+    if exe_path.is_file() and exe_path.stat().st_size > 0 and conf_path.is_file():
+        return CheckResult(
+            id="desktop.exe",
+            title="Native desktop executable bundle",
+            group="desktop",
+            status=CheckStatus.OK,
+            cause="",
+        )
+    return CheckResult(
+        id="desktop.exe",
+        title="Native desktop executable bundle",
+        group="desktop",
+        status=CheckStatus.WARN,
+        cause="GladronCore.exe or src-tauri/tauri.conf.json is missing",
+        fix=FixAction(
+            description="Build native GladronCore.exe desktop bundle",
+            command="powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_exe.ps1",
+            reversible=True,
+            apply=None,
+        ),
+    )
+
+
 def project_checks(deps: ProjectDeps) -> list[Check]:
     """Return all standard project diagnostic checks wired with dependencies."""
     return [

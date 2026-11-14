@@ -18,6 +18,7 @@ from app.llm.registry import (
     DEFAULT_OVERRIDES_PATH,
     KNOWN_TAGS,
     ModelRegistry,
+    _parse_openrouter_catalog_item,
     load_overrides,
     seed_metadata,
 )
@@ -207,6 +208,7 @@ async def test_no_key_status_for_missing_keys_and_offline_local(
     registry = ModelRegistry(
         cache_path=tmp_path / "cache.json",
         providers=providers,
+        http_transport=httpx.MockTransport(offline_handler),
     )
 
     statuses = await registry.refresh(force=True)
@@ -308,6 +310,17 @@ def test_cli_json_output_is_valid_and_deterministic(
 
     transport = httpx.MockTransport(offline_handler)
 
+    orig_registry_init = ModelRegistry.__init__
+
+    def offline_registry_init(
+        self: ModelRegistry, *args: Any, **kwargs: Any
+    ) -> None:
+        if kwargs.get("http_transport") is None:
+            kwargs["http_transport"] = transport
+        orig_registry_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelRegistry, "__init__", offline_registry_init)
+
     data_dir = tmp_path / "cli_data"
     rc1 = sync_mod.main(
         ["--json", "--data-dir", str(data_dir)],
@@ -348,3 +361,257 @@ def test_cli_json_output_is_valid_and_deterministic(
     )
     res = asyncio.run(sync_mod.sync_all_models(reg, provider="openai"))
     assert res["ok"] is True
+
+
+def test_registry_default_ttl_is_one_hour_and_frontier_gemini_models_seeded(
+    tmp_path: Path,
+) -> None:
+    """Default TTL is 3600s and models.toml seeds gemini-3.8-flash and gemini-argon."""
+    registry = ModelRegistry(cache_path=tmp_path / "cache.json", providers={})
+    assert registry.ttl_s == 3600.0
+
+    flash = registry.get("gemini", "gemini-3.8-flash")
+    assert flash is not None
+    assert flash.context_window == 1048576
+    assert flash.input_price_per_mtok == 0.15
+    assert flash.output_price_per_mtok == 0.60
+    assert {"coding", "cheap", "vision"}.issubset(set(flash.tags))
+
+    argon = registry.get("gemini", "gemini-argon")
+    assert argon is not None
+    assert argon.context_window == 1048576
+    assert argon.input_price_per_mtok == 1.25
+    assert argon.output_price_per_mtok == 5.00
+    assert {"coding", "reasoning", "vision"}.issubset(set(argon.tags))
+
+
+def test_parse_openrouter_catalog_item_mapping_and_pricing_edge_cases() -> None:
+    """_parse_openrouter_catalog_item maps providers, accepts 0, and skips negative/invalid."""
+    meta_item = _parse_openrouter_catalog_item(
+        {
+            "id": "meta-llama/llama-3.3-70b-instruct:free",
+            "context_length": 131072,
+            "pricing": {"prompt": "0", "completion": 0},
+        }
+    )
+    assert meta_item is not None
+    assert meta_item.provider == "meta"
+    assert meta_item.id == "meta-llama/llama-3.3-70b-instruct:free"
+    assert meta_item.input_price_per_mtok == 0.0
+    assert meta_item.output_price_per_mtok == 0.0
+    assert meta_item.context_window == 131072
+
+    other_item = _parse_openrouter_catalog_item(
+        {
+            "id": "cohere/command-a",
+            "context_length": 256000,
+            "pricing": {"prompt": "0.0000025", "completion": "0.00001"},
+        }
+    )
+    assert other_item is not None
+    assert other_item.provider == "openrouter"
+    assert other_item.id == "cohere/command-a"
+    assert other_item.input_price_per_mtok == 2.5
+    assert other_item.output_price_per_mtok == 10.0
+
+    # Negative and unparseable prices must be skipped
+    assert (
+        _parse_openrouter_catalog_item(
+            {
+                "id": "google/gemini-bad",
+                "pricing": {"prompt": "-1", "completion": "0.000001"},
+            }
+        )
+        is None
+    )
+    assert (
+        _parse_openrouter_catalog_item(
+            {
+                "id": "google/gemini-nan",
+                "pricing": {"prompt": "not-a-number", "completion": "0"},
+            }
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_keyless_openrouter_refresh_updates_live_pricing_and_respects_ttl(
+    tmp_path: Path,
+) -> None:
+    """Keyless OpenRouter GET updates live pricing, skips negative prices, accepts 0, and uses TTL."""
+    requests_seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(str(request.url))
+        assert "authorization" not in {k.lower() for k in request.headers}
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "google/gemini-3.8-flash",
+                        "context_length": 1048576,
+                        "pricing": {"prompt": "0.00000035", "completion": "0.00000105"},
+                    },
+                    {
+                        "id": "google/gemini-argon",
+                        "context_length": 1048576,
+                        "pricing": {"prompt": "0.0000015", "completion": "0.000006"},
+                    },
+                    {
+                        "id": "x-ai/grok-4",
+                        "context_length": 256000,
+                        "pricing": {"prompt": "0.000003", "completion": "0.000015"},
+                    },
+                    {
+                        "id": "mistralai/mistral-free-tier",
+                        "context_length": 32768,
+                        "pricing": {"prompt": "0", "completion": "0"},
+                    },
+                    {
+                        "id": "google/gemini-negative-price",
+                        "context_length": 100000,
+                        "pricing": {"prompt": "-1", "completion": "-1"},
+                    },
+                ]
+            },
+        )
+
+    now_ts = [1762800000.0]
+    registry = ModelRegistry(
+        cache_path=tmp_path / "openrouter_cache.json",
+        providers={},
+        clock=lambda: now_ts[0],
+        http_transport=httpx.MockTransport(handler),
+    )
+
+    statuses = await registry.refresh(force=True)
+    assert statuses["openrouter"] == "ok"
+    assert len(requests_seen) == 1
+
+    flash = registry.get("gemini", "gemini-3.8-flash")
+    assert flash is not None
+    assert flash.input_price_per_mtok == 0.35
+    assert flash.output_price_per_mtok == 1.05
+    assert "vision" in flash.tags
+
+    argon = registry.get("gemini", "gemini-argon")
+    assert argon is not None
+    assert argon.input_price_per_mtok == 1.5
+    assert argon.output_price_per_mtok == 6.0
+    assert "reasoning" in argon.tags
+
+    mistral_free = registry.get("mistral", "mistral-free-tier")
+    assert mistral_free is not None
+    assert mistral_free.input_price_per_mtok == 0.0
+    assert mistral_free.output_price_per_mtok == 0.0
+
+    assert registry.get("gemini", "gemini-negative-price") is None
+
+    # Within TTL (1800s < 3600s), force=False skips OpenRouter fetch
+    now_ts[0] += 1800.0
+    await registry.refresh(force=False)
+    assert len(requests_seen) == 1
+
+    # Past TTL (3601s >= 3600s), force=False triggers another fetch
+    now_ts[0] += 1801.0
+    await registry.refresh(force=False)
+    assert len(requests_seen) == 2
+
+
+@pytest.mark.asyncio
+async def test_openrouter_http_error_does_not_fail_provider_refresh(
+    tmp_path: Path,
+) -> None:
+    """OpenRouter network, HTTP 500, or invalid JSON failures are caught cleanly."""
+    mode = ["connect_error"]
+
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        if mode[0] == "connect_error":
+            raise httpx.ConnectError("unreachable", request=request)
+        if mode[0] == "http_500":
+            return httpx.Response(503, text="upstream down")
+        return httpx.Response(200, text="{not valid json")
+
+    fake_openai = FakeProvider(
+        "openai",
+        [ModelInfo(id="gpt-4o", provider="openai", context_window=128000)],
+    )
+    registry = ModelRegistry(
+        cache_path=tmp_path / "resilient_cache.json",
+        providers={"openai": fake_openai},
+        http_transport=httpx.MockTransport(failing_handler),
+    )
+    for current_mode in ("connect_error", "http_500", "bad_json"):
+        mode[0] = current_mode
+        statuses = await registry.refresh(force=True)
+        assert statuses["openai"] == "ok"
+        assert registry.get("openai", "gpt-4o") is not None
+
+
+@pytest.mark.asyncio
+async def test_openrouter_live_pricing_preserved_when_authenticated_provider_lists_models(
+    tmp_path: Path,
+) -> None:
+    """Authenticated provider list_models() without pricing retains live OpenRouter pricing."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "google/gemini-3.8-flash",
+                        "context_length": 1048576,
+                        "pricing": {"prompt": "0.0000004", "completion": "0.0000012"},
+                    }
+                ]
+            },
+        )
+
+    fake_gemini = FakeProvider(
+        "gemini",
+        [ModelInfo(id="gemini-3.8-flash", provider="gemini", context_window=1048576)],
+    )
+    registry = ModelRegistry(
+        cache_path=tmp_path / "merge_cache.json",
+        providers={"gemini": fake_gemini},
+        http_transport=httpx.MockTransport(handler),
+    )
+    statuses = await registry.refresh(force=True)
+    assert statuses["gemini"] == "ok"
+    flash = registry.get("gemini", "gemini-3.8-flash")
+    assert flash is not None
+    assert flash.input_price_per_mtok == 0.4
+    assert flash.output_price_per_mtok == 1.2
+
+
+def test_register_custom_model_persists_across_registry_instances(
+    tmp_path: Path,
+) -> None:
+    """register_custom_model persists atomically and survives reloading a fresh ModelRegistry."""
+    cache_path = tmp_path / "custom_cache.json"
+    registry1 = ModelRegistry(cache_path=cache_path, providers={})
+
+    custom = ModelInfo(
+        id="my-local-qwen-coder",
+        provider="custom_vllm",
+        context_window=65536,
+        input_price_per_mtok=0.0,
+        output_price_per_mtok=0.0,
+        tags=["local", "coding"],
+    )
+    returned = registry1.register_custom_model(custom)
+    assert returned == custom
+    assert registry1.get("custom_vllm", "my-local-qwen-coder") == custom
+
+    # Update the same (provider, id) in place
+    updated = custom.model_copy(update={"context_window": 131072})
+    registry1.register_custom_model(updated)
+
+    registry2 = ModelRegistry(cache_path=cache_path, providers={})
+    loaded = registry2.get("custom_vllm", "my-local-qwen-coder")
+    assert loaded == updated
+    assert loaded is not None
+    assert loaded.context_window == 131072

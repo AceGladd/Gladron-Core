@@ -6,10 +6,11 @@ import {
   planning as planningApi,
 } from "../../api/endpoints";
 import type { ChatMessage, ChatSession } from "../../api/types";
+import { clearRecentUiEvents, getRecentUiEvents } from "../../api/uiLogger";
 import { useChatsStore } from "../../store/chats";
 import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
-import { ChatPane } from "./ChatPane";
+import { ChatPane, playAgentDoneSound } from "./ChatPane";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { PlanReview } from "./PlanReview";
 
@@ -78,6 +79,7 @@ function mockConversations(): void {
 
 afterEach(() => {
   cleanup();
+  clearRecentUiEvents();
   vi.restoreAllMocks();
 });
 
@@ -154,6 +156,9 @@ describe("ChatPane (chat workspace, approval, and specification drawer)", () => 
 
   describe("Inception and Decompose Endpoints", () => {
     it("calls startInception with report spec when Start Inception is clicked", async () => {
+      const playSpy = vi
+        .spyOn(window.HTMLMediaElement.prototype, "play")
+        .mockResolvedValueOnce(undefined);
       const startSpy = vi
         .spyOn(usePlanningStore.getState(), "startInception")
         .mockResolvedValueOnce();
@@ -170,9 +175,13 @@ describe("ChatPane (chat workspace, approval, and specification drawer)", () => 
       });
 
       expect(screen.getByText(/Inception initiated for report spec/)).toBeInTheDocument();
+      expect(playSpy).toHaveBeenCalledTimes(1);
     });
 
     it("calls decompose when Decompose button is clicked", async () => {
+      const playSpy = vi
+        .spyOn(window.HTMLMediaElement.prototype, "play")
+        .mockResolvedValueOnce(undefined);
       const decomposeSpy = vi
         .spyOn(usePlanningStore.getState(), "decompose")
         .mockResolvedValueOnce();
@@ -188,10 +197,89 @@ describe("ChatPane (chat workspace, approval, and specification drawer)", () => 
       await waitFor(() => {
         expect(screen.getByText(/Decomposition executed/)).toBeInTheDocument();
       });
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("surfaces dismissible error alert and logs ui event when startInception rejects", async () => {
+      clearRecentUiEvents();
+      vi.spyOn(usePlanningStore.getState(), "startInception").mockRejectedValueOnce(
+        new Error("Backend validation failed"),
+      );
+
+      render(<ChatPane projectId="p1" />);
+
+      fireEvent.change(screen.getByLabelText("Report specification"), {
+        target: { value: "Invalid spec payload" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Start inception" }));
+
+      const alert = await screen.findByTestId("chat-action-error");
+      expect(alert).toHaveAttribute("role", "alert");
+      expect(alert).toHaveTextContent("Backend validation failed");
+      expect(
+        getRecentUiEvents().some(
+          (ev) =>
+            ev.category === "chat.error" &&
+            ev.level === "ERROR" &&
+            ev.component === "ChatPane" &&
+            ev.message === "Backend validation failed",
+        ),
+      ).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss chat error" }));
+      expect(screen.queryByTestId("chat-action-error")).not.toBeInTheDocument();
+    });
+
+    it("surfaces dismissible error alert when decompose rejects and retains banner if drawer closes", async () => {
+      clearRecentUiEvents();
+      vi.spyOn(usePlanningStore.getState(), "decompose").mockRejectedValueOnce(
+        new Error("Backend validation failed"),
+      );
+
+      render(<ChatPane projectId="p1" />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Decompose" }));
+
+      const alert = await screen.findByTestId("chat-action-error");
+      expect(alert).toHaveTextContent("Backend validation failed");
+
+      fireEvent.click(screen.getByRole("button", { name: /Specification & rules/ }));
+      expect(screen.queryByTestId("spec-drawer")).not.toBeInTheDocument();
+      expect(screen.getByTestId("chat-action-error")).toHaveTextContent("Backend validation failed");
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss chat error" }));
+      expect(screen.queryByTestId("chat-action-error")).not.toBeInTheDocument();
     });
   });
 
   describe("Correction to Proposal / Rule Flows", () => {
+    it("surfaces dismissible error alert when sending correction fails", async () => {
+      clearRecentUiEvents();
+      const rejectCorrection = vi.fn().mockRejectedValueOnce(new Error("Correction save rejected"));
+
+      render(<ChatPane projectId="p1" onSubmitCorrection={rejectCorrection} />);
+
+      fireEvent.change(screen.getByPlaceholderText(/Type a correction/), {
+        target: { value: "Check error banner on failure" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add correction" }));
+      fireEvent.click(screen.getByRole("button", { name: "Send as correction" }));
+
+      const alert = await screen.findByTestId("chat-action-error");
+      expect(alert).toHaveTextContent("Correction save rejected");
+      expect(
+        getRecentUiEvents().some(
+          (ev) =>
+            ev.category === "chat.error" &&
+            ev.level === "ERROR" &&
+            ev.message === "Correction save rejected",
+        ),
+      ).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss chat error" }));
+      expect(screen.queryByTestId("chat-action-error")).not.toBeInTheDocument();
+    });
+
     it("submits correction as proposal and shows Brain tab link", async () => {
       const submitCorrectionMock = vi.fn().mockResolvedValue({
         id: "prop-123",
@@ -327,6 +415,67 @@ describe("ChatPane (chat workspace, approval, and specification drawer)", () => 
       fireEvent.click(screen.getByRole("button", { name: "Add correction" }));
 
       expect(document.querySelector("img")).toBeNull();
+    });
+  });
+
+  describe("Audio cue playback", () => {
+    it("never throws when Audio is undefined", () => {
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Audio");
+      Object.defineProperty(globalThis, "Audio", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      try {
+        expect(() => playAgentDoneSound()).not.toThrow();
+      } finally {
+        if (descriptor) {
+          Object.defineProperty(globalThis, "Audio", descriptor);
+        }
+      }
+    });
+
+    it("logs WARN ui event when Audio.play rejects instead of throwing", async () => {
+      clearRecentUiEvents();
+      const playSpy = vi
+        .spyOn(window.HTMLMediaElement.prototype, "play")
+        .mockRejectedValueOnce(new Error("Autoplay blocked"));
+
+      expect(() => playAgentDoneSound()).not.toThrow();
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      await waitFor(() => {
+        expect(
+          getRecentUiEvents().some(
+            (ev) =>
+              ev.category === "audio.error" &&
+              ev.level === "WARN" &&
+              ev.component === "ChatPane" &&
+              ev.message === "Autoplay blocked",
+          ),
+        ).toBe(true);
+      });
+    });
+
+    it("logs WARN ui event when Audio.play throws synchronously", () => {
+      clearRecentUiEvents();
+      const playSpy = vi
+        .spyOn(window.HTMLMediaElement.prototype, "play")
+        .mockImplementationOnce(() => {
+          throw new Error("Sync audio failure");
+        });
+
+      expect(() => playAgentDoneSound()).not.toThrow();
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(
+        getRecentUiEvents().some(
+          (ev) =>
+            ev.category === "audio.error" &&
+            ev.level === "WARN" &&
+            ev.component === "ChatPane" &&
+            ev.message === "Sync audio failure",
+        ),
+      ).toBe(true);
     });
   });
 });
@@ -499,6 +648,61 @@ describe("ChatWorkspace", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Open Settings → Models" }));
     expect(onOpenSettings).toHaveBeenCalledWith("models");
+  });
+
+  it("logs chat.send, plays agent_done cue on send success, and logs chat.error on failure", async () => {
+    clearRecentUiEvents();
+    mockConversations();
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const sendSpy = vi
+      .spyOn(chatsApi, "send")
+      .mockResolvedValueOnce({
+        user_message: chatMessage("u2", "user", "deploy check"),
+        assistant_message: chatMessage("a2", "assistant", "all green"),
+        system_message: null,
+      })
+      .mockRejectedValueOnce(new Error("send gateway error"));
+
+    render(<ChatWorkspace projectId="p1" />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Alpha chat" })).toBeInTheDocument();
+    });
+
+    const composer = screen.getByLabelText("Message");
+    fireEvent.change(composer, { target: { value: "deploy check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      getRecentUiEvents().some(
+        (ev) =>
+          ev.category === "chat.send" &&
+          ev.level === "INFO" &&
+          ev.component === "ChatWorkspace",
+      ),
+    ).toBe(true);
+
+    clearRecentUiEvents();
+    fireEvent.change(composer, { target: { value: "failing prompt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("send gateway error");
+    });
+    expect(
+      getRecentUiEvents().some(
+        (ev) =>
+          ev.category === "chat.error" &&
+          ev.level === "ERROR" &&
+          ev.component === "ChatWorkspace" &&
+          ev.message === "send gateway error",
+      ),
+    ).toBe(true);
   });
 });
 

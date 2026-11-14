@@ -742,7 +742,7 @@ describe("ModelsPanel and project-scoped settings", () => {
       "120 in · 30 out · 4 calls · $0.12",
     );
     expect(screen.getByTestId("model-row-openai-large")).toHaveTextContent(
-      "$3/M in · $15/M out",
+      "$3.00 in · $15.00 out / 1M",
     );
     expect(screen.getByTestId("model-row-openai-mini")).toBeInTheDocument();
   });

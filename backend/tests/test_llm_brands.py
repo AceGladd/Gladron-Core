@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import tomllib
 from pathlib import Path
 
 import httpx
@@ -296,3 +299,106 @@ async def test_ollama_is_keyless_and_never_sends_authorization_header(
     assert len(captured_headers) == 2
     for headers in captured_headers:
         assert "authorization" not in {k.lower() for k in headers}
+
+
+def test_staged_zed_assets_manifest_integrity() -> None:
+    """Every staged Zed asset matches manifest SHA-256 and all models.toml brands map cleanly."""
+    repo_root = Path(__file__).resolve().parents[2]
+    zed_dir = repo_root / "frontend" / "public" / "assets" / "zed"
+    manifest_path = zed_dir / "manifest.json"
+    assert manifest_path.is_file()
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert set(manifest.keys()) == {"fonts", "icons", "sounds"}
+
+    expected_fonts = {
+        "fonts/IBMPlexSans-Regular.ttf",
+        "fonts/IBMPlexSans-Italic.ttf",
+        "fonts/IBMPlexSans-SemiBold.ttf",
+        "fonts/IBMPlexSans-SemiBoldItalic.ttf",
+        "fonts/Lilex-Regular.ttf",
+        "fonts/Lilex-Italic.ttf",
+        "fonts/Lilex-Bold.ttf",
+        "fonts/Lilex-BoldItalic.ttf",
+    }
+    assert expected_fonts == set(manifest["fonts"].keys())
+
+    assert "sounds/agent_done.wav" in manifest["sounds"]
+
+    expected_icons = {
+        "icons/ai.svg",
+        "icons/ai_anthropic.svg",
+        "icons/ai_claude.svg",
+        "icons/ai_deep_seek.svg",
+        "icons/ai_gemini.svg",
+        "icons/ai_google.svg",
+        "icons/ai_llama_cpp.svg",
+        "icons/ai_lm_studio.svg",
+        "icons/ai_mistral.svg",
+        "icons/ai_ollama.svg",
+        "icons/ai_open_ai.svg",
+        "icons/ai_open_code.svg",
+        "icons/ai_open_router.svg",
+        "icons/ai_vercel.svg",
+        "icons/ai_x_ai.svg",
+        "icons/ai_zed.svg",
+        "icons/zed_agent.svg",
+        "icons/terminal.svg",
+        "icons/terminal_alt.svg",
+        "icons/settings.svg",
+        "icons/sparkle.svg",
+        "icons/check.svg",
+        "icons/warning.svg",
+        "icons/close.svg",
+        "icons/maximize.svg",
+        "icons/minimize.svg",
+        "icons/threads_sidebar_left_open.svg",
+        "icons/threads_sidebar_right_open.svg",
+        "icons/rotate_cw.svg",
+        "icons/copy.svg",
+        "icons/play_outlined.svg",
+        "icons/lock.svg",
+        "icons/git_branch.svg",
+    }
+    assert expected_icons.issubset(set(manifest["icons"].keys()))
+
+    for category in ("fonts", "sounds", "icons"):
+        entries = manifest[category]
+        assert isinstance(entries, dict) and entries
+        for rel_path, meta in entries.items():
+            asset_file = zed_dir / rel_path
+            assert asset_file.is_file(), f"Missing staged asset: {asset_file}"
+            raw = asset_file.read_bytes()
+            assert len(raw) > 0, f"Empty staged asset: {asset_file}"
+            actual_sha = hashlib.sha256(raw).hexdigest()
+            assert actual_sha == meta["sha256"], f"SHA-256 mismatch for {rel_path}"
+            if "size_bytes" in meta:
+                assert len(raw) == meta["size_bytes"]
+
+    provider_to_icon: dict[str, str] = {
+        "anthropic": "ai_anthropic.svg",
+        "gemini": "ai_gemini.svg",
+        "openai": "ai_open_ai.svg",
+        "deepseek": "ai_deep_seek.svg",
+        "xai": "ai_x_ai.svg",
+        "mistral": "ai_mistral.svg",
+        "ollama": "ai_ollama.svg",
+        "openrouter": "ai_open_router.svg",
+        "qwen": "ai.svg",
+        "groq": "ai.svg",
+    }
+
+    models_toml = repo_root / "backend" / "app" / "llm" / "models.toml"
+    catalog_data = tomllib.loads(models_toml.read_text(encoding="utf-8"))
+    toml_providers = {
+        str(entry["provider"])
+        for entry in catalog_data.get("model", [])
+        if isinstance(entry, dict) and "provider" in entry
+    }
+    assert toml_providers
+
+    for provider in toml_providers | {brand.id for brand in PROVIDER_BRANDS}:
+        assert provider in provider_to_icon, f"No icon mapping for provider: {provider}"
+        manifest_key = f"icons/{provider_to_icon[provider]}"
+        assert manifest_key in manifest["icons"]
+        assert (zed_dir / manifest_key).is_file()

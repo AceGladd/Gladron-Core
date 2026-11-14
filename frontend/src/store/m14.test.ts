@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -15,6 +17,8 @@ import type {
   FolderInspection,
   SendMessageResponse,
 } from "../api/types";
+import { clearRecentUiEvents, getRecentUiEvents } from "../api/uiLogger";
+import { ModelsPanel } from "../components/settings/ModelsPanel";
 import { useChatsStore } from "./chats";
 import { ANALYSIS_POLL_INTERVAL_MS, useProjectsStore } from "./projects";
 import { useSettingsStore } from "./settings";
@@ -121,6 +125,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  clearRecentUiEvents();
   useProjectsStore.getState().stopAnalysisPolling();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -471,6 +477,98 @@ describe("Per-project stores (M14)", () => {
         chats: useChatsStore.getState(),
       });
       expect(allState).not.toContain(secret);
+    });
+  });
+
+  describe("ModelsPanel M15 BrandIcon, live pricing & sync", () => {
+    it("renders BrandIcon, live $/1M pricing, hourly auto-sync badge and calls syncModels", async () => {
+      clearRecentUiEvents();
+      useSettingsStore.setState({
+        catalog: {
+          brands: [
+            {
+              id: "anthropic",
+              label: "Anthropic",
+              keyless: false,
+              local: false,
+              key_set: true,
+              models: 1,
+              status: "ok",
+              fetched_at: "2026-11-14T18:00:00Z",
+            },
+            {
+              id: "openai",
+              label: "OpenAI",
+              keyless: false,
+              local: false,
+              key_set: true,
+              models: 1,
+              status: "ok",
+              fetched_at: "2026-11-14T18:00:00Z",
+            },
+          ],
+          models: [
+            {
+              id: "claude-sonnet-4-5",
+              provider: "anthropic",
+              context_window: 200000,
+              input_price_per_mtok: 3,
+              output_price_per_mtok: 15,
+              tags: ["coding"],
+            },
+            {
+              id: "gpt-5",
+              provider: "openai",
+              context_window: 128000,
+              input_price_per_mtok: 2.5,
+              output_price_per_mtok: 10,
+              tags: ["coding"],
+            },
+          ],
+        },
+        models: ["claude-sonnet-4-5", "gpt-5"],
+        routesByProject: { p1: {} },
+      });
+
+      vi.spyOn(useSettingsStore.getState(), "loadCatalog").mockResolvedValue();
+      vi.spyOn(useSettingsStore.getState(), "loadUsage").mockResolvedValue();
+      const syncSpy = vi
+        .spyOn(useSettingsStore.getState(), "syncModels")
+        .mockResolvedValue();
+
+      render(createElement(ModelsPanel, { projectId: "p1" }));
+
+      expect(screen.getByTestId("models-hourly-sync-badge")).toHaveTextContent(
+        "Live · Hourly Auto-Sync",
+      );
+
+      const anthropicBrandRow = screen.getByTestId("brand-row-anthropic");
+      expect(
+        within(anthropicBrandRow).getByTestId("brand-icon-anthropic"),
+      ).toBeInTheDocument();
+
+      const claudeModelRow = screen.getByTestId("model-row-claude-sonnet-4-5");
+      expect(
+        within(claudeModelRow).getByTestId("brand-icon-anthropic"),
+      ).toBeInTheDocument();
+      expect(claudeModelRow).toHaveTextContent("$3.00 in · $15.00 out / 1M");
+
+      fireEvent.click(screen.getByTestId("brand-row-openai"));
+      const openaiModelRow = screen.getByTestId("model-row-gpt-5");
+      expect(
+        within(openaiModelRow).getByTestId("brand-icon-openai"),
+      ).toBeInTheDocument();
+      expect(openaiModelRow).toHaveTextContent("$2.50 in · $10.00 out / 1M");
+
+      fireEvent.click(screen.getByRole("button", { name: "Sync models" }));
+      await waitFor(() => {
+        expect(syncSpy).toHaveBeenCalledTimes(1);
+      });
+
+      const syncLog = getRecentUiEvents().find(
+        (ev) => ev.category === "settings.models" && ev.component === "ModelsPanel",
+      );
+      expect(syncLog).toBeDefined();
     });
   });
 });

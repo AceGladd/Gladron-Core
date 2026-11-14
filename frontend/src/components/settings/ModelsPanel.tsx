@@ -6,7 +6,9 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 
 import type { CatalogModel, ProviderBrand, RouteEntry } from "../../api/types";
+import { logUiEvent } from "../../api/uiLogger";
 import { useSettingsStore } from "../../store/settings";
+import { BrandIcon } from "../ui/BrandIcon";
 import { Badge, Button, Card } from "../ui/primitives";
 
 export const PURPOSE_KEYS = [
@@ -244,18 +246,41 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
               : " · no daily budget"}
           </div>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={syncing}
-          disabled={syncing}
-          onClick={() => {
-            setSyncing(true);
-            void syncModels().finally(() => setSyncing(false));
-          }}
-        >
-          Sync models
-        </Button>
+        <div className="flex items-center gap-2">
+          <span data-testid="models-hourly-sync-badge">
+            <Badge tone="info">Live · Hourly Auto-Sync</Badge>
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={syncing}
+            disabled={syncing}
+            onClick={() => {
+              setSyncing(true);
+              logUiEvent({
+                category: "settings.models",
+                level: "INFO",
+                component: "ModelsPanel",
+                message: "Triggered live model catalog sync",
+                detail: { project_id: projectId, active_brand: activeBrandId },
+              });
+              void syncModels()
+                .catch((err: unknown) => {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  logUiEvent({
+                    category: "settings.models",
+                    level: "ERROR",
+                    component: "ModelsPanel",
+                    message: `Model catalog sync failed: ${msg}`,
+                    detail: { project_id: projectId, error: msg },
+                  });
+                })
+                .finally(() => setSyncing(false));
+            }}
+          >
+            Sync models
+          </Button>
+        </div>
       </div>
 
       <div className="flex min-h-[320px] gap-3">
@@ -284,7 +309,10 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                 }`}
               >
                 <span className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium">{brand.label}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <BrandIcon brand={brand.id} size={14} />
+                    <span className="truncate font-medium">{brand.label}</span>
+                  </span>
                   <span className="shrink-0 text-[10px]">{brand.models}</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-[10px]">
@@ -354,7 +382,10 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                     className="rounded border border-border bg-raised p-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-xs text-foreground">{model.id}</span>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <BrandIcon brand={model.provider} size={14} />
+                        <span className="truncate font-mono text-xs text-foreground">{model.id}</span>
+                      </span>
                       <span className="flex gap-1">
                         <Button
                           size="sm"
@@ -391,11 +422,8 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                         </Badge>
                       ))}
                       <span>context {model.context_window ?? "unknown"}</span>
-                      <span>
-                        {model.input_price_per_mtok !== null &&
-                        model.output_price_per_mtok !== null
-                          ? `$${model.input_price_per_mtok}/M in · $${model.output_price_per_mtok}/M out`
-                          : "price unknown"}
+                      <span data-testid={`model-price-${model.id}`} className="font-mono text-foreground">
+                        {`$${(model.input_price_per_mtok ?? 0).toFixed(2)} in · $${(model.output_price_per_mtok ?? 0).toFixed(2)} out / 1M`}
                       </span>
                     </div>
                     <div className="mt-1 text-[10px] text-foreground" data-testid={`model-usage-${model.id}`}>

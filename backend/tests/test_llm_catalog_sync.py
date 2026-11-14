@@ -490,6 +490,16 @@ async def test_keyless_openrouter_refresh_updates_live_pricing_and_respects_ttl(
     assert statuses["openrouter"] == "ok"
     assert len(requests_seen) == 1
 
+    # Explicit provider="openrouter" refresh respects TTL and avoids KeyError even with providers={}
+    ttl_statuses = await registry.refresh(provider="openrouter", force=False)
+    assert ttl_statuses["openrouter"] == "cached"
+    assert len(requests_seen) == 1
+
+    # Forced provider="openrouter" refresh succeeds cleanly with providers={}
+    forced_or = await registry.refresh(provider="openrouter", force=True)
+    assert forced_or["openrouter"] == "ok"
+    assert len(requests_seen) == 2
+
     flash = registry.get("gemini", "gemini-3.8-flash")
     assert flash is not None
     assert flash.input_price_per_mtok == 0.35
@@ -512,12 +522,29 @@ async def test_keyless_openrouter_refresh_updates_live_pricing_and_respects_ttl(
     # Within TTL (1800s < 3600s), force=False skips OpenRouter fetch
     now_ts[0] += 1800.0
     await registry.refresh(force=False)
-    assert len(requests_seen) == 1
+    assert len(requests_seen) == 2
 
     # Past TTL (3601s >= 3600s), force=False triggers another fetch
     now_ts[0] += 1801.0
     await registry.refresh(force=False)
-    assert len(requests_seen) == 2
+    assert len(requests_seen) == 3
+
+    # Keyless OpenRouter ProviderClient keeps "ok" when public catalog succeeds
+    registry_with_or = ModelRegistry(
+        cache_path=tmp_path / "openrouter_keyless_provider.json",
+        providers={
+            "openrouter": FakeProvider(
+                "openrouter",
+                [],
+                keyless=False,
+                key_getter=lambda: None,
+            )
+        },
+        clock=lambda: now_ts[0],
+        http_transport=httpx.MockTransport(handler),
+    )
+    keyless_or_statuses = await registry_with_or.refresh(force=True)
+    assert keyless_or_statuses["openrouter"] == "ok"
 
 
 @pytest.mark.asyncio

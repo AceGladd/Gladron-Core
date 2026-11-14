@@ -623,6 +623,13 @@ class ModelRegistry:
         for prov_name in target_providers:
             client = self.providers.get(prov_name)
             if client is None:
+                if prov_name == "openrouter":
+                    if "openrouter" in statuses:
+                        continue
+                    last_or = pre_fetched_at.get(_OPENROUTER_PUBLIC_CACHE_KEY)
+                    if not force and last_or is not None and (now - last_or) < self.ttl_s:
+                        statuses["openrouter"] = "cached"
+                        continue
                 statuses[prov_name] = "error: KeyError"
                 continue
 
@@ -634,6 +641,8 @@ class ModelRegistry:
             keyless = getattr(client, "keyless", False)
             key_getter = getattr(client, "key_getter", None)
             if not keyless and callable(key_getter) and key_getter() is None:
+                if prov_name == "openrouter" and statuses.get("openrouter") == "ok":
+                    continue
                 statuses[prov_name] = "no_key"
                 continue
 

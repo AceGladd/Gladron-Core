@@ -6,6 +6,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
 
 import { control as controlApi } from "./api/endpoints";
+import { logUiEvent } from "./api/uiLogger";
 import { ChatPane } from "./components/chat/ChatPane";
 import { PlanReview } from "./components/chat/PlanReview";
 import { InceptionWizard } from "./components/inception/InceptionWizard";
@@ -83,6 +84,9 @@ export function App(): ReactElement {
   const byProject = useRunStore((s) => s.byProject);
 
   const [activeView, setActiveView] = useState<ActivityView>("chat");
+  const [chatSubTab, setChatSubTab] = useState<"conversation" | "plan" | "inception">(
+    "conversation",
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<ShellSettingsTab>("providers");
@@ -95,8 +99,40 @@ export function App(): ReactElement {
   const runState = activeRun?.runState ?? "IDLE";
 
   const openSettings = (tab?: ShellSettingsTab): void => {
-    setSettingsTab(tab ?? "providers");
+    const resolvedTab = tab ?? "providers";
+    setSettingsTab(resolvedTab);
     setSettingsOpen(true);
+    logUiEvent({
+      category: "app.settings",
+      level: "INFO",
+      component: "App",
+      message: `Opened settings modal (${resolvedTab})`,
+      detail: { tab: resolvedTab, project_id: activeProjectId },
+    });
+  };
+
+  const closeSettings = (): void => {
+    setSettingsOpen(false);
+    logUiEvent({
+      category: "app.settings",
+      level: "INFO",
+      component: "App",
+      message: `Closed settings modal (${settingsTab})`,
+      detail: { tab: settingsTab, project_id: activeProjectId },
+    });
+  };
+
+  const handleSelectChatSubTab = (
+    subTab: "conversation" | "plan" | "inception",
+  ): void => {
+    setChatSubTab(subTab);
+    logUiEvent({
+      category: "app.subtab",
+      level: "INFO",
+      component: "App",
+      message: `Switched chat workspace sub-tab to ${subTab}`,
+      detail: { subtab: subTab, project_id: activeProjectId },
+    });
   };
 
   const handleSelectView = (view: ActivityView): void => {
@@ -343,6 +379,7 @@ export function App(): ReactElement {
         if (pid) {
           void useChatsStore.getState().create(pid);
           setActiveView("chat");
+          setChatSubTab("conversation");
         }
       },
       keywords: ["chat", "new", "conversation"],
@@ -435,15 +472,60 @@ export function App(): ReactElement {
           <div className="h-full">
             {contentView === "chat" && (
               <ErrorBoundary>
-                <div className="space-y-6 p-4">
+                <div className="flex h-full min-h-0 flex-col gap-3 p-3">
                   <h2 className="sr-only">Chat Screen</h2>
-                  <ChatPane
-                    projectId={activeProjectId}
-                    onNavigateTab={(tab) => setActiveView(tab as ActivityView)}
-                    onOpenSettings={openSettings}
-                  />
-                  <PlanReview projectId={activeProjectId} />
-                  <InceptionWizard projectId={activeProjectId} />
+                  <div
+                    role="tablist"
+                    aria-label="Conversation workspace views"
+                    data-testid="chat-workspace-subtabs"
+                    className="flex shrink-0 items-center gap-1.5 border-b border-border pb-2"
+                  >
+                    {(
+                      [
+                        { id: "conversation", label: "Conversation" },
+                        { id: "plan", label: "Plan Review" },
+                        { id: "inception", label: "Project Inception" },
+                      ] as const
+                    ).map((sub) => {
+                      const active = chatSubTab === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`subtab-${sub.id}`}
+                          onClick={() => handleSelectChatSubTab(sub.id)}
+                          className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                            active
+                              ? "border border-primary/50 bg-primary/15 text-foreground shadow-[0_0_8px_var(--accent-glow)]"
+                              : "border border-transparent text-muted hover:bg-raised hover:text-foreground"
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {chatSubTab === "conversation" && (
+                    <ChatPane
+                      projectId={activeProjectId}
+                      onNavigateTab={(tab) => setActiveView(tab as ActivityView)}
+                      onOpenSettings={openSettings}
+                      className="flex-1 min-h-0"
+                    />
+                  )}
+                  {chatSubTab === "plan" && (
+                    <div className="flex-1 min-h-0 overflow-y-auto">
+                      <PlanReview projectId={activeProjectId} />
+                    </div>
+                  )}
+                  {chatSubTab === "inception" && (
+                    <div className="flex-1 min-h-0 overflow-y-auto">
+                      <InceptionWizard projectId={activeProjectId} />
+                    </div>
+                  )}
                 </div>
               </ErrorBoundary>
             )}
@@ -564,7 +646,7 @@ export function App(): ReactElement {
       <SettingsModal
         key={settingsTab}
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         projectId={activeProjectId ?? undefined}
         defaultTab={settingsTab}
       />

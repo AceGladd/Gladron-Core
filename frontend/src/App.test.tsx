@@ -6,6 +6,7 @@ import {
   projects as projectsApi,
   vault as vaultApi,
 } from "./api/endpoints";
+import { clearRecentUiEvents, getRecentUiEvents } from "./api/uiLogger";
 import { App } from "./App";
 import { useChatsStore } from "./store/chats";
 import { useProjectsStore } from "./store/projects";
@@ -153,5 +154,57 @@ describe("App project-first assembly", () => {
       fireEvent.change(input, { target: { value: command } });
       expect(screen.getByRole("option", { name: new RegExp(command) })).toBeInTheDocument();
     }
+  });
+
+  it("switches Conversation, Plan Review, and Project Inception sub-tabs without stacking all three", async () => {
+    clearRecentUiEvents();
+    useProjectsStore.setState({ projects: [PROJECT], activeProjectId: "p1" });
+    vi.spyOn(projectsApi, "list").mockResolvedValue([PROJECT]);
+
+    render(<App />);
+    await screen.findByText("Chat Screen");
+
+    const subtabs = screen.getByTestId("chat-workspace-subtabs");
+    expect(subtabs).toBeInTheDocument();
+
+    const conversationTab = screen.getByTestId("subtab-conversation");
+    const planTab = screen.getByTestId("subtab-plan");
+    const inceptionTab = screen.getByTestId("subtab-inception");
+
+    expect(conversationTab).toHaveAttribute("aria-selected", "true");
+    expect(planTab).toHaveAttribute("aria-selected", "false");
+    expect(inceptionTab).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("chat-workspace")).toBeInTheDocument();
+    expect(screen.queryByText("Proposed Architecture Plan")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: "Inception process steps" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(planTab);
+    expect(planTab).toHaveAttribute("aria-selected", "true");
+    expect(conversationTab).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByText("Proposed Architecture Plan")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-workspace")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: "Inception process steps" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(inceptionTab);
+    expect(inceptionTab).toHaveAttribute("aria-selected", "true");
+    expect(planTab).toHaveAttribute("aria-selected", "false");
+    expect(
+      screen.getByRole("navigation", { name: "Inception process steps" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-workspace")).not.toBeInTheDocument();
+    expect(screen.queryByText("Proposed Architecture Plan")).not.toBeInTheDocument();
+
+    fireEvent.click(conversationTab);
+    expect(screen.getByTestId("chat-workspace")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: "Inception process steps" }),
+    ).not.toBeInTheDocument();
+
+    const subtabLogs = getRecentUiEvents().filter((ev) => ev.category === "app.subtab");
+    expect(subtabLogs).toHaveLength(3);
   });
 });

@@ -5,6 +5,7 @@
 
 import { useState, type ChangeEvent, type FormEvent, type ReactElement } from "react";
 
+import { logUiEvent } from "../../api/uiLogger";
 import { useMemoryStore } from "../../store/memory";
 import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
@@ -12,6 +13,26 @@ import { ProjectHub } from "../project/ProjectHub";
 import { AnalysisApproval } from "../project/AnalysisApproval";
 import { Badge, Button, SafeMarkdown } from "../ui/primitives";
 import { ChatWorkspace } from "./ChatWorkspace";
+
+export function playAgentDoneSound(): void {
+  if (typeof Audio === "undefined") {
+    return;
+  }
+  const logAudioError = (err: unknown): void => {
+    logUiEvent({
+      category: "audio.error",
+      level: "WARN",
+      component: "ChatPane",
+      message: err instanceof Error ? err.message : "Audio playback blocked",
+    });
+  };
+  try {
+    const audio = new Audio("/assets/zed/sounds/agent_done.wav");
+    void Promise.resolve(audio.play()).catch(logAudioError);
+  } catch (err: unknown) {
+    logAudioError(err);
+  }
+}
 
 export interface ChatMessage {
   id: string;
@@ -22,6 +43,17 @@ export interface ChatMessage {
     id: string;
     kind: "proposal" | "rule";
     title: string;
+  };
+}
+
+function createFallbackFeedbackRef(
+  text: string,
+  asRule: boolean,
+): NonNullable<ChatMessage["createdRef"]> {
+  return {
+    id: `${asRule ? "rule" : "prop"}-${Date.now().toString(36)}`,
+    kind: asRule ? "rule" : "proposal",
+    title: text.slice(0, 30),
   };
 }
 
@@ -58,6 +90,7 @@ export function ChatPane({
   const [reportText, setReportText] = useState("");
   const [correctionInput, setCorrectionInput] = useState("");
   const [fileError, setFileError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
 
@@ -104,8 +137,26 @@ export function ChatPane({
     reader.readAsText(file);
   };
 
+  const reportActionError = (err: unknown): void => {
+    const msg = err instanceof Error ? err.message : "Action failed";
+    setActionError(msg);
+    logUiEvent({
+      category: "chat.error",
+      level: "ERROR",
+      component: "ChatPane",
+      message: msg,
+    });
+  };
+
   const handleStartInception = async (): Promise<void> => {
     if (!reportText.trim()) return;
+    setActionError(null);
+    logUiEvent({
+      category: "chat.inception",
+      level: "INFO",
+      component: "ChatPane",
+      message: "Starting project inception",
+    });
     setIsSubmitting(true);
     try {
       await startInception(targetProjectId, { spec: reportText });
@@ -118,12 +169,22 @@ export function ChatPane({
           ts: new Date().toISOString(),
         },
       ]);
+      playAgentDoneSound();
+    } catch (err: unknown) {
+      reportActionError(err);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDecompose = async (): Promise<void> => {
+    setActionError(null);
+    logUiEvent({
+      category: "chat.decompose",
+      level: "INFO",
+      component: "ChatPane",
+      message: "Decomposing project specification",
+    });
     setIsSubmitting(true);
     try {
       await decompose(targetProjectId);
@@ -136,6 +197,9 @@ export function ChatPane({
           ts: new Date().toISOString(),
         },
       ]);
+      playAgentDoneSound();
+    } catch (err: unknown) {
+      reportActionError(err);
     } finally {
       setIsSubmitting(false);
     }
@@ -153,69 +217,114 @@ export function ChatPane({
     };
     setMessages((prev) => [...prev, newMsg]);
     setCorrectionInput("");
+    logUiEvent({
+      category: "chat.feedback.add",
+      level: "INFO",
+      component: "ChatPane",
+      message: "Recorded local feedback note",
+    });
   };
 
-  const handleSendAsCorrection = async (msgId: string, text: string): Promise<void> => {
+  const handlePersistFeedback = async (
+    msgId: string,
+    text: string,
+    asRule: boolean,
+  ): Promise<void> => {
+    setActionError(null);
+    logUiEvent({
+      category: asRule ? "chat.rule" : "chat.correction",
+      level: "INFO",
+      component: "ChatPane",
+      message: asRule ? "Saving feedback as rule" : "Submitting feedback as correction",
+    });
     setIsSubmitting(true);
     try {
       let created: { id: string; kind: "proposal" | "rule"; title: string };
       if (onSubmitCorrection) {
-        created = await onSubmitCorrection(text, false);
+        created = await onSubmitCorrection(text, asRule);
       } else {
-        try {
-          const fn = memory.submitCorrection as unknown as (arg1: unknown, arg2: unknown) => Promise<unknown>;
-          await fn(text, false);
-        } catch {
-          // fallback
-        }
-        created = {
-          id: `prop-${Date.now().toString(36)}`,
-          kind: "proposal",
-          title: text.slice(0, 30),
-        };
-      }
-
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msgId ? { ...m, createdRef: created } : m)),
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSaveAsRule = async (msgId: string, text: string): Promise<void> => {
-    setIsSubmitting(true);
-    try {
-      let created: { id: string; kind: "proposal" | "rule"; title: string };
-      if (onSubmitCorrection) {
-        created = await onSubmitCorrection(text, true);
-      } else {
-        if (targetProjectId) {
+        if (asRule && targetProjectId) {
           try {
             await memory.saveRule(targetProjectId, { text, scope: "core" });
-          } catch {
-            // fallback
+          } catch (err: unknown) {
+            logUiEvent({
+              category: "chat.fallback",
+              level: "WARN",
+              component: "ChatPane",
+              message: err instanceof Error ? err.message : "Rule fallback skipped",
+            });
           }
         }
         try {
-          const fn = memory.submitCorrection as unknown as (arg1: unknown, arg2: unknown) => Promise<unknown>;
-          await fn(text, true);
-        } catch {
-          // fallback
+          const fn = memory.submitCorrection as unknown as (
+            arg1: unknown,
+            arg2: unknown,
+          ) => Promise<unknown>;
+          await fn(text, asRule);
+        } catch (err: unknown) {
+          logUiEvent({
+            category: "chat.fallback",
+            level: "WARN",
+            component: "ChatPane",
+            message: err instanceof Error ? err.message : "Correction fallback skipped",
+          });
         }
-        created = {
-          id: `rule-${Date.now().toString(36)}`,
-          kind: "rule",
-          title: text.slice(0, 30),
-        };
+        created = createFallbackFeedbackRef(text, asRule);
       }
 
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, createdRef: created } : m)),
       );
+    } catch (err: unknown) {
+      reportActionError(err);
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSendAsCorrection = async (msgId: string, text: string): Promise<void> => {
+    await handlePersistFeedback(msgId, text, false);
+  };
+
+  const handleSaveAsRule = async (msgId: string, text: string): Promise<void> => {
+    await handlePersistFeedback(msgId, text, true);
+  };
+
+  const handleToggleDrawer = (): void => {
+    setDrawerOpen((previous) => {
+      const next = !previous;
+      logUiEvent({
+        category: "chat.drawer",
+        level: "INFO",
+        component: "ChatPane",
+        message: next ? "Opened specification drawer" : "Closed specification drawer",
+      });
+      return next;
+    });
+  };
+
+  const renderActionErrorBanner = (): ReactElement | null => {
+    if (!actionError) {
+      return null;
+    }
+    return (
+      <div
+        role="alert"
+        data-testid="chat-action-error"
+        className="flex items-center justify-between gap-2 rounded border border-danger bg-danger/10 px-3 py-2 text-xs text-danger"
+      >
+        <span className="min-w-0 flex-1 break-words">{actionError}</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="Dismiss chat error"
+          onClick={() => setActionError(null)}
+          className="shrink-0 text-danger hover:bg-danger/10"
+        >
+          Dismiss
+        </Button>
+      </div>
+    );
   };
 
   return (
@@ -228,13 +337,14 @@ export function ChatPane({
             size="sm"
             variant="ghost"
             aria-expanded={drawerOpen}
-            onClick={() => setDrawerOpen((previous) => !previous)}
+            onClick={handleToggleDrawer}
           >
             Specification &amp; rules
           </Button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-2">
+          {!drawerOpen && renderActionErrorBanner()}
           {showApproval && (
             <AnalysisApproval
               projectId={targetProjectId}
@@ -255,6 +365,7 @@ export function ChatPane({
           aria-label="Specification and rules"
           className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-card p-3"
         >
+          {renderActionErrorBanner()}
           <div className="rounded-lg border border-border bg-raised p-3 space-y-3">
             <div className="flex items-center justify-between">
               <label

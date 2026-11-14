@@ -14,11 +14,13 @@ import {
 } from "react";
 
 import type { ChatMessage } from "../../api/types";
+import { logUiEvent } from "../../api/uiLogger";
 import { useChatsStore } from "../../store/chats";
 import { useVirtualList } from "../telemetry/useVirtualList";
 import { SafeMarkdown } from "../SafeMarkdown";
 import { Badge, Button } from "../ui/primitives";
 import { Modal } from "../ui/primitives2";
+import { playAgentDoneSound } from "./ChatPane";
 
 export const MAX_MESSAGE_CHARS = 32_000;
 export const VIRTUALIZE_AFTER = 80;
@@ -182,11 +184,25 @@ export function ChatWorkspace({
     if (!text) return;
     setSendError(null);
     stickToBottomRef.current = true;
+    logUiEvent({
+      category: "chat.send",
+      level: "INFO",
+      component: "ChatWorkspace",
+      message: "Sending chat message",
+    });
     try {
       await send(projectId, activeId, text);
       setDraft("");
+      playAgentDoneSound();
     } catch (err: unknown) {
-      setSendError(err instanceof Error ? err.message : "Failed to send message");
+      const msg = err instanceof Error ? err.message : "Failed to send message";
+      setSendError(msg);
+      logUiEvent({
+        category: "chat.error",
+        level: "ERROR",
+        component: "ChatWorkspace",
+        message: msg,
+      });
     }
   };
 

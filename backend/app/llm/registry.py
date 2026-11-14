@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import time
 import tomllib
 import uuid
@@ -11,8 +13,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+import httpx
+
 from app.core.errors import ValidationFailure
 from app.llm.types import LLMAuthError, ModelInfo, ProviderClient
+
+logger = logging.getLogger(__name__)
 
 KNOWN_TAGS: Final[frozenset[str]] = frozenset({
     "reasoning",
@@ -24,6 +30,30 @@ KNOWN_TAGS: Final[frozenset[str]] = frozenset({
 })
 
 DEFAULT_OVERRIDES_PATH: Final[Path] = Path(__file__).resolve().parent / "models.toml"
+DEFAULT_OPENROUTER_CATALOG_URL: Final[str] = "https://openrouter.ai/api/v1/models"
+DEFAULT_TTL_S: Final[float] = 3600.0
+_OPENROUTER_PUBLIC_CACHE_KEY: Final[str] = "_openrouter_public"
+
+_OPENROUTER_PREFIX_MAP: Final[dict[str, str]] = {
+    "google": "gemini",
+    "x-ai": "xai",
+    "meta-llama": "meta",
+    "mistralai": "mistral",
+    "anthropic": "anthropic",
+    "openai": "openai",
+    "deepseek": "deepseek",
+    "qwen": "qwen",
+    "groq": "groq",
+}
+_OPENROUTER_SLUG_PROVIDERS: Final[frozenset[str]] = frozenset({
+    "gemini",
+    "anthropic",
+    "openai",
+    "deepseek",
+    "xai",
+    "mistral",
+    "qwen",
+})
 
 _SEED_META_STORE: dict[Path, dict[tuple[str, str], dict[str, str | None]]] = {}
 
@@ -178,6 +208,111 @@ def _is_no_key_error(exc: Exception, client: ProviderClient) -> bool:
     )
 
 
+def _parse_per_token_price(raw: object) -> float | None:
+    """Convert USD-per-token price into USD-per-million-tokens (or None if negative/invalid)."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+    elif isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        try:
+            val = float(stripped)
+        except ValueError:
+            return None
+    else:
+        return None
+
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    return round(val * 1_000_000.0, 4)
+
+
+def _infer_openrouter_tags(slug: str) -> list[str]:
+    """Infer KNOWN_TAGS entries from an OpenRouter model slug."""
+    lower = slug.lower()
+    tags: list[str] = ["coding"]
+    if any(kw in lower for kw in ("o3", "o4", "opus", "argon", "reason")):
+        tags.append("reasoning")
+    if any(kw in lower for kw in ("flash", "mini", "haiku")):
+        tags.append("cheap")
+    return [t for t in tags if t in KNOWN_TAGS]
+
+
+def _parse_openrouter_catalog_item(raw: Mapping[str, object]) -> ModelInfo | None:
+    """Parse one item from OpenRouter's /api/v1/models catalog into a ModelInfo."""
+    raw_id = raw.get("id")
+    if not isinstance(raw_id, str):
+        return None
+    clean_id = raw_id.strip()
+    if "/" not in clean_id:
+        return None
+
+    prefix, slug = clean_id.split("/", 1)
+    prefix_clean = prefix.strip().lower()
+    slug_clean = slug.strip()
+    if not prefix_clean or not slug_clean:
+        return None
+
+    pricing_raw = raw.get("pricing")
+    if not isinstance(pricing_raw, Mapping):
+        return None
+
+    input_price = _parse_per_token_price(pricing_raw.get("prompt"))
+    output_price = _parse_per_token_price(pricing_raw.get("completion"))
+    if input_price is None or output_price is None:
+        return None
+
+    provider = _OPENROUTER_PREFIX_MAP.get(prefix_clean, "openrouter")
+    model_id = slug_clean if provider in _OPENROUTER_SLUG_PROVIDERS else clean_id
+
+    cw_raw = raw.get("context_length")
+    context_window = (
+        cw_raw
+        if isinstance(cw_raw, int) and not isinstance(cw_raw, bool) and cw_raw > 0
+        else None
+    )
+
+    return ModelInfo(
+        id=model_id,
+        provider=provider,
+        context_window=context_window,
+        input_price_per_mtok=input_price,
+        output_price_per_mtok=output_price,
+        tags=_infer_openrouter_tags(slug_clean),
+    )
+
+
+def _merge_live_model_info(existing: ModelInfo, incoming: ModelInfo) -> ModelInfo:
+    """Merge live OpenRouter pricing/context metadata onto an existing ModelInfo."""
+    merged_tags = list(existing.tags)
+    for tag in incoming.tags:
+        if tag not in merged_tags:
+            merged_tags.append(tag)
+    return ModelInfo(
+        id=incoming.id,
+        provider=incoming.provider,
+        context_window=(
+            incoming.context_window
+            if incoming.context_window is not None
+            else existing.context_window
+        ),
+        input_price_per_mtok=(
+            incoming.input_price_per_mtok
+            if incoming.input_price_per_mtok is not None
+            else existing.input_price_per_mtok
+        ),
+        output_price_per_mtok=(
+            incoming.output_price_per_mtok
+            if incoming.output_price_per_mtok is not None
+            else existing.output_price_per_mtok
+        ),
+        tags=merged_tags,
+    )
+
+
 class ModelRegistry:
     """Discovers, caches, and indexes supported LLM models with pricing and tags.
 
@@ -192,8 +327,10 @@ class ModelRegistry:
         cache_path: Path,
         providers: Mapping[str, ProviderClient],
         overrides_path: Path | None = None,
-        ttl_s: float = 86400.0,
+        ttl_s: float = DEFAULT_TTL_S,
         clock: Callable[[], float] = time.time,
+        openrouter_catalog_url: str = DEFAULT_OPENROUTER_CATALOG_URL,
+        http_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.cache_path = cache_path
         self.providers = dict(providers)
@@ -202,6 +339,8 @@ class ModelRegistry:
         )
         self.ttl_s = ttl_s
         self.clock = clock
+        self.openrouter_catalog_url = openrouter_catalog_url
+        self._http_transport = http_transport
 
         self._memo_key: tuple[int | None, int | None] | None = None
         self._memo_models: list[ModelInfo] | None = None
@@ -385,21 +524,101 @@ class ModelRegistry:
         self._ensure_merged()
         return dict(self._memo_seed_meta)
 
+    async def _fetch_openrouter_public(
+        self,
+        now: float,
+        fetched_at: dict[str, float],
+        *,
+        force: bool,
+    ) -> dict[str, list[ModelInfo]]:
+        """Fetch keyless OpenRouter catalog and return parsed models grouped by provider."""
+        last_public = fetched_at.get(_OPENROUTER_PUBLIC_CACHE_KEY)
+        if not force and last_public is not None and (now - last_public) < self.ttl_s:
+            return {}
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=10.0,
+                transport=self._http_transport,
+            ) as http_client:
+                resp = await http_client.get(self.openrouter_catalog_url)
+            if resp.status_code != 200:
+                return {}
+            body = resp.json()
+        except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
+            logger.debug("OpenRouter catalog fetch failed: %s", exc.__class__.__name__)
+            return {}
+
+        if not isinstance(body, Mapping):
+            return {}
+        data_raw = body.get("data")
+        if not isinstance(data_raw, list):
+            return {}
+
+        parsed_by_provider: dict[str, list[ModelInfo]] = {}
+        for item in data_raw:
+            if not isinstance(item, Mapping):
+                continue
+            parsed = _parse_openrouter_catalog_item(item)
+            if parsed is None:
+                continue
+            parsed_by_provider.setdefault(parsed.provider, []).append(parsed)
+        return parsed_by_provider
+
+    def _should_fetch_openrouter_public(self, provider: str | None) -> bool:
+        """Return True when keyless OpenRouter public catalog fetch should run."""
+        if provider == "openrouter":
+            return True
+        if provider is not None:
+            return False
+        return (
+            not self.providers
+            or "openrouter" in self.providers
+            or self._http_transport is not None
+            or self.openrouter_catalog_url != DEFAULT_OPENROUTER_CATALOG_URL
+        )
+
     async def refresh(
         self, provider: str | None = None, *, force: bool = False
     ) -> dict[str, str]:
-        """Query providers for model catalogs and update the on-disk cache."""
+        """Query providers and OpenRouter public catalog, then update the on-disk cache."""
         fetched_at, persisted_statuses, cached_models = self._load_cache_full()
+        pre_fetched_at = dict(fetched_at)
 
         models_by_provider: dict[str, list[ModelInfo]] = {}
         for m in cached_models:
             models_by_provider.setdefault(m.provider, []).append(m)
 
+        statuses: dict[str, str] = {}
+        now = self.clock()
+        openrouter_enriched: dict[tuple[str, str], ModelInfo] = {}
+
+        if self._should_fetch_openrouter_public(provider):
+            or_by_provider = await self._fetch_openrouter_public(
+                now, fetched_at, force=force
+            )
+            if or_by_provider:
+                fetched_at[_OPENROUTER_PUBLIC_CACHE_KEY] = now
+                fetched_at["openrouter"] = now
+                statuses["openrouter"] = "ok"
+                for prov_key, or_models in or_by_provider.items():
+                    fetched_at[prov_key] = now
+                    existing_map: dict[str, ModelInfo] = {
+                        m.id: m for m in models_by_provider.get(prov_key, [])
+                    }
+                    for parsed in or_models:
+                        openrouter_enriched[(parsed.provider, parsed.id)] = parsed
+                        if parsed.id in existing_map:
+                            existing_map[parsed.id] = _merge_live_model_info(
+                                existing_map[parsed.id], parsed
+                            )
+                        else:
+                            existing_map[parsed.id] = parsed
+                    models_by_provider[prov_key] = list(existing_map.values())
+
         target_providers = (
             [provider] if provider is not None else list(self.providers.keys())
         )
-        statuses: dict[str, str] = {}
-        now = self.clock()
 
         for prov_name in target_providers:
             client = self.providers.get(prov_name)
@@ -407,7 +626,7 @@ class ModelRegistry:
                 statuses[prov_name] = "error: KeyError"
                 continue
 
-            last_fetched = fetched_at.get(prov_name)
+            last_fetched = pre_fetched_at.get(prov_name)
             if not force and last_fetched is not None and (now - last_fetched) < self.ttl_s:
                 statuses[prov_name] = "cached"
                 continue
@@ -420,7 +639,14 @@ class ModelRegistry:
 
             try:
                 fetched_models = await client.list_models()
-                models_by_provider[prov_name] = fetched_models
+                merged_fetched: list[ModelInfo] = []
+                for fm in fetched_models:
+                    enriched = openrouter_enriched.get((fm.provider, fm.id))
+                    if enriched is not None:
+                        merged_fetched.append(_merge_live_model_info(enriched, fm))
+                    else:
+                        merged_fetched.append(fm)
+                models_by_provider[prov_name] = merged_fetched
                 fetched_at[prov_name] = now
                 statuses[prov_name] = "ok"
             except Exception as exc:
@@ -446,6 +672,17 @@ class ModelRegistry:
         self._memo_statuses = all_statuses
         self._write_cache_atomic(fetched_at, final_models, statuses=all_statuses)
         return statuses
+
+    def register_custom_model(self, info: ModelInfo) -> ModelInfo:
+        """Add or replace a custom model entry in the on-disk cache and return it."""
+        fetched_at, statuses, cached_models = self._load_cache_full()
+        updated: list[ModelInfo] = [
+            m for m in cached_models if (m.provider, m.id) != (info.provider, info.id)
+        ]
+        updated.append(info)
+        self._write_cache_atomic(fetched_at, updated, statuses=statuses)
+        self._invalidate_memo()
+        return info
 
     def catalog_status(self) -> dict[str, dict[str, object]]:
         """Return per-brand catalog status including model count, fetched_at, status, and live flag."""

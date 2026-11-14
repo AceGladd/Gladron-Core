@@ -124,6 +124,26 @@ tags = ["cheap", "vision"]
 source = "https://ai.google.dev/gemini-api/docs/pricing"
 verified_at = "2026-11-10"
 
+[[model]]
+provider = "gemini"
+id = "gemini-3.8-flash"
+context_window = 1048576
+input_price_per_mtok = 0.15
+output_price_per_mtok = 0.60
+tags = ["coding", "cheap", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/models"
+verified_at = "2026-11-10"
+
+[[model]]
+provider = "gemini"
+id = "gemini-argon"
+context_window = 1048576
+input_price_per_mtok = 1.25
+output_price_per_mtok = 5.00
+tags = ["coding", "reasoning", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/models"
+verified_at = "2026-11-10"
+
 # ---------------------------------------------------------------------------
 # 4. DeepSeek (deepseek)
 # ---------------------------------------------------------------------------

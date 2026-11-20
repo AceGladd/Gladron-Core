@@ -46,12 +46,12 @@ from app.db.session import make_engine, make_session_factory, sqlite_url
 
 
 def test_run_migrations_creates_tables_and_sets_revision(tmp_path: Path) -> None:
-    """run_migrations creates all 19 tables + alembic_version, sets revision 0002, and is idempotent."""
+    """run_migrations creates all 19 tables + alembic_version, sets revision 0003, and is idempotent."""
     db_path = tmp_path / "m.db"
     assert current_revision(db_path) is None
 
     run_migrations(db_path)
-    assert current_revision(db_path) == "0002"
+    assert current_revision(db_path) == "0003"
 
     engine = make_engine(db_path)
     try:
@@ -66,7 +66,7 @@ def test_run_migrations_creates_tables_and_sets_revision(tmp_path: Path) -> None
 
     # Running migrations again is a no-op
     run_migrations(db_path)
-    assert current_revision(db_path) == "0002"
+    assert current_revision(db_path) == "0003"
 
 
 def test_no_drift_between_migrated_db_and_metadata(tmp_path: Path) -> None:
@@ -88,7 +88,7 @@ def test_downgrade_to_base_leaves_only_alembic_version(tmp_path: Path) -> None:
     """command.downgrade to 'base' removes all application tables leaving only alembic_version."""
     db_path = tmp_path / "downgrade.db"
     run_migrations(db_path)
-    assert current_revision(db_path) == "0002"
+    assert current_revision(db_path) == "0003"
 
     cfg = alembic_config(sqlite_url(db_path))
     command.downgrade(cfg, "base")
@@ -110,7 +110,7 @@ def test_migration_with_percent_in_path(tmp_path: Path) -> None:
     db_path = percent_dir / "mig.db"
 
     run_migrations(db_path)
-    assert current_revision(db_path) == "0002"
+    assert current_revision(db_path) == "0003"
 
 
 def test_migrated_database_accepts_inserts_and_enforces_check_constraints(tmp_path: Path) -> None:

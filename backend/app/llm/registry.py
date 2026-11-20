@@ -116,6 +116,12 @@ def _parse_overrides_file(
             out_p = entry.get("output_price_per_mtok")
             output_price = float(out_p) if isinstance(out_p, (int, float)) else None
 
+            cr_p = entry.get("cache_read_price_per_mtok")
+            cache_read_price = float(cr_p) if isinstance(cr_p, (int, float)) else None
+
+            cw_p = entry.get("cache_write_price_per_mtok")
+            cache_write_price = float(cw_p) if isinstance(cw_p, (int, float)) else None
+
             src_raw = entry.get("source")
             if src_raw is not None and not isinstance(src_raw, str):
                 raise ValidationFailure(
@@ -141,6 +147,8 @@ def _parse_overrides_file(
                     context_window=context_window,
                     input_price_per_mtok=input_price,
                     output_price_per_mtok=output_price,
+                    cache_read_price_per_mtok=cache_read_price,
+                    cache_write_price_per_mtok=cache_write_price,
                     tags=tags,
                 )
             )
@@ -309,6 +317,16 @@ def _merge_live_model_info(existing: ModelInfo, incoming: ModelInfo) -> ModelInf
             if incoming.output_price_per_mtok is not None
             else existing.output_price_per_mtok
         ),
+        cache_read_price_per_mtok=(
+            incoming.cache_read_price_per_mtok
+            if incoming.cache_read_price_per_mtok is not None
+            else existing.cache_read_price_per_mtok
+        ),
+        cache_write_price_per_mtok=(
+            incoming.cache_write_price_per_mtok
+            if incoming.cache_write_price_per_mtok is not None
+            else existing.cache_write_price_per_mtok
+        ),
         tags=merged_tags,
     )
 
@@ -460,6 +478,16 @@ class ModelRegistry:
                     if base_m.output_price_per_mtok is not None
                     else ov.output_price_per_mtok
                 )
+                new_cache_read_price = (
+                    base_m.cache_read_price_per_mtok
+                    if base_m.cache_read_price_per_mtok is not None
+                    else ov.cache_read_price_per_mtok
+                )
+                new_cache_write_price = (
+                    base_m.cache_write_price_per_mtok
+                    if base_m.cache_write_price_per_mtok is not None
+                    else ov.cache_write_price_per_mtok
+                )
                 combined_tags: list[str] = list(base_m.tags)
                 for t in ov.tags:
                     if t not in combined_tags:
@@ -471,6 +499,8 @@ class ModelRegistry:
                     context_window=new_cw,
                     input_price_per_mtok=new_in_price,
                     output_price_per_mtok=new_out_price,
+                    cache_read_price_per_mtok=new_cache_read_price,
+                    cache_write_price_per_mtok=new_cache_write_price,
                     tags=combined_tags,
                 )
             else:
@@ -646,6 +676,11 @@ class ModelRegistry:
                 statuses[prov_name] = "no_key"
                 continue
 
+            is_avail_fn = getattr(client, "is_available", None)
+            if callable(is_avail_fn) and not is_avail_fn():
+                statuses[prov_name] = "no_key"
+                continue
+
             try:
                 fetched_models = await client.list_models()
                 merged_fetched: list[ModelInfo] = []
@@ -758,6 +793,15 @@ class ModelRegistry:
         if m is None:
             return None, None
         return m.input_price_per_mtok, m.output_price_per_mtok
+
+    def cache_prices_for(
+        self, provider: str, model_id: str
+    ) -> tuple[float | None, float | None]:
+        """Return (cache_read_price_per_mtok, cache_write_price_per_mtok) for a model."""
+        m = self.get(provider, model_id)
+        if m is None:
+            return None, None
+        return m.cache_read_price_per_mtok, m.cache_write_price_per_mtok
 
     def age_s(self, provider: str) -> float | None:
         """Return seconds since the provider catalog was last fetched, or None if never fetched."""

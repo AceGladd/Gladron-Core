@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final, Literal, Protocol
 
 from pydantic import Field, field_validator
@@ -18,6 +19,7 @@ class LLMMessage(FrozenModel):
 
     role: Role
     content: str = Field(min_length=1)
+    cache_control: Literal["ephemeral"] | None = None
 
     @field_validator("content")
     @classmethod
@@ -61,6 +63,8 @@ class ModelInfo(FrozenModel):
     context_window: int | None = None
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
+    cache_read_price_per_mtok: float | None = None
+    cache_write_price_per_mtok: float | None = None
     tags: list[str] = Field(default_factory=list)
 
 
@@ -73,13 +77,32 @@ class CompletionRequest(FrozenModel):
     max_tokens: int = Field(default=1000, ge=1, le=200000)
     json_schema: dict[str, object] | None = None
     timeout_s: float = Field(default=60.0, gt=0.0)
+    cwd: Path | None = None
+    execution_mode: Literal["plan", "accept-edits"] = "plan"
+    cache_key: str | None = None
+    gemini_cached_content: str | None = None
 
 
 class Usage(FrozenModel):
-    """Input and output token accounting for a completion invocation."""
+    """Cache-aware input and output token accounting for a completion invocation."""
 
     tokens_in: int = 0
+    tokens_cache_read: int = 0
+    tokens_cache_write: int = 0
     tokens_out: int = 0
+
+    @property
+    def total_tokens_in(self) -> int:
+        """Total input tokens across uncached, cache-read, and cache-write buckets."""
+        return self.tokens_in + self.tokens_cache_read + self.tokens_cache_write
+
+    @property
+    def cache_hit_ratio(self) -> float:
+        """Fraction of input tokens served from provider prompt cache."""
+        total = self.total_tokens_in
+        if total <= 0:
+            return 0.0
+        return self.tokens_cache_read / total
 
 
 class CompletionResponse(FrozenModel):
@@ -92,6 +115,7 @@ class CompletionResponse(FrozenModel):
     finish_reason: str | None = None
     raw_id: str | None = None
     used_fallback: bool = False
+    cache_savings_usd: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -174,3 +198,31 @@ class ProviderClient(Protocol):
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
         """Execute a completion request against this provider."""
         ...
+
+
+_FAMILY_PREFIX_MAP: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
+    (("claude",), "anthropic"),
+    (("gemini",), "gemini"),
+    (("gpt", "o1", "o3", "o4"), "openai"),
+    (("deepseek",), "deepseek"),
+    (("qwen",), "qwen"),
+    (("mistral", "codestral"), "mistral"),
+    (("llama",), "meta"),
+    (("grok",), "xai"),
+)
+
+
+def infer_model_family(provider_name: str, model_id: str) -> str:
+    """Resolve canonical model family for cross-family red-team checks."""
+    prov = provider_name.strip().lower()
+    if not prov or prov.endswith("_cli") or prov in {"openrouter", "together", "groq", "ollama"}:
+        clean = model_id.strip().lower()
+        if "/" in clean:
+            clean = clean.rsplit("/", 1)[-1].strip()
+        if ":" in clean:
+            clean = clean.split(":", 1)[-1].strip()
+        for prefixes, family in _FAMILY_PREFIX_MAP:
+            if clean.startswith(prefixes):
+                return family
+        return clean.split("-", 1)[0] or prov or "unknown"
+    return prov

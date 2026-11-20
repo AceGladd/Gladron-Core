@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Final
 
 import httpx
@@ -28,6 +28,52 @@ BLOCKED_FINISH_REASONS: Final[frozenset[str]] = frozenset({
     "PROHIBITED_CONTENT",
     "SPII",
 })
+
+_NON_TEXT_MODEL_MARKERS: Final[tuple[str, ...]] = (
+    "tts",
+    "image",
+    "transcribe",
+    "robotics",
+    "computer-use",
+    "lyria",
+    "deep-research",
+    "embedding",
+    "imagen",
+    "veo",
+    "banana",
+)
+
+
+def _select_live_fallback_models(
+    models: list[ModelInfo],
+    *,
+    excluded_id: str,
+    limit: int = 3,
+) -> list[str]:
+    """Rank active text-generation fallback candidates discovered from live list_models()."""
+    candidates: list[tuple[int, str]] = []
+    for info in models:
+        mid = info.id.strip()
+        if not mid or mid == excluded_id:
+            continue
+        lower = mid.lower()
+        if any(marker in lower for marker in _NON_TEXT_MODEL_MARKERS):
+            continue
+        # Prefer flash/latest text models for fast, low-cost fallback pings.
+        priority = 0 if ("flash" in lower and "latest" in lower) else (
+            1 if "flash" in lower else (2 if "latest" in lower else 3)
+        )
+        candidates.append((priority, mid))
+    candidates.sort(key=lambda item: item[0])
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for _, mid in candidates:
+        if mid not in seen:
+            seen.add(mid)
+            ordered.append(mid)
+        if len(ordered) >= limit:
+            break
+    return ordered
 
 
 class GeminiProvider(ProviderClient):
@@ -131,16 +177,56 @@ class GeminiProvider(ProviderClient):
             "contents": contents,
             "generationConfig": generation_config,
         }
-        if system_instruction is not None:
+        cached_content = (
+            request.gemini_cached_content.strip()
+            if request.gemini_cached_content and request.gemini_cached_content.strip()
+            else None
+        )
+        if cached_content is not None:
+            payload["cachedContent"] = cached_content
+        elif system_instruction is not None:
             payload["systemInstruction"] = system_instruction
 
-        path = f"/models/{request.model}:generateContent"
-        res = await self._http.request_json(
-            "POST",
-            path,
-            json_body=payload,
-            timeout_s=request.timeout_s,
-        )
+        effective_model = request.model
+        path = f"/models/{effective_model}:generateContent"
+        try:
+            res = await self._http.request_json(
+                "POST",
+                path,
+                json_body=payload,
+                timeout_s=request.timeout_s,
+            )
+        except LLMBadRequest as exc:
+            err_lower = (exc.message or str(exc)).lower()
+            if "no longer available" not in err_lower:
+                raise
+            try:
+                discovered = await self.list_models()
+            except Exception:
+                raise exc from None
+            fallback_ids = _select_live_fallback_models(
+                discovered,
+                excluded_id=request.model,
+            )
+            fallback_res: Mapping[str, object] | None = None
+            last_exc: LLMBadRequest = exc
+            for fallback_model in fallback_ids:
+                try:
+                    fallback_res = await self._http.request_json(
+                        "POST",
+                        f"/models/{fallback_model}:generateContent",
+                        json_body=payload,
+                        timeout_s=request.timeout_s,
+                    )
+                    effective_model = fallback_model
+                    break
+                except LLMBadRequest as fb_exc:
+                    last_exc = fb_exc
+                    if "no longer available" not in (fb_exc.message or str(fb_exc)).lower():
+                        raise
+            if fallback_res is None:
+                raise last_exc from exc
+            res = fallback_res
 
         # 6. Parse candidates and response content
         candidates = res.get("candidates")
@@ -180,15 +266,23 @@ class GeminiProvider(ProviderClient):
         if not combined_text.strip():
             raise LLMBadRequest(f"blocked or empty completion: {finish_str}")
 
-        # 7. Token accounting
+        # 7. Token accounting (separate cached vs uncached prompt tokens)
         usage_dict = res.get("usageMetadata")
         tokens_in = 0
+        tokens_cache_read = 0
         tokens_out = 0
         if isinstance(usage_dict, dict):
-            tokens_in = int(usage_dict.get("promptTokenCount") or 0)
-            tokens_out = int(usage_dict.get("candidatesTokenCount") or 0)
+            cached = max(0, int(usage_dict.get("cachedContentTokenCount") or 0))
+            prompt_total = max(0, int(usage_dict.get("promptTokenCount") or 0))
+            tokens_in = max(0, prompt_total - cached)
+            tokens_cache_read = cached
+            tokens_out = max(0, int(usage_dict.get("candidatesTokenCount") or 0))
 
-        usage = Usage(tokens_in=tokens_in, tokens_out=tokens_out)
+        usage = Usage(
+            tokens_in=tokens_in,
+            tokens_cache_read=tokens_cache_read,
+            tokens_out=tokens_out,
+        )
 
         return CompletionResponse(
             text=combined_text,

@@ -267,12 +267,25 @@ class OpenAICompatProvider(ProviderClient):
 
         usage_dict = res.get("usage")
         tokens_in = 0
+        tokens_cache_read = 0
         tokens_out = 0
         if isinstance(usage_dict, dict):
-            tokens_in = int(usage_dict.get("prompt_tokens") or 0)
-            tokens_out = int(usage_dict.get("completion_tokens") or 0)
+            prompt_total = max(0, int(usage_dict.get("prompt_tokens") or 0))
+            cached = 0
+            details = usage_dict.get("prompt_tokens_details")
+            if isinstance(details, dict) and details.get("cached_tokens") is not None:
+                cached = max(0, int(details.get("cached_tokens") or 0))
+            elif usage_dict.get("cached_tokens") is not None:
+                cached = max(0, int(usage_dict.get("cached_tokens") or 0))
+            tokens_cache_read = min(prompt_total, cached)
+            tokens_in = max(0, prompt_total - tokens_cache_read)
+            tokens_out = max(0, int(usage_dict.get("completion_tokens") or 0))
 
-        usage = Usage(tokens_in=tokens_in, tokens_out=tokens_out)
+        usage = Usage(
+            tokens_in=tokens_in,
+            tokens_cache_read=tokens_cache_read,
+            tokens_out=tokens_out,
+        )
 
         model_returned = res.get("model")
         model_str = str(model_returned) if model_returned is not None else request.model

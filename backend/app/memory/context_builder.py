@@ -2,27 +2,41 @@
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final, Protocol
+from typing import Final, Literal, Protocol
+
+from pydantic import Field, model_validator
 
 from app.core.errors import GladronError, ValidationFailure
 from app.core.ids import sha256_hex
-from app.core.types import Section
+from app.core.types import FrozenModel, Section
+from app.llm.types import LLMMessage
 
 __all__ = [
     "PRIORITY",
     "SECTION_ORDER",
     "SECTION_TITLES",
     "TRUNCATION_MARKER",
+    "ZONE_A_SECTION_ORDER",
+    "BatchCompactionPolicy",
     "BuiltContext",
+    "CacheStablePrompt",
+    "CompactionState",
     "ContextBuilder",
     "ContextRequest",
     "ContextSectionProvider",
+    "HistoryTurn",
     "SectionReport",
+    "assert_no_volatile_tokens",
+    "compile_cache_stable_prompt",
+    "compile_zone_a",
     "estimate_tokens",
     "fence_untrusted",
+    "render_canonical_mapping",
+    "sanitize_volatile_zone_a",
 ]
 
 PRIORITY: Final[Mapping[str, int]] = {
@@ -303,3 +317,293 @@ class ContextBuilder:
             over_budget=over_budget,
             failed_providers=tuple(failed_providers),
         )
+
+
+# ---------------------------------------------------------------------------
+# Byte-Deterministic 3-Zone Context Compiler & Batch Compaction (V5 Phase 2)
+# ---------------------------------------------------------------------------
+
+ZONE_A_SECTION_ORDER: Final[tuple[str, ...]] = (
+    "INVARIANTS",
+    "ACTIVE_RULES",
+    "ADR_CONSTRAINTS",
+    "TECH_LOCK",
+    "CODE_MAP",
+    "REPO_MAP",
+)
+
+_VOLATILE_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    (
+        "iso_timestamp",
+        re.compile(
+            r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
+        ),
+    ),
+    (
+        "uuid",
+        re.compile(
+            r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+        ),
+    ),
+    (
+        "attempt_counter",
+        re.compile(r"(?i)\battempt\s*(?:#|:|=|number\s*)\s*\d+\b"),
+    ),
+)
+
+_FENCED_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+_CHECKPOINT_HEADER: Final[str] = "[Compacted conversation checkpoint]"
+
+
+def assert_no_volatile_tokens(zone_a: str) -> None:
+    """Reject wall-clock timestamps, random UUIDs, or attempt counters inside Zone A."""
+    for label, pattern in _VOLATILE_PATTERNS:
+        match = pattern.search(zone_a)
+        if match is not None:
+            raise ValidationFailure(
+                f"Volatile token ({label}) forbidden in Zone A prefix: {match.group(0)!r}"
+            )
+
+
+def sanitize_volatile_zone_a(text: str) -> str:
+    """Replace volatile tokens inside externally sourced text with deterministic placeholders."""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    for label, pattern in _VOLATILE_PATTERNS:
+        cleaned = pattern.sub(f"<redacted-{label}>", cleaned)
+    return cleaned
+
+
+def render_canonical_mapping(data: Mapping[str, object]) -> str:
+    """Render any mapping with recursively sorted keys into byte-deterministic JSON."""
+    return json.dumps(data, sort_keys=True, ensure_ascii=False, indent=2)
+
+
+def compile_zone_a(
+    sections: Mapping[str, str],
+    *,
+    canonical_order: Sequence[str] = ZONE_A_SECTION_ORDER,
+    strict: bool = True,
+) -> tuple[str, str]:
+    """Assemble Zone A in canonical sorted order and return (zone_a_text, sha256)."""
+    order_index = {name: idx for idx, name in enumerate(canonical_order)}
+    ordered_keys = sorted(
+        sections.keys(),
+        key=lambda key: (0, order_index[key], key) if key in order_index else (1, 0, key),
+    )
+
+    blocks: list[str] = []
+    for key in ordered_keys:
+        raw_body = sections[key]
+        if not raw_body or not raw_body.strip():
+            continue
+        normalized_body = raw_body.replace("\r\n", "\n").replace("\r", "\n").strip()
+        title = SECTION_TITLES.get(key, key.replace("_", " ").title())
+        blocks.append(f"## {title}\n{normalized_body}")
+
+    zone_a_text = "\n\n".join(blocks).strip()
+    if strict:
+        assert_no_volatile_tokens(zone_a_text)
+    else:
+        zone_a_text = sanitize_volatile_zone_a(zone_a_text)
+    return zone_a_text, sha256_hex(zone_a_text)
+
+
+class HistoryTurn(FrozenModel):
+    """Single immutable user or assistant turn in conversation history."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+    message_id: str | None = None
+
+
+class BatchCompactionPolicy(FrozenModel):
+    """Infrequent batch compaction thresholds that keep Zone B append-only between events."""
+
+    trigger_tokens: int = Field(default=12_000, ge=100)
+    target_tokens: int = Field(default=4_000, ge=50)
+    keep_recent_turns: int = Field(default=4, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_thresholds(self) -> BatchCompactionPolicy:
+        if self.target_tokens > self.trigger_tokens:
+            raise ValueError("target_tokens must be <= trigger_tokens")
+        return self
+
+
+class CompactionState(FrozenModel):
+    """Persisted boundary of the latest immutable Zone B batch compaction checkpoint."""
+
+    compacted_up_to_message_id: str | None = None
+    compacted_up_to_index: int = Field(default=0, ge=0)
+    compacted_summary: str | None = None
+
+
+class CacheStablePrompt(FrozenModel):
+    """Three-zone prompt separating frozen prefix, append-only history, and volatile tail."""
+
+    zone_a_system: str
+    zone_a_sha256: str
+    zone_b_history: list[LLMMessage] = Field(default_factory=list)
+    zone_c_tail: LLMMessage
+    compaction_performed: bool = False
+
+    def to_messages(self) -> list[LLMMessage]:
+        """Serialize zones A, B, and C into ordered LLMMessage turns with cache breakpoints."""
+        messages: list[LLMMessage] = []
+        if self.zone_a_system.strip():
+            messages.append(
+                LLMMessage(
+                    role="system",
+                    content=self.zone_a_system,
+                    cache_control="ephemeral",
+                )
+            )
+        messages.extend(self.zone_b_history)
+        messages.append(self.zone_c_tail)
+        return messages
+
+
+def _collapse_for_checkpoint(text: str) -> str:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+    def _collapse_code(match: re.Match[str]) -> str:
+        lang = match.group(1).strip().split()[0] if match.group(1).strip() else ""
+        body = match.group(2)
+        lines = len(body.splitlines()) if body else 0
+        if lines <= 3 and len(body) <= 160:
+            return match.group(0)
+        suffix = f" ({lang})" if lang else ""
+        return f"[code{suffix}: {lines} lines omitted]"
+
+    collapsed = _FENCED_BLOCK_RE.sub(_collapse_code, normalized)
+    compact_lines = [" ".join(line.split()) for line in collapsed.splitlines() if line.strip()]
+    return " ".join(compact_lines)
+
+
+def _deterministic_batch_summary(
+    turns: Sequence[HistoryTurn],
+    prior_summary: str | None,
+    target_tokens: int,
+) -> str:
+    """Create a deterministic offline batch summary bounded by target_tokens."""
+    lines: list[str] = []
+    if prior_summary and prior_summary.strip():
+        lines.append(prior_summary.strip())
+
+    max_per_turn_chars = max(120, min(600, (target_tokens * 4) // max(1, len(turns))))
+    for turn in turns:
+        body = _collapse_for_checkpoint(turn.content)
+        if len(body) > max_per_turn_chars:
+            body = body[: max_per_turn_chars - 5].rstrip() + " [...]"
+        lines.append(f"- {turn.role}: {body}")
+
+    combined = "\n".join(lines).strip()
+    if estimate_tokens(combined) <= target_tokens:
+        return combined
+
+    marker = "\n[... older checkpoint compacted ...]"
+    max_chars = max(80, target_tokens * 4 - len(marker))
+    # Keep the newest lines of the checkpoint within budget
+    kept_tail = combined[-max_chars:].lstrip()
+    return f"{marker.lstrip()}\n{kept_tail}"
+
+
+def _locate_uncompacted_slice(
+    history: Sequence[HistoryTurn],
+    prior_state: CompactionState | None,
+) -> tuple[list[HistoryTurn], str | None, int]:
+    """Return (uncompacted_turns, existing_summary, start_index) from prior_state."""
+    if prior_state is None or not prior_state.compacted_summary:
+        return list(history), None, 0
+
+    if prior_state.compacted_up_to_message_id is not None:
+        for idx, turn in enumerate(history):
+            if turn.message_id == prior_state.compacted_up_to_message_id:
+                return list(history[idx + 1 :]), prior_state.compacted_summary, idx + 1
+
+    if 0 < prior_state.compacted_up_to_index <= len(history):
+        cut = prior_state.compacted_up_to_index
+        return list(history[cut:]), prior_state.compacted_summary, cut
+
+    return list(history), None, 0
+
+
+def _apply_zone_b_breakpoint(messages: Sequence[LLMMessage]) -> list[LLMMessage]:
+    """Mark ONLY the last stable history turn with cache_control='ephemeral' when len >= 2."""
+    if not messages:
+        return []
+    plain = [m.model_copy(update={"cache_control": None}) for m in messages]
+    if len(plain) >= 2:
+        plain[-1] = plain[-1].model_copy(update={"cache_control": "ephemeral"})
+    return plain
+
+
+def compile_cache_stable_prompt(
+    *,
+    zone_a_system: str,
+    history: Sequence[HistoryTurn],
+    current_tail: LLMMessage,
+    policy: BatchCompactionPolicy | None = None,
+    prior_state: CompactionState | None = None,
+    strict_zone_a: bool = True,
+    summarizer: Callable[[Sequence[HistoryTurn], str | None, int], str] | None = None,
+) -> tuple[CacheStablePrompt, CompactionState]:
+    """Compile a 3-zone cache-stable prompt using infrequent batch compaction."""
+    active_policy = policy if policy is not None else BatchCompactionPolicy()
+    normalized_zone_a = zone_a_system.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if strict_zone_a:
+        assert_no_volatile_tokens(normalized_zone_a)
+    else:
+        normalized_zone_a = sanitize_volatile_zone_a(normalized_zone_a)
+    zone_a_hash = sha256_hex(normalized_zone_a)
+
+    uncompacted, existing_summary, start_idx = _locate_uncompacted_slice(history, prior_state)
+
+    candidate_zone_b: list[LLMMessage] = []
+    if existing_summary:
+        candidate_zone_b.append(
+            LLMMessage(role="user", content=f"{_CHECKPOINT_HEADER}\n{existing_summary}")
+        )
+    candidate_zone_b.extend(LLMMessage(role=turn.role, content=turn.content) for turn in uncompacted)
+
+    history_tokens = sum(estimate_tokens(msg.content) for msg in candidate_zone_b)
+    compaction_performed = False
+    next_state = (
+        prior_state
+        if (prior_state is not None and existing_summary is not None)
+        else CompactionState()
+    )
+
+    if history_tokens >= active_policy.trigger_tokens and len(uncompacted) > active_policy.keep_recent_turns:
+        split_count = len(uncompacted) - active_policy.keep_recent_turns
+        to_compact = uncompacted[:split_count]
+        kept_recent = uncompacted[split_count:]
+
+        recent_tokens = sum(estimate_tokens(t.content) for t in kept_recent)
+        summary_budget = max(100, active_policy.target_tokens - recent_tokens)
+        summarize_fn = summarizer if summarizer is not None else _deterministic_batch_summary
+        new_summary = summarize_fn(to_compact, existing_summary, summary_budget).strip()
+        if not new_summary:
+            new_summary = _deterministic_batch_summary(to_compact, existing_summary, summary_budget)
+
+        last_compacted = to_compact[-1]
+        next_state = CompactionState(
+            compacted_up_to_message_id=last_compacted.message_id,
+            compacted_up_to_index=start_idx + split_count,
+            compacted_summary=new_summary,
+        )
+        candidate_zone_b = [
+            LLMMessage(role="user", content=f"{_CHECKPOINT_HEADER}\n{new_summary}"),
+            *(LLMMessage(role=turn.role, content=turn.content) for turn in kept_recent),
+        ]
+        compaction_performed = True
+
+    tail_clean = current_tail.model_copy(update={"cache_control": None})
+    prompt = CacheStablePrompt(
+        zone_a_system=normalized_zone_a,
+        zone_a_sha256=zone_a_hash,
+        zone_b_history=_apply_zone_b_breakpoint(candidate_zone_b),
+        zone_c_tail=tail_clean,
+        compaction_performed=compaction_performed,
+    )
+    return prompt, next_state

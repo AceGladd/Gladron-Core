@@ -3,33 +3,57 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import re
+import threading
+import uuid
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, Protocol, cast
+from typing import Final, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import Field
+from pydantic import Field, ValidationError
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.health import register_active_task_counter
 from app.core.auth import TokenAuth
 from app.core.errors import ConfigError, GladronError, NotFoundError, ValidationFailure
+from app.core.flight_log import FlightRecorder
 from app.core.ids import to_iso_z
 from app.core.middleware import make_auth_dependency
+from app.core.redactor import get_redactor
 from app.core.types import FrozenModel
 from app.db import models_core
 from app.db.models_chat import ChatMessage, ChatSession
+from app.db.models_ext import CodeMapState
 from app.db.session import session_scope
+from app.llm.providers.antigravity_cli import (
+    DEFAULT_AGY_AGENT_TIMEOUT_S,
+    TaskCancelledError,
+    cancel_cli_processes,
+    reset_cli_execution_scope,
+    set_cli_execution_scope,
+)
 from app.llm.types import (
     CompletionResponse,
     LLMAuthError,
     LLMMessage,
     PrivacyBlocked,
     Purpose,
-    Role,
 )
 from app.memory.brain_store import BrainStore
-from app.memory.context_builder import estimate_tokens
+from app.memory.context_builder import (
+    BatchCompactionPolicy,
+    CompactionState,
+    HistoryTurn,
+    compile_cache_stable_prompt,
+    estimate_tokens,
+)
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ChatCompleter",
@@ -40,7 +64,10 @@ __all__ = [
     "MessageView",
     "PostMessageRequest",
     "RenameChatRequest",
+    "active_chat_job_count",
     "build_chats_router",
+    "cancel_chat_jobs",
+    "has_active_chat_job",
 ]
 
 DEFAULT_CHAT_TITLE: Final[str] = "New chat"
@@ -48,13 +75,31 @@ FIRST_CHAT_TITLE: Final[str] = "Chat 1"
 MAX_CONTENT_CHARS: Final[int] = 32_000
 MAX_CONTEXT_FILE_CHARS: Final[int] = 200_000
 MAX_HISTORY_ROWS: Final[int] = 500
-CONTEXT_TOKEN_CAP: Final[int] = 6_000
-CONTEXT_SOURCE_TOKEN_CAP: Final[int] = 3_000
-HISTORY_TOKEN_CAP: Final[int] = 12_000
+CONTEXT_TOKEN_CAP: Final[int] = 3_500
+CONTEXT_SOURCE_TOKEN_CAP: Final[int] = 1_400
+CONTEXT_MAP_TOKEN_CAP: Final[int] = 600
+CONTEXT_CONVENTIONS_TOKEN_CAP: Final[int] = 400
+HISTORY_TOKEN_CAP: Final[int] = 4_000
+HISTORY_VERBATIM_TURNS: Final[int] = 6
+OLDER_TURN_TOKEN_CAP: Final[int] = 240
+DEFAULT_CHAT_COMPACTION_POLICY: Final[BatchCompactionPolicy] = BatchCompactionPolicy(
+    trigger_tokens=12_000,
+    target_tokens=4_000,
+    keep_recent_turns=4,
+)
+_CHAT_CACHE_STATE_DIR: Final[str] = ".chat_cache_state"
+_SAFE_CHAT_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_OLDER_TURN_COMPACT_MARKER: Final[str] = "\n[... older turn compacted ...]"
+_FENCED_CODE_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"```([^\n`]*)\n(.*?)```",
+    re.DOTALL,
+)
+_LONG_LINE_CHARS: Final[int] = 360
 DEFAULT_PAGE_LIMIT: Final[int] = 50
 MAX_PAGE_LIMIT: Final[int] = 200
 ANALYSIS_REL: Final[str] = "PROJECT_ANALYSIS.md"
 ANALYSIS_DIR: Final[str] = ".gladron_brain"
+GRAPH_REPORT_REL: Final[tuple[str, str]] = ("graphify-out", "GRAPH_REPORT.md")
 TITLE_MAX_CHARS: Final[int] = 60
 
 NO_ROUTE_INSTRUCTION: Final[str] = (
@@ -87,7 +132,139 @@ class ChatCompleter(Protocol):
         messages: Sequence[LLMMessage],
         *,
         max_tokens: int = 1000,
+        timeout_s: float = 60.0,
+        cwd: Path | None = None,
+        execution_mode: Literal["plan", "accept-edits"] = "plan",
     ) -> CompletionResponse: ...
+
+
+_ACTIVE_JOBS_LOCK: threading.Lock = threading.Lock()
+_ACTIVE_CHAT_JOBS: dict[tuple[str, str], set[asyncio.Task[ChatExchangeResponse]]] = {}
+_ACTIVE_CHAT_STARTED_AT: dict[tuple[str, str], str] = {}
+
+_ERROR_RECOVERY_HINTS: dict[str, str] = {
+    "TASK_CANCELLED": "Execution paused or stopped by user.",
+    "LLM_TIMEOUT": (
+        "Execution exceeded the active runtime ceiling. "
+        "Consider splitting the task into smaller steps."
+    ),
+    "LLM_QUOTA_EXHAUSTED": (
+        "Provider quota exhausted. Wait for quota reset or switch model/provider in Settings."
+    ),
+    "LLM_RATE_LIMITED": (
+        "Rate limit persisted after automatic retries. "
+        "Wait briefly or switch provider/model in Settings."
+    ),
+    "LLM_PROVIDER_DOWN": (
+        "Provider or CLI remained unreachable after health-check retries. "
+        "Run Doctor or check Settings."
+    ),
+    "LLM_BAD_REQUEST": "Invalid model or request payload. Check the selected model in Settings.",
+    "BUDGET_EXCEEDED": "Project daily budget limit reached. Adjust budget settings to continue.",
+    "EXEC_ERROR": "Subprocess execution failed. Inspect workspace permissions and Doctor diagnostics.",
+    "EXEC_TIMEOUT": "Subprocess command timed out. Check for stalled child commands or retry.",
+}
+
+
+def has_active_chat_job(project_id: str, chat_id: str) -> bool:
+    """Return True if a background automation turn is currently running for `(project_id, chat_id)`."""
+    with _ACTIVE_JOBS_LOCK:
+        return bool(_ACTIVE_CHAT_JOBS.get((project_id, chat_id)))
+
+
+def active_chat_job_count(project_id: str | None = None) -> int:
+    """Return total active background chat automation turns globally or for a project."""
+    with _ACTIVE_JOBS_LOCK:
+        if project_id is None:
+            return sum(len(tasks) for tasks in _ACTIVE_CHAT_JOBS.values())
+        return sum(
+            len(tasks)
+            for (pid, _), tasks in _ACTIVE_CHAT_JOBS.items()
+            if pid == project_id
+        )
+
+
+def active_chat_started_at(project_id: str, chat_id: str) -> str | None:
+    """Return ISO-8601 UTC start timestamp for an active background chat turn, if running."""
+    with _ACTIVE_JOBS_LOCK:
+        if not _ACTIVE_CHAT_JOBS.get((project_id, chat_id)):
+            return None
+        return _ACTIVE_CHAT_STARTED_AT.get((project_id, chat_id))
+
+
+def _register_chat_job(
+    project_id: str,
+    chat_id: str,
+    task: asyncio.Task[ChatExchangeResponse],
+) -> None:
+    with _ACTIVE_JOBS_LOCK:
+        bucket = _ACTIVE_CHAT_JOBS.setdefault((project_id, chat_id), set())
+        bucket.add(task)
+        _ACTIVE_CHAT_STARTED_AT.setdefault((project_id, chat_id), to_iso_z(datetime.now(UTC)))
+
+
+def _unregister_chat_job(
+    project_id: str,
+    chat_id: str,
+    task: asyncio.Task[ChatExchangeResponse],
+) -> None:
+    with _ACTIVE_JOBS_LOCK:
+        bucket = _ACTIVE_CHAT_JOBS.get((project_id, chat_id))
+        if bucket is not None:
+            bucket.discard(task)
+            if not bucket:
+                _ACTIVE_CHAT_JOBS.pop((project_id, chat_id), None)
+                _ACTIVE_CHAT_STARTED_AT.pop((project_id, chat_id), None)
+
+
+def cancel_chat_jobs(project_id: str, chat_id: str | None = None) -> int:
+    """Cancel active CLI subprocesses and background chat tasks for a project or chat."""
+    cli_cancelled = cancel_cli_processes(project_id=project_id, chat_id=chat_id)
+    with _ACTIVE_JOBS_LOCK:
+        tasks: list[asyncio.Task[ChatExchangeResponse]] = []
+        for (pid, cid), bucket in _ACTIVE_CHAT_JOBS.items():
+            if pid != project_id:
+                continue
+            if chat_id is not None and cid != chat_id:
+                continue
+            tasks.extend(t for t in bucket if not t.done())
+
+    task_cancelled = 0
+    for task in tasks:
+        try:
+            loop = task.get_loop()
+            loop.call_soon_threadsafe(task.cancel)
+            task_cancelled += 1
+        except RuntimeError:
+            if task.cancel():
+                task_cancelled += 1
+    return max(cli_cancelled, task_cancelled)
+
+
+def _format_halted_system_message(exc: BaseException) -> str:
+    """Format an unrecoverable error into a deterministic diagnostic chat notice."""
+    redactor = get_redactor()
+    if isinstance(exc, asyncio.CancelledError):
+        return (
+            "[AUTOMATION HALTED — ERROR_CODE: TASK_CANCELLED] "
+            "Execution paused or stopped by user."
+        )
+    if isinstance(exc, ConfigError):
+        return f"[AUTOMATION HALTED — ERROR_CODE: {exc.code}] {NO_ROUTE_INSTRUCTION}"
+    if isinstance(exc, LLMAuthError):
+        return f"[AUTOMATION HALTED — ERROR_CODE: {exc.code}] {AUTH_INSTRUCTION}"
+    if isinstance(exc, PrivacyBlocked):
+        return f"[AUTOMATION HALTED — ERROR_CODE: {exc.code}] {PRIVACY_INSTRUCTION}"
+    if isinstance(exc, GladronError):
+        code = exc.code or "GLADRON_ERROR"
+        detail = redactor.redact(exc.message).strip() or code
+        hint = _ERROR_RECOVERY_HINTS.get(code, "")
+        suffix = f" {hint}" if hint and hint.lower() not in detail.lower() else ""
+        return f"[AUTOMATION HALTED — ERROR_CODE: {code}] {detail}{suffix}"
+    return (
+        "[AUTOMATION HALTED — ERROR_CODE: INTERNAL_ERROR] "
+        f"Unexpected execution failure ({type(exc).__name__}). Check local flight logs for details."
+    )
 
 
 class ChatSummary(FrozenModel):
@@ -97,6 +274,8 @@ class ChatSummary(FrozenModel):
     model: str | None
     created_at: str
     updated_at: str
+    active_job: bool = False
+    active_job_started_at: str | None = None
 
 
 class MessageView(FrozenModel):
@@ -108,6 +287,10 @@ class MessageView(FrozenModel):
     used_fallback: bool
     tokens_in: int
     tokens_out: int
+    tokens_cache_read: int = 0
+    tokens_cache_write: int = 0
+    cache_hit_ratio: float = 0.0
+    cache_savings_usd: float = 0.0
     created_at: str
 
 
@@ -125,15 +308,103 @@ class DeleteChatResponse(FrozenModel):
 
 class PostMessageRequest(FrozenModel):
     content: str = Field(min_length=1, max_length=MAX_CONTENT_CHARS)
+    mode: Literal["agent", "ask"] = "agent"
 
 
 class ChatExchangeResponse(FrozenModel):
     user_message: MessageView
     assistant_message: MessageView | None = None
     system_message: MessageView | None = None
+    tokens_cache_read: int = 0
+    tokens_cache_write: int = 0
+    cache_hit_ratio: float = 0.0
+    cache_savings_usd: float = 0.0
+    session_tokens_cache_read: int = 0
+    session_tokens_cache_write: int = 0
+    session_cache_hit_ratio: float = 0.0
+    session_cache_savings_usd: float = 0.0
+    compaction_performed: bool = False
+    zone_a_sha256: str | None = None
 
 
-def _chat_summary(chat: ChatSession) -> ChatSummary:
+class _MessageCacheMetrics(FrozenModel):
+    tokens_cache_read: int = 0
+    tokens_cache_write: int = 0
+    cache_hit_ratio: float = 0.0
+    cache_savings_usd: float = 0.0
+
+
+class _ChatCacheState(FrozenModel):
+    compacted_up_to_message_id: str | None = None
+    compacted_summary: str | None = None
+    session_tokens_in: int = 0
+    session_tokens_cache_read: int = 0
+    session_tokens_cache_write: int = 0
+    session_cache_savings_usd: float = 0.0
+    message_cache: dict[str, _MessageCacheMetrics] = Field(default_factory=dict)
+
+    @property
+    def session_cache_hit_ratio(self) -> float:
+        total_in = (
+            self.session_tokens_in
+            + self.session_tokens_cache_read
+            + self.session_tokens_cache_write
+        )
+        if total_in <= 0:
+            return 0.0
+        return self.session_tokens_cache_read / total_in
+
+
+def _chat_cache_state_path(brain: BrainStore, chat_id: str) -> Path | None:
+    if not _SAFE_CHAT_ID_RE.fullmatch(chat_id):
+        return None
+    return brain.root / _CHAT_CACHE_STATE_DIR / f"{chat_id}.json"
+
+
+def _load_chat_cache_state(brain: BrainStore, chat_id: str) -> _ChatCacheState:
+    path = _chat_cache_state_path(brain, chat_id)
+    if path is None or not path.is_file():
+        return _ChatCacheState()
+    try:
+        raw = path.read_text(encoding="utf-8")
+        return _ChatCacheState.model_validate(json.loads(raw))
+    except (OSError, json.JSONDecodeError, ValidationError):
+        return _ChatCacheState()
+
+
+def _save_chat_cache_state(brain: BrainStore, chat_id: str, state: _ChatCacheState) -> None:
+    path = _chat_cache_state_path(brain, chat_id)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.parent / f"{path.name}.tmp.{uuid.uuid4().hex}"
+        tmp.write_text(
+            json.dumps(state.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        tmp.replace(path)
+    except OSError as exc:
+        logger.debug("Unable to persist chat cache state for %s: %s", chat_id, exc)
+
+
+def _delete_chat_cache_state(brain: BrainStore, chat_id: str) -> None:
+    path = _chat_cache_state_path(brain, chat_id)
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.debug("Unable to remove chat cache state for %s: %s", chat_id, exc)
+
+
+def _chat_summary(
+    chat: ChatSession,
+    *,
+    active_job: bool = False,
+    active_job_started_at: str | None = None,
+) -> ChatSummary:
     return ChatSummary(
         id=chat.id,
         title=chat.title,
@@ -141,10 +412,17 @@ def _chat_summary(chat: ChatSession) -> ChatSummary:
         model=chat.model,
         created_at=to_iso_z(chat.created_at),
         updated_at=to_iso_z(chat.updated_at),
+        active_job=active_job,
+        active_job_started_at=active_job_started_at if active_job else None,
     )
 
 
-def _message_view(message: ChatMessage) -> MessageView:
+def _message_view(
+    message: ChatMessage,
+    *,
+    cache_metrics: _MessageCacheMetrics | None = None,
+) -> MessageView:
+    metrics = cache_metrics if cache_metrics is not None else _MessageCacheMetrics()
     return MessageView(
         id=message.id,
         role=message.role,
@@ -154,6 +432,10 @@ def _message_view(message: ChatMessage) -> MessageView:
         used_fallback=message.used_fallback,
         tokens_in=message.tokens_in,
         tokens_out=message.tokens_out,
+        tokens_cache_read=metrics.tokens_cache_read,
+        tokens_cache_write=metrics.tokens_cache_write,
+        cache_hit_ratio=metrics.cache_hit_ratio,
+        cache_savings_usd=metrics.cache_savings_usd,
         created_at=to_iso_z(message.created_at),
     )
 
@@ -176,21 +458,432 @@ def _read_optional_text(path: Path) -> str:
         return ""
 
 
-def _build_context(repo_path: Path, brain: BrainStore) -> str:
-    """Compose the compact Rules.md + PROJECT_ANALYSIS.md context within 6k tokens."""
-    sections: list[str] = [_PREAMBLE]
+def _mode_preamble(repo_path: Path, mode: Literal["agent", "ask"]) -> str:
+    if mode == "agent":
+        return (
+            f"You are Gladron's project agent running directly inside the repository at {repo_path}. "
+            "You can inspect, search, edit, create, and delete files in this repository as requested "
+            "and answer the user directly. Do not claim you cannot modify files. "
+            "Use the project context below when helpful."
+        )
+    return (
+        f"You are Gladron's project assistant running in read-only Ask mode inside {repo_path}. "
+        f"{_PREAMBLE}"
+    )
+
+
+_MAX_CONTEXT_TOP_LEVEL_DIRS: Final[int] = 15
+_ANALYSIS_SKIP_META_PREFIXES: Final[tuple[str, ...]] = (
+    "- repository:",
+    "- analyzed_at:",
+    "- files:",
+    "- size_bytes:",
+    "- truncated:",
+    "- git:",
+)
+
+
+def _split_analysis_sections(
+    markdown: str,
+    map_headings: frozenset[str],
+) -> tuple[str, str]:
+    """Split PROJECT_ANALYSIS.md into priority map summary and remaining overview text."""
+    map_lines: list[str] = []
+    overview_lines: list[str] = []
+    in_map_section = False
+    for raw in markdown.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("## "):
+            in_map_section = stripped[3:].strip().lower() in map_headings
+            target = map_lines if in_map_section else overview_lines
+            target.append(stripped)
+            continue
+        if stripped.startswith("# "):
+            in_map_section = False
+            overview_lines.append(stripped)
+            continue
+        target = map_lines if in_map_section else overview_lines
+        if stripped or (target and target[-1] != ""):
+            target.append(raw if not in_map_section else stripped)
+    return "\n".join(map_lines).strip(), "\n".join(overview_lines).strip()
+
+
+def _compact_rules(rules: str, repo_path: Path) -> str:
+    """Filter root-guide duplicates, drop redundant headings, and fold policy/verify lists."""
+    root_docs = [name for name in ("AGENTS.md", "CLAUDE.md") if (repo_path / name).is_file()]
+    prefixes = tuple(f"- [{doc}]" for doc in root_docs)
+    filtered: list[str] = []
+    policy_items: list[str] = []
+    verify_cmds: list[str] = []
+    in_verify = False
+    for raw in rules.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("# ") and stripped[2:].strip().lower() in {"rules", "active rules"}:
+            in_verify = False
+            continue
+        if stripped.startswith("## "):
+            heading = stripped[3:].strip().lower()
+            if heading == "verification commands":
+                in_verify = True
+                continue
+            in_verify = False
+            filtered.append(stripped)
+            continue
+        if in_verify:
+            item = stripped.lstrip("- ").strip().strip("`")
+            if item:
+                verify_cmds.append(item)
+            continue
+        if prefixes and stripped.startswith(prefixes):
+            continue
+        if stripped.startswith("- [policy.toml] "):
+            policy_items.append(stripped[len("- [policy.toml] ") :].strip())
+            continue
+        filtered.append(raw.rstrip())
+    if policy_items:
+        filtered.append(f"- [policy.toml] {'; '.join(policy_items)}")
+    if verify_cmds:
+        filtered.append(f"- Verification commands: {', '.join(verify_cmds)}")
+    text = "\n".join(filtered).strip()
+    if not root_docs:
+        return text
+    missing_docs = [doc for doc in root_docs if doc not in text]
+    if not missing_docs:
+        return text
+    note = f"- Root guides: {', '.join(missing_docs)} (loaded by CLI)."
+    return f"{note}\n{text}".strip() if text else note
+
+
+def _analysis_section_headings(analysis: str) -> frozenset[str]:
+    """Return lowercased H2 heading titles present in a PROJECT_ANALYSIS.md document."""
+    return frozenset(
+        raw.strip()[3:].strip().lower()
+        for raw in analysis.splitlines()
+        if raw.strip().startswith("## ")
+    )
+
+
+def _filter_redundant_conventions(
+    conventions: str,
+    *,
+    analysis: str,
+    rules: str,
+) -> str:
+    """Drop CONVENTIONS.md lines already covered by PROJECT_ANALYSIS.md or Rules.md."""
+    analysis_headings = _analysis_section_headings(analysis)
+    has_verify_in_rules = "verification commands" in rules.lower()
+    redundant_prefixes: list[str] = []
+    if "languages" in analysis_headings:
+        redundant_prefixes.append("- languages:")
+    if "manifests" in analysis_headings:
+        redundant_prefixes.append("- manifests:")
+    if "entry points" in analysis_headings:
+        redundant_prefixes.append("- entry points:")
+    if "test frameworks" in analysis_headings:
+        redundant_prefixes.append("- test frameworks:")
+    if has_verify_in_rules:
+        redundant_prefixes.append("- verify gates:")
+
+    kept: list[str] = []
+    for raw in conventions.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("# ") and stripped[2:].strip().lower() == "conventions":
+            continue
+        lowered = stripped.lower()
+        if any(lowered.startswith(prefix) for prefix in redundant_prefixes):
+            continue
+        kept.append(raw.rstrip())
+    return "\n".join(kept).strip()
+
+
+def _compact_top_level_tree(
+    tree_lines: Sequence[str],
+    *,
+    max_dirs: int = _MAX_CONTEXT_TOP_LEVEL_DIRS,
+) -> str:
+    """Collapse a depth-2 tree block into a single line of top-level directory names."""
+    dirs: list[str] = []
+    for raw in tree_lines:
+        if raw.startswith((" ", "\t")):
+            continue
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("```"):
+            continue
+        if stripped.endswith("/"):
+            dirs.append(stripped)
+    if not dirs:
+        return ""
+    if len(dirs) > max_dirs:
+        return f"- Top-level dirs: {', '.join(dirs[:max_dirs])}, ..."
+    return f"- Top-level dirs: {', '.join(dirs)}"
+
+
+def _compact_map_sections(map_text: str) -> str:
+    """Fold entry points, test frameworks, and unique key modules into compact lines."""
+    buckets: dict[str, list[str]] = {}
+    order: list[str] = []
+    current = ""
+    for raw in map_text.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("## "):
+            current = stripped[3:].strip().lower()
+            if current not in buckets:
+                buckets[current] = []
+                order.append(current)
+            continue
+        item = stripped[2:].strip() if stripped.startswith("- ") else stripped
+        if item:
+            buckets.setdefault(current, []).append(item)
+            if current not in order:
+                order.append(current)
+
+    entry_paths = set(buckets.get("entry points", ()))
+    lines: list[str] = []
+    for key in order:
+        items = buckets.get(key, [])
+        if not items:
+            continue
+        if key == "entry points":
+            lines.append(f"- Entry points: {', '.join(items)}")
+        elif key == "test frameworks":
+            lines.append(f"- Test frameworks: {', '.join(items)}")
+        elif key == "key architectural modules":
+            unique_mods = [
+                item for item in items if item.split(" (", 1)[0].strip() not in entry_paths
+            ]
+            selected = unique_mods if unique_mods else items
+            lines.append(f"- Key modules: {', '.join(selected)}")
+        elif key == "code map":
+            lines.append(f"- Code map: {' | '.join(items)}")
+        else:
+            label = key.title() if key else "Map"
+            lines.append(f"- {label}: {', '.join(items)}")
+    return "\n".join(lines).strip()
+
+
+def _compact_analysis_overview(overview: str) -> str:
+    """Compact PROJECT_ANALYSIS.md overview sections and collapse depth-2 directory trees."""
+    lines: list[str] = []
+    current_heading = ""
+    section_lines: list[str] = []
+
+    def _flush() -> None:
+        if not section_lines:
+            return
+        if current_heading == "languages":
+            items = [ln.strip()[2:].strip() for ln in section_lines if ln.strip().startswith("- ")]
+            if items:
+                lines.append(f"- Languages: {', '.join(items)}")
+        elif current_heading == "manifests":
+            items = [ln.strip()[2:].strip() for ln in section_lines if ln.strip().startswith("- ")]
+            if items:
+                lines.append(f"- Manifests: {', '.join(items)}")
+        elif current_heading.startswith("top-level tree"):
+            compact_tree = _compact_top_level_tree(section_lines)
+            if compact_tree:
+                lines.append(compact_tree)
+        elif current_heading:
+            lines.append(f"## {current_heading.title()}")
+            lines.extend(ln.rstrip() for ln in section_lines if ln.strip())
+        else:
+            for ln in section_lines:
+                stripped = ln.strip()
+                if not stripped or stripped.startswith("# "):
+                    continue
+                if stripped.lower().startswith(_ANALYSIS_SKIP_META_PREFIXES):
+                    continue
+                lines.append(stripped)
+
+    for raw in overview.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("## "):
+            _flush()
+            current_heading = stripped[3:].strip().lower()
+            section_lines = []
+            continue
+        section_lines.append(raw)
+    _flush()
+    return "\n".join(lines).strip()
+
+
+def _has_meaningful_markdown(text: str, empty_headings: frozenset[str]) -> bool:
+    """Return True if markdown has at least one non-empty line besides default headings."""
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            title = stripped.lstrip("#").strip().lower()
+            if title in empty_headings:
+                continue
+        return True
+    return False
+
+
+def _merge_rules_markdown(internal_rules: str, repo_rules: str) -> str:
+    """Merge internal Brain Rules.md and repo .gladron_brain/Rules.md without duplicates.
+
+    Prioritizes repo ``.gladron_brain/Rules.md`` updates while preserving unique rules
+    from internal Brain storage.
+    """
+    empty_titles = frozenset({"rules", "active rules"})
+    has_repo = _has_meaningful_markdown(repo_rules, empty_titles)
+    has_internal = _has_meaningful_markdown(internal_rules, empty_titles)
+    if has_repo and not has_internal:
+        return repo_rules.strip()
+    if has_internal and not has_repo:
+        return internal_rules.strip()
+    if not has_repo and not has_internal:
+        return ""
+
+    merged: list[str] = []
+    seen_lines: set[str] = set()
+    for source in (repo_rules, internal_rules):
+        for raw in source.splitlines():
+            stripped = raw.strip()
+            if not stripped:
+                if merged and merged[-1] != "":
+                    merged.append("")
+                continue
+            key = " ".join(stripped.split())
+            if stripped.startswith("#") and stripped.lstrip("#").strip().lower() in empty_titles:
+                if "# Rules" in seen_lines:
+                    continue
+                seen_lines.add("# Rules")
+                merged.append(stripped)
+                continue
+            if key in seen_lines:
+                continue
+            seen_lines.add(key)
+            merged.append(raw.rstrip())
+    return "\n".join(merged).strip()
+
+
+def _format_codemap_state(state: CodeMapState | None) -> str:
+    """Format the latest CodeMapState row into a concise single-line markdown status block."""
+    if state is None:
+        return ""
+    parts = [
+        f"provider: {state.provider}",
+        f"status: {state.status.lower()}",
+        f"commit: {state.commit_sha[:12]}",
+    ]
+    stats = state.stats_json
+    if isinstance(stats, dict):
+        nodes = stats.get("node_count") or stats.get("nodes")
+        edges = stats.get("edge_count") or stats.get("edges")
+        if isinstance(nodes, int):
+            parts.append(f"nodes: {nodes}")
+        if isinstance(edges, int):
+            parts.append(f"edges: {edges}")
+    return f"- {' | '.join(parts)}"
+
+
+def _strip_markdown_section(markdown: str, heading: str) -> str:
+    """Remove a level-2 markdown section matching ``heading`` (case-insensitive)."""
+    target = heading.strip().lower()
+    kept: list[str] = []
+    skipping = False
+    for raw in markdown.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("## "):
+            skipping = stripped[3:].strip().lower() == target
+            if skipping:
+                continue
+        elif stripped.startswith("# "):
+            skipping = False
+        if not skipping:
+            kept.append(raw)
+    return "\n".join(kept).strip()
+
+
+def _build_context(
+    repo_path: Path,
+    brain: BrainStore,
+    *,
+    mode: Literal["agent", "ask"] = "agent",
+    live_codemap_summary: str | None = None,
+) -> str:
+    """Compose a token-optimized context (<= 3,500 tokens) with map summary, rules & conventions."""
+    sections: list[str] = [_mode_preamble(repo_path, mode)]
     try:
-        rules = brain.read_text("Rules.md")
+        internal_rules = brain.read_text("Rules.md")
     except GladronError:
-        rules = ""
-    if rules.strip():
-        sections.append("## Project rules\n" + _cap_tokens(rules, CONTEXT_SOURCE_TOKEN_CAP))
+        internal_rules = ""
+    repo_rules = _read_optional_text(repo_path / ANALYSIS_DIR / "Rules.md")
+    merged_rules = _merge_rules_markdown(internal_rules, repo_rules)
+    compact_rules = _compact_rules(merged_rules, repo_path) if merged_rules else ""
+    if compact_rules:
+        sections.append("## Project rules\n" + _cap_tokens(compact_rules, CONTEXT_SOURCE_TOKEN_CAP))
 
     analysis = _read_optional_text(repo_path / ANALYSIS_DIR / ANALYSIS_REL)
-    if analysis.strip():
-        sections.append(
-            "## Project analysis\n" + _cap_tokens(analysis, CONTEXT_SOURCE_TOKEN_CAP)
+
+    repo_conventions = _read_optional_text(repo_path / ANALYSIS_DIR / "CONVENTIONS.md")
+    if _has_meaningful_markdown(repo_conventions, frozenset({"conventions"})):
+        conventions = repo_conventions.strip()
+    else:
+        try:
+            internal_conventions = brain.read_text("CONVENTIONS.md")
+        except GladronError:
+            internal_conventions = ""
+        conventions = (
+            internal_conventions.strip()
+            if _has_meaningful_markdown(internal_conventions, frozenset({"conventions"}))
+            else ""
         )
+    if conventions:
+        unique_conventions = _filter_redundant_conventions(
+            conventions,
+            analysis=analysis,
+            rules=compact_rules,
+        )
+        if unique_conventions:
+            sections.append(
+                "## Project conventions\n"
+                + _cap_tokens(unique_conventions, CONTEXT_CONVENTIONS_TOKEN_CAP)
+            )
+
+    live_map_parts: list[str] = []
+    if live_codemap_summary and live_codemap_summary.strip():
+        live_map_parts.append(live_codemap_summary.strip())
+    graph_report = _read_optional_text(repo_path / GRAPH_REPORT_REL[0] / GRAPH_REPORT_REL[1])
+    if graph_report.strip():
+        live_map_parts.append(graph_report.strip())
+    has_live_map = bool(live_map_parts)
+    if has_live_map:
+        sections.append(
+            "## Live code map\n" + _cap_tokens("\n\n".join(live_map_parts), CONTEXT_MAP_TOKEN_CAP)
+        )
+
+    if analysis.strip():
+        analysis_for_context = (
+            _strip_markdown_section(analysis, "code map") if has_live_map else analysis
+        )
+        map_headings = (
+            frozenset({"entry points", "key architectural modules", "test frameworks"})
+            if has_live_map
+            else frozenset({"entry points", "key architectural modules", "code map", "test frameworks"})
+        )
+        map_text, overview_text = _split_analysis_sections(
+            analysis_for_context,
+            map_headings,
+        )
+        compact_map = _compact_map_sections(map_text) if map_text else ""
+        if compact_map:
+            sections.append(
+                "## Key files & symbol map\n" + _cap_tokens(compact_map, CONTEXT_MAP_TOKEN_CAP)
+            )
+        compact_overview = _compact_analysis_overview(overview_text) if overview_text else ""
+        if compact_overview:
+            sections.append(
+                "## Project analysis\n" + _cap_tokens(compact_overview, CONTEXT_SOURCE_TOKEN_CAP)
+            )
     return _cap_tokens("\n\n".join(sections), CONTEXT_TOKEN_CAP)
 
 
@@ -201,8 +894,53 @@ def _auto_title(content: str) -> str:
     return cleaned[:TITLE_MAX_CHARS] or DEFAULT_CHAT_TITLE
 
 
-def _history_messages(session: Session, chat_id: str) -> list[tuple[str, str]]:
-    """Return the newest conversation turns (oldest first) within the token budget."""
+def _compact_older_history_message(content: str) -> str:
+    """Compact an older conversation turn while keeping its core text and decisions."""
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return ""
+
+    def _collapse_code_block(match: re.Match[str]) -> str:
+        lang = match.group(1).strip().split()[0] if match.group(1).strip() else ""
+        body = match.group(2)
+        line_count = len(body.splitlines()) if body else 0
+        if line_count <= 4 and len(body) <= 200:
+            return match.group(0)
+        label = f" ({lang})" if lang else ""
+        return f"[code block{label}: {line_count} lines omitted]"
+
+    compacted = _FENCED_CODE_BLOCK_RE.sub(_collapse_code_block, normalized)
+
+    cleaned_lines: list[str] = []
+    blank_run = 0
+    for raw_line in compacted.splitlines():
+        stripped = raw_line.rstrip()
+        if not stripped:
+            blank_run += 1
+            if blank_run <= 1:
+                cleaned_lines.append("")
+            continue
+        blank_run = 0
+        if len(stripped) > _LONG_LINE_CHARS:
+            cleaned_lines.append(stripped[:_LONG_LINE_CHARS].rstrip() + " [...]")
+        else:
+            cleaned_lines.append(stripped)
+
+    result = "\n".join(cleaned_lines).strip()
+    if estimate_tokens(result) <= OLDER_TURN_TOKEN_CAP:
+        return result
+    max_chars = max(0, OLDER_TURN_TOKEN_CAP * 4 - len(_OLDER_TURN_COMPACT_MARKER))
+    return result[:max_chars].rstrip() + _OLDER_TURN_COMPACT_MARKER
+
+
+def _history_messages(
+    session: Session,
+    chat_id: str,
+    *,
+    token_cap: int = HISTORY_TOKEN_CAP,
+    verbatim_turns: int = HISTORY_VERBATIM_TURNS,
+) -> list[tuple[str, str]]:
+    """Return newest turns (oldest first): last N turns verbatim, older turns compacted."""
     rows = session.scalars(
         select(ChatMessage)
         .where(
@@ -213,15 +951,46 @@ def _history_messages(session: Session, chat_id: str) -> list[tuple[str, str]]:
         .limit(MAX_HISTORY_ROWS)
     ).all()
 
-    selected: list[ChatMessage] = []
+    selected: list[tuple[str, str]] = []
     total = 0
-    for row in rows:
-        cost = estimate_tokens(row.content)
-        if selected and total + cost > HISTORY_TOKEN_CAP:
+    for idx, row in enumerate(rows):
+        text = row.content if idx < verbatim_turns else _compact_older_history_message(row.content)
+        cost = estimate_tokens(text)
+        if selected and total + cost > token_cap:
             break
-        selected.append(row)
+        selected.append((row.role, text))
         total += cost
-    return [(row.role, row.content) for row in reversed(selected)]
+    return list(reversed(selected))
+
+
+def _prior_history_turns(
+    session: Session,
+    chat_id: str,
+    *,
+    exclude_message_id: str,
+) -> list[HistoryTurn]:
+    """Load prior user/assistant turns in chronological order (oldest first) for Zone B."""
+    rows = session.scalars(
+        select(ChatMessage)
+        .where(
+            ChatMessage.session_id == chat_id,
+            ChatMessage.role.in_(("user", "assistant")),
+            ChatMessage.id != exclude_message_id,
+        )
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        .limit(MAX_HISTORY_ROWS)
+    ).all()
+    turns: list[HistoryTurn] = []
+    for row in reversed(list(rows)):
+        if row.role == "user":
+            turn_role: Literal["user", "assistant"] = "user"
+        elif row.role == "assistant":
+            turn_role = "assistant"
+        else:
+            continue
+        if row.content and row.content.strip():
+            turns.append(HistoryTurn(role=turn_role, content=row.content, message_id=row.id))
+    return turns
 
 
 def build_chats_router(
@@ -230,9 +999,11 @@ def build_chats_router(
     session_factory: sessionmaker[Session],
     router: ChatCompleter,
     brain_for: Callable[[str], BrainStore],
+    flight_recorder: FlightRecorder | None = None,
 ) -> APIRouter:
     """Build the authenticated project chat router."""
     brain_factory = brain_for
+    register_active_task_counter("chats", active_chat_job_count)
 
     api_router = APIRouter(
         prefix="/api/projects/{pid}/chats",
@@ -280,15 +1051,31 @@ def build_chats_router(
         with session_scope(session_factory) as session:
             project = _require_project(session, pid)
             _ensure_first_chat(session, project)
-            return [_chat_summary(chat) for chat in _list_chats(session, project)]
+            return [
+                _chat_summary(
+                    chat,
+                    active_job=has_active_chat_job(pid, chat.id),
+                    active_job_started_at=active_chat_started_at(pid, chat.id),
+                )
+                for chat in _list_chats(session, project)
+            ]
+
+    @api_router.post("/{chat_id}/cancel")
+    def cancel_chat(pid: str, chat_id: str) -> dict[str, int]:
+        with session_scope(session_factory) as session:
+            _require_project(session, pid)
+            _require_chat(session, pid, chat_id)
+        cancelled = cancel_chat_jobs(pid, chat_id)
+        return {"cancelled": cancelled}
 
     @api_router.post("", response_model=ChatSummary)
-    def create_chat(pid: str, body: CreateChatRequest) -> ChatSummary:
+    def create_chat(pid: str, body: CreateChatRequest | None = None) -> ChatSummary:
+        resolved_body = body if body is not None else CreateChatRequest()
         with session_scope(session_factory) as session:
             project = _require_project(session, pid)
             chat = ChatSession(
                 project_id=project.id,
-                title=body.title or DEFAULT_CHAT_TITLE,
+                title=resolved_body.title or DEFAULT_CHAT_TITLE,
             )
             session.add(chat)
             session.flush()
@@ -313,7 +1100,8 @@ def build_chats_router(
             if not _list_chats(session, project):
                 session.add(ChatSession(project_id=project.id, title=FIRST_CHAT_TITLE))
                 session.flush()
-            return DeleteChatResponse(deleted=True)
+        _delete_chat_cache_state(brain_factory(pid), chat_id)
+        return DeleteChatResponse(deleted=True)
 
     @api_router.get("/{chat_id}/messages", response_model=list[MessageView])
     def list_messages(
@@ -346,7 +1134,11 @@ def build_chats_router(
                     ChatMessage.created_at.desc(), ChatMessage.id.desc()
                 ).limit(clamped)
             ).all()
-            return [_message_view(row) for row in reversed(list(rows))]
+            cache_state = _load_chat_cache_state(brain_factory(pid), chat_id)
+            return [
+                _message_view(row, cache_metrics=cache_state.message_cache.get(row.id))
+                for row in reversed(list(rows))
+            ]
 
     @api_router.post("/{chat_id}/messages", response_model=ChatExchangeResponse)
     async def post_message(
@@ -386,49 +1178,187 @@ def build_chats_router(
                 chat.title = _auto_title(content)
 
             session.flush()
-            history = _history_messages(session, chat_id)
+            prior_turns = _prior_history_turns(
+                session,
+                chat_id,
+                exclude_message_id=user_message.id,
+            )
             user_view = _message_view(user_message)
             repo_path = Path(project.target_repo_path)
+            latest_map = session.scalars(
+                select(CodeMapState)
+                .where(CodeMapState.project_id == pid)
+                .order_by(CodeMapState.built_at.desc(), CodeMapState.id.desc())
+                .limit(1)
+            ).first()
+            live_codemap_summary = _format_codemap_state(latest_map)
 
-        context = await asyncio.to_thread(_build_context, repo_path, brain_factory(pid))
-
-        llm_messages: list[LLMMessage] = []
-        if context.strip():
-            llm_messages.append(LLMMessage(role="system", content=context))
-        llm_messages.extend(
-            LLMMessage(role=cast(Role, role), content=text) for role, text in history
+        brain = brain_factory(pid)
+        context = await asyncio.to_thread(
+            _build_context,
+            repo_path,
+            brain,
+            mode=body.mode,
+            live_codemap_summary=live_codemap_summary,
         )
 
-        try:
-            response = await router.complete(pid, "chat", llm_messages, max_tokens=1000)
-        except ConfigError:
-            return _store_system_reply(pid, chat_id, user_view, NO_ROUTE_INSTRUCTION)
-        except LLMAuthError:
-            return _store_system_reply(pid, chat_id, user_view, AUTH_INSTRUCTION)
-        except PrivacyBlocked:
-            return _store_system_reply(pid, chat_id, user_view, PRIVACY_INSTRUCTION)
-
-        with session_scope(session_factory) as session:
-            chat = _require_chat(session, pid, chat_id)
-            assistant = ChatMessage(
-                session_id=chat_id,
-                project_id=pid,
-                role="assistant",
-                content=response.text,
-                provider=response.provider,
-                model=response.model,
-                used_fallback=response.used_fallback,
-                tokens_in=response.usage.tokens_in,
-                tokens_out=response.usage.tokens_out,
+        chat_cache_state = await asyncio.to_thread(_load_chat_cache_state, brain, chat_id)
+        prior_compaction = CompactionState(
+            compacted_up_to_message_id=chat_cache_state.compacted_up_to_message_id,
+            compacted_summary=chat_cache_state.compacted_summary,
+        )
+        stable_prompt, next_compaction = compile_cache_stable_prompt(
+            zone_a_system=context,
+            history=prior_turns,
+            current_tail=LLMMessage(role="user", content=content),
+            policy=DEFAULT_CHAT_COMPACTION_POLICY,
+            prior_state=prior_compaction,
+            strict_zone_a=False,
+        )
+        if stable_prompt.compaction_performed:
+            chat_cache_state = chat_cache_state.model_copy(
+                update={
+                    "compacted_up_to_message_id": next_compaction.compacted_up_to_message_id,
+                    "compacted_summary": next_compaction.compacted_summary,
+                }
             )
-            session.add(assistant)
-            chat.provider = response.provider
-            chat.model = response.model
-            session.flush()
+            await asyncio.to_thread(_save_chat_cache_state, brain, chat_id, chat_cache_state)
+
+        llm_messages = stable_prompt.to_messages()
+
+        exec_mode: Literal["plan", "accept-edits"] = (
+            "accept-edits" if body.mode == "agent" else "plan"
+        )
+        req_timeout_s = DEFAULT_AGY_AGENT_TIMEOUT_S if body.mode == "agent" else 600.0
+
+        async def _execute_chat_turn() -> ChatExchangeResponse:
+            scope_token = set_cli_execution_scope(pid, chat_id)
+            try:
+                response = await router.complete(
+                    pid,
+                    "chat",
+                    llm_messages,
+                    max_tokens=4000,
+                    timeout_s=req_timeout_s,
+                    cwd=repo_path,
+                    execution_mode=exec_mode,
+                )
+            except (GladronError, asyncio.CancelledError) as exc:
+                if (
+                    not isinstance(exc, (asyncio.CancelledError, TaskCancelledError))
+                    and exc.code != "TASK_CANCELLED"
+                    and isinstance(flight_recorder, FlightRecorder)
+                ):
+                    flight_recorder.record_error_event(
+                        source="cli",
+                        level="ERROR",
+                        category="chat.execution",
+                        component="chats_router",
+                        message=exc.message or type(exc).__name__,
+                        error_code=exc.code or type(exc).__name__,
+                        detail={"project_id": pid, "chat_id": chat_id, "mode": body.mode},
+                    )
+                return _store_system_reply(
+                    pid,
+                    chat_id,
+                    user_view,
+                    _format_halted_system_message(exc),
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected chat execution error for project=%s chat=%s: %s",
+                    pid,
+                    chat_id,
+                    type(exc).__name__,
+                )
+                if isinstance(flight_recorder, FlightRecorder):
+                    flight_recorder.record_error_event(
+                        source="backend",
+                        level="CRITICAL",
+                        category="chat.execution",
+                        component="chats_router",
+                        message=f"Unexpected chat failure ({type(exc).__name__})",
+                        error_code="INTERNAL_ERROR",
+                        detail={"project_id": pid, "chat_id": chat_id, "mode": body.mode},
+                    )
+                return _store_system_reply(
+                    pid,
+                    chat_id,
+                    user_view,
+                    _format_halted_system_message(exc),
+                )
+            finally:
+                reset_cli_execution_scope(scope_token)
+
+            msg_metrics = _MessageCacheMetrics(
+                tokens_cache_read=response.usage.tokens_cache_read,
+                tokens_cache_write=response.usage.tokens_cache_write,
+                cache_hit_ratio=response.usage.cache_hit_ratio,
+                cache_savings_usd=response.cache_savings_usd,
+            )
+
+            with session_scope(session_factory) as session:
+                chat = _require_chat(session, pid, chat_id)
+                assistant = ChatMessage(
+                    session_id=chat_id,
+                    project_id=pid,
+                    role="assistant",
+                    content=response.text,
+                    provider=response.provider,
+                    model=response.model,
+                    used_fallback=response.used_fallback,
+                    tokens_in=response.usage.tokens_in,
+                    tokens_out=response.usage.tokens_out,
+                )
+                session.add(assistant)
+                chat.provider = response.provider
+                chat.model = response.model
+                session.flush()
+                assistant_id = assistant.id
+                assistant_view = _message_view(assistant, cache_metrics=msg_metrics)
+
+            updated_msg_cache = dict(chat_cache_state.message_cache)
+            updated_msg_cache[assistant_id] = msg_metrics
+            updated_state = chat_cache_state.model_copy(
+                update={
+                    "session_tokens_in": chat_cache_state.session_tokens_in + response.usage.tokens_in,
+                    "session_tokens_cache_read": (
+                        chat_cache_state.session_tokens_cache_read + response.usage.tokens_cache_read
+                    ),
+                    "session_tokens_cache_write": (
+                        chat_cache_state.session_tokens_cache_write + response.usage.tokens_cache_write
+                    ),
+                    "session_cache_savings_usd": round(
+                        chat_cache_state.session_cache_savings_usd + response.cache_savings_usd,
+                        10,
+                    ),
+                    "message_cache": updated_msg_cache,
+                }
+            )
+            await asyncio.to_thread(_save_chat_cache_state, brain, chat_id, updated_state)
+
             return ChatExchangeResponse(
                 user_message=user_view,
-                assistant_message=_message_view(assistant),
+                assistant_message=assistant_view,
+                tokens_cache_read=msg_metrics.tokens_cache_read,
+                tokens_cache_write=msg_metrics.tokens_cache_write,
+                cache_hit_ratio=msg_metrics.cache_hit_ratio,
+                cache_savings_usd=msg_metrics.cache_savings_usd,
+                session_tokens_cache_read=updated_state.session_tokens_cache_read,
+                session_tokens_cache_write=updated_state.session_tokens_cache_write,
+                session_cache_hit_ratio=updated_state.session_cache_hit_ratio,
+                session_cache_savings_usd=updated_state.session_cache_savings_usd,
+                compaction_performed=stable_prompt.compaction_performed,
+                zone_a_sha256=stable_prompt.zone_a_sha256,
             )
+
+        task = asyncio.create_task(_execute_chat_turn())
+        _register_chat_job(pid, chat_id, task)
+        task.add_done_callback(lambda completed: _unregister_chat_job(pid, chat_id, completed))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            raise
 
     def _store_system_reply(
         pid: str,

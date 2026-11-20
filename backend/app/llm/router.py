@@ -92,6 +92,81 @@ class Route:
     fallback_model: str | None = None
 
 
+RoutingTier = Literal["fast_cheap", "frontier_strong"]
+
+FAST_CHEAP_PURPOSES: Final[frozenset[str]] = frozenset(
+    {"classify", "summarize", "compaction", "preflight", "triage"}
+)
+FRONTIER_STRONG_PURPOSES: Final[frozenset[str]] = frozenset(
+    {"patch", "chat", "decompose", "inception", "diagnose", "audit", "red_team", "research"}
+)
+_ALT_FAMILY_PREFERENCE: Final[tuple[str, ...]] = (
+    "gemini",
+    "openai",
+    "anthropic",
+    "deepseek",
+    "mistral",
+    "qwen",
+)
+
+
+def resolve_tier(purpose: Purpose | str) -> RoutingTier:
+    """Classify a routing purpose into the clean 2-tier model policy (fast_cheap vs frontier_strong)."""
+    key = str(purpose).strip().lower()
+    if key in FAST_CHEAP_PURPOSES:
+        return "fast_cheap"
+    return "frontier_strong"
+
+
+def resolve_alternate_family_route(
+    author_route: Route,
+    candidate_routes: Sequence[Route] = (),
+) -> Route | None:
+    """Pick the best configured Route from a different model family than author_route, or None."""
+    author_family = infer_model_family(author_route.provider, author_route.model)
+    alternatives: list[tuple[int, Route]] = []
+    seen: set[tuple[str, str]] = set()
+
+    expanded: list[Route] = list(candidate_routes)
+    if (
+        author_route.fallback_provider
+        and author_route.fallback_provider.strip()
+        and author_route.fallback_model
+        and author_route.fallback_model.strip()
+    ):
+        expanded.append(
+            Route(
+                provider=author_route.fallback_provider.strip(),
+                model=author_route.fallback_model.strip(),
+            )
+        )
+
+    for route in expanded:
+        for prov, mod in (
+            (route.provider, route.model),
+            (route.fallback_provider or "", route.fallback_model or ""),
+        ):
+            p_clean = prov.strip()
+            m_clean = mod.strip()
+            if not p_clean or not m_clean or (p_clean, m_clean) in seen:
+                continue
+            seen.add((p_clean, m_clean))
+            fam = infer_model_family(p_clean, m_clean)
+            if fam == author_family:
+                continue
+            pref = (
+                _ALT_FAMILY_PREFERENCE.index(fam)
+                if fam in _ALT_FAMILY_PREFERENCE
+                else len(_ALT_FAMILY_PREFERENCE)
+            )
+            alternatives.append((pref, Route(provider=p_clean, model=m_clean)))
+
+    if not alternatives:
+        return None
+    alternatives.sort(key=lambda item: (item[0], item[1].provider, item[1].model))
+    return alternatives[0][1]
+
+
 @dataclass(frozen=True, slots=True)
 class RouterSettings:
     """Operational parameters governing model routing, budgets, privacy, and retries."""
@@ -623,6 +698,26 @@ class LLMRouter:
             "share_used": share_used,
             "warn": warn,
         }
+
+    def resolve_tier(self, purpose: Purpose | str) -> RoutingTier:
+        """Resolve 2-tier routing class ('fast_cheap' or 'frontier_strong') for purpose."""
+        return resolve_tier(purpose)
+
+    def resolve_alternate_family_route(
+        self,
+        author_route: Route,
+        *,
+        project_id: str | None = None,
+    ) -> Route | None:
+        """Resolve an alternate-family reviewer Route from project routes and configured providers."""
+        candidates: list[Route] = []
+        if project_id is not None:
+            candidates.extend(self.routes_for(project_id).values())
+        for prov_name in sorted(self.providers.keys()):
+            models = self.registry.list(provider=prov_name)
+            if models:
+                candidates.append(Route(provider=prov_name, model=models[0].id))
+        return resolve_alternate_family_route(author_route, candidates)
 
 
 class RouterLLMClient(LLMClient):

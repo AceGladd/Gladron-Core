@@ -31,9 +31,11 @@ from app.api.codemap import build_codemap_router  # noqa: E402
 from app.api.control import build_control_router  # noqa: E402
 from app.api.doctor import build_doctor_router  # noqa: E402
 from app.api.flight_log import build_flight_log_router  # noqa: E402
+from app.api.harness import build_harness_router  # noqa: E402
 from app.api.llm import build_llm_router  # noqa: E402
 from app.api.memory import build_memory_router  # noqa: E402
 from app.api.planning import build_planning_router  # noqa: E402
+from app.api.system import build_system_router  # noqa: E402
 from app.api.techintel import build_techintel_router  # noqa: E402
 from app.api.vault import build_vault_router  # noqa: E402
 from app.api.verification import build_verification_router  # noqa: E402
@@ -222,6 +224,11 @@ def build_full_app() -> FastAPI:
             router=MagicMock(),
             brain_for=MagicMock(),
         ),
+        build_harness_router(
+            token_auth=auth,
+            session_factory=sf,
+            router=MagicMock(),
+        ),
         build_doctor_router(
             token_auth=auth,
             run_doctor=MagicMock(),
@@ -276,6 +283,7 @@ def build_full_app() -> FastAPI:
             on_event=lambda _ev: None,
         ),
         build_flight_log_router(token_auth=auth),
+        build_system_router(token_auth=auth, repo_root=_REPO_ROOT),
     ]
 
     return create_app(

@@ -11,18 +11,28 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.testclient import TestClient
 
+from app.api.harness import build_harness_router
+from app.core.auth import TokenAuth
+from app.core.config import Settings
 from app.core.ids import new_id
 from app.db.base import Base
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
 from app.db.session import make_engine, make_session_factory, session_scope
+from app.harness.build_mode import (
+    BuildModuleSpec,
+    FrozenContractBundle,
+    GatedBuildController,
+)
 from app.harness.engine import HarnessEngine
 from app.harness.update_mode import UpdateModeController
 from app.harness.verify_loop import StageCommand, StageOutcome
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route, RouterSettings
 from app.llm.types import CompletionRequest, CompletionResponse, ModelInfo, Usage
+from app.main import create_app
 
 
 def _init_git_repo(repo: Path) -> str:
@@ -326,3 +336,176 @@ def test_update_mode_retries_with_forensic_slice_and_succeeds(tmp_path: Path) ->
     assert "calc.py:4" in provider.calls[1].messages[-1].content
     assert "return-value" in provider.calls[1].messages[-1].content
     assert pytest.approx(result.cache_hit_ratio, abs=1e-6) == 1_500 / 3_450
+
+
+def test_build_mode_pauses_at_contract_approval_and_milestone_checkpoint(tmp_path: Path) -> None:
+    """6-module DAG with interval=3 pauses before mod 1 (CONTRACT_APPROVAL) and after mod 3 (MILESTONE)."""
+    repo = tmp_path / "build_repo"
+    _init_git_repo(repo)
+
+    # Script 6 clean module patches in topological order
+    patches = [
+        f'<<<FILE path="mod_{i}.py" mode="full">>>\n'
+        f"from __future__ import annotations\n\n"
+        f"def run_mod_{i}() -> int:\n"
+        f"    return {i}\n"
+        f"<<<END_PATCH>>>"
+        for i in range(1, 7)
+    ]
+    provider = _ScriptedPatchProvider(patches)
+    router, _sf, pid = _make_router(tmp_path, provider)
+    harness = HarnessEngine(router=router)
+    builder = GatedBuildController(harness)
+
+    modules = [
+        BuildModuleSpec(
+            module_id=f"mod_{i}",
+            title=f"Module {i}",
+            layer="core" if i <= 3 else "api",
+            prompt=f"Create mod_{i}.py implementing run_mod_{i}().",
+            depends_on=[f"mod_{i - 1}"] if i > 1 else [],
+            target_files=[f"mod_{i}.py"],
+        )
+        for i in range(1, 7)
+    ]
+    contract = FrozenContractBundle(
+        spec_summary="6-module deterministic build spec.",
+        tech_lock_json='{"python": "3.11.9"}',
+        binding_adrs=["ADR-001: Keep modules pure and strictly typed."],
+        contract_files={"contracts.py": "from typing import Protocol\n"},
+        module_dag=modules,
+    )
+
+    # Gate 1: Plan creation MUST pause at CONTRACT_APPROVAL
+    plan = builder.create_build_plan(
+        project_id=pid,
+        repo_root=repo,
+        contract=contract,
+        milestone_interval_modules=3,
+    )
+    assert plan.status == "AWAITING_CONTRACT_APPROVAL"
+    assert plan.gate == "CONTRACT_APPROVAL"
+
+    # Attempting to run before approval MUST execute 0 modules!
+    blocked = asyncio.run(builder.run_until_gate(plan.build_id))
+    assert blocked.status == "AWAITING_CONTRACT_APPROVAL"
+    assert blocked.completed_modules == []
+    assert len(provider.calls) == 0
+
+    # Approve Gate 1 -> runs modules 1..3 cleanly with EMPTY Zone B, then pauses at MILESTONE_CHECKPOINT
+    builder.approve_contract(plan.build_id)
+    mid = asyncio.run(builder.run_until_gate(plan.build_id))
+    assert mid.status == "AWAITING_MILESTONE_CHECKPOINT"
+    assert mid.gate == "MILESTONE_CHECKPOINT"
+    assert mid.completed_modules == ["mod_1", "mod_2", "mod_3"]
+    assert mid.milestone_digest is not None
+    assert mid.milestone_digest.modules_passed == ["mod_1", "mod_2", "mod_3"]
+    assert mid.milestone_digest.modules_remaining == ["mod_4", "mod_5", "mod_6"]
+
+    # Every BUILD call has EMPTY Zone B: exactly 2 messages [system Zone A, user Zone C]!
+    assert len(provider.calls) == 3
+    for call in provider.calls:
+        assert len(call.messages) == 2
+        assert call.messages[0].role == "system"
+        assert call.messages[1].role == "user"
+
+    # Human approves milestone -> finishes modules 4..6 and reaches COMPLETED
+    builder.decide_milestone(plan.build_id, "continue")
+    done = asyncio.run(builder.run_until_gate(plan.build_id))
+    assert done.status == "COMPLETED"
+    assert done.gate is None
+    assert done.completed_modules == ["mod_1", "mod_2", "mod_3", "mod_4", "mod_5", "mod_6"]
+    assert len(provider.calls) == 6
+    for i in range(1, 7):
+        assert (repo / f"mod_{i}.py").is_file()
+
+
+def test_harness_api_update_apply_rollback_and_telemetry(tmp_path: Path) -> None:
+    """Exercise POST /harness/update, /apply, /rollback, and GET /telemetry end-to-end."""
+    repo = tmp_path / "api_repo"
+    _init_git_repo(repo)
+
+    patch_fix = (
+        '<<<FILE path="calc.py" mode="search_replace">>>\n'
+        "<<<SEARCH>>>\n"
+        "    return a - b\n"
+        "<<<REPLACE>>>\n"
+        "    return a + b\n"
+        "<<<END_PATCH>>>"
+    )
+    provider = _ScriptedPatchProvider([patch_fix, patch_fix])
+    router, sf, pid = _make_router(tmp_path, provider)
+    with session_scope(sf) as session:
+        proj = session.get(Project, pid)
+        assert proj is not None
+        proj.target_repo_path = str(repo)
+
+    token = "h" * 32
+    auth = TokenAuth(token)
+    api_router = build_harness_router(token_auth=auth, session_factory=sf, router=router)
+    app = create_app(settings=Settings(), token_auth=auth, routers=[api_router])
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Stage update in isolated worktree -> rollback -> repo untouched
+    upd1 = client.post(
+        f"/api/projects/{pid}/harness/update",
+        headers=headers,
+        json={
+            "prompt": "Fix add() in calc.py",
+            "mode": "update",
+            "target_files": ["calc.py"],
+            "stage_in_worktree": True,
+            "task_id": "api-task-1",
+        },
+    )
+    assert upd1.status_code == 200
+    body1 = upd1.json()
+    assert body1["resolved_mode"] == "update"
+    assert body1["change_result"]["accepted"] is True
+    stage_id_1 = body1["stage_id"]
+    assert stage_id_1 is not None
+    assert "return a - b" in (repo / "calc.py").read_text(encoding="utf-8")
+
+    rb = client.post(
+        f"/api/projects/{pid}/harness/rollback",
+        headers=headers,
+        json={"stage_id": stage_id_1},
+    )
+    assert rb.status_code == 200
+    assert rb.json()["status"] == "rolled_back"
+    assert "return a - b" in (repo / "calc.py").read_text(encoding="utf-8")
+
+    # 2. Stage again -> apply -> repo updated!
+    upd2 = client.post(
+        f"/api/projects/{pid}/harness/update",
+        headers=headers,
+        json={
+            "prompt": "Fix add() in calc.py",
+            "mode": "update",
+            "target_files": ["calc.py"],
+            "stage_in_worktree": True,
+            "task_id": "api-task-2",
+        },
+    )
+    assert upd2.status_code == 200
+    stage_id_2 = upd2.json()["stage_id"]
+    ap = client.post(
+        f"/api/projects/{pid}/harness/apply",
+        headers=headers,
+        json={"stage_id": stage_id_2},
+    )
+    assert ap.status_code == 200
+    assert ap.json()["status"] == "applied"
+    assert "return a + b" in (repo / "calc.py").read_text(encoding="utf-8")
+
+    # 3. Telemetry reports real rolling CPAC & cache savings from CostLedger
+    tel = client.get(f"/api/projects/{pid}/harness/telemetry", headers=headers)
+    assert tel.status_code == 200
+    tdata = tel.json()
+    assert tdata["total_calls"] == 2
+    assert tdata["accepted_tasks"] == 2
+    assert tdata["cpac_usd"] is not None
+    assert tdata["tokens_cache_read"] == 1_500
+    assert tdata["cache_hit_ratio"] > 0.0
+

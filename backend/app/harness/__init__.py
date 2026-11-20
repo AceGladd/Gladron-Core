@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+from app.harness.build_mode import (
+    BuildGateKind,
+    BuildModuleSpec,
+    BuildSessionStatus,
+    BuildStepOutcome,
+    FrozenContractBundle,
+    GatedBuildController,
+    MilestoneDecision,
+    MilestoneDigest,
+    topological_order,
+)
 from app.harness.diff_reviewer import (
     CrossModelDiffReviewer,
     DiffReviewClient,
@@ -15,6 +26,21 @@ from app.harness.diff_reviewer import (
     assess_diff_risk,
     build_review_messages,
     select_reviewer_model,
+)
+from app.harness.engine import (
+    ChangeRequest,
+    ChangeResult,
+    HarnessEngine,
+    HarnessMode,
+    HarnessRouter,
+)
+from app.harness.update_mode import (
+    AskResponse,
+    StagedChange,
+    UpdateModeController,
+    UpdateSessionState,
+    UpdateSubIntent,
+    detect_update_intent,
 )
 from app.harness.verify_loop import (
     HaltReason,
@@ -31,11 +57,25 @@ from app.harness.verify_loop import (
 )
 
 __all__ = [
+    "AskResponse",
+    "BuildGateKind",
+    "BuildModuleSpec",
+    "BuildSessionStatus",
+    "BuildStepOutcome",
+    "ChangeRequest",
+    "ChangeResult",
     "CrossModelDiffReviewer",
     "DiffReviewClient",
     "DiffReviewPolicy",
     "DiffRiskAssessment",
+    "FrozenContractBundle",
+    "GatedBuildController",
     "HaltReason",
+    "HarnessEngine",
+    "HarnessMode",
+    "HarnessRouter",
+    "MilestoneDecision",
+    "MilestoneDigest",
     "PatchAttemptOutput",
     "PatchAttemptRequest",
     "PatchProducer",
@@ -47,11 +87,17 @@ __all__ = [
     "StageCommand",
     "StageName",
     "StageOutcome",
+    "StagedChange",
+    "UpdateModeController",
+    "UpdateSessionState",
+    "UpdateSubIntent",
     "VerificationHaltReport",
     "VerifyLoop",
     "VerifyLoopConfig",
     "assess_diff_risk",
     "build_review_messages",
+    "detect_update_intent",
     "run_builtin_stage0",
     "select_reviewer_model",
+    "topological_order",
 ]

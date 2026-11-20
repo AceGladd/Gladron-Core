@@ -27,10 +27,12 @@ from app.api.codemap import build_codemap_router
 from app.api.control import build_control_router
 from app.api.doctor import build_doctor_router
 from app.api.flight_log import build_flight_log_router, install_flight_log_middleware
+from app.api.harness import build_harness_router
 from app.api.llm import build_llm_router
 from app.api.memory import build_memory_router
 from app.api.planning import build_planning_router
 from app.api.static import build_static_router
+from app.api.system import build_system_router
 from app.api.techintel import build_techintel_router
 from app.api.vault import build_vault_router
 from app.api.verification import build_verification_router
@@ -45,11 +47,17 @@ from app.codemap.registry import ProviderRegistry
 from app.codemap.selection import InterfaceSkeletonProvider
 from app.codemap.service import CodeMapService
 from app.core.auth import RateLimiter, TokenAuth
-from app.core.config import DataDirs, Settings, WorkerPriority, load_policy, save_settings
+from app.core.config import (
+    DataDirs,
+    ExecutionMode,
+    Settings,
+    load_policy,
+    save_settings,
+)
 from app.core.enums import GateId, RunState
 from app.core.errors import ConfigError, GladronError, NotFoundError, VaultUnavailableError
 from app.core.event_log import EventBus, EventLog, EventRecord
-from app.core.flight_log import FlightRecorder
+from app.core.flight_log import NATIVE_DESKTOP_LOG_FILENAME, FlightRecorder
 from app.core.fsm_store import FsmStore
 from app.core.orchestrator import HaltReporter, Orchestrator
 from app.core.paths import resolve_within
@@ -99,11 +107,13 @@ from app.llm.factory import (
     build_providers,
     load_routes_from_db,
     load_settings_from_db,
+    make_execution_mode_default_routes_fn,
 )
 from app.llm.forensic import ForensicEngine
 from app.llm.inception import InceptionPipeline
 from app.llm.inception_interview import DecisionStore
 from app.llm.inception_stack import StackChallenger
+from app.llm.preflight import AmbiguityChecker
 from app.llm.prompts import PromptCompiler
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, RouterLLMClient
@@ -134,6 +144,8 @@ from app.techintel.registries.base import RegistryClient
 from app.techintel.resolver import ResolveContext
 from app.techintel.tech_lock import TechLock, load_lock
 from app.workers.base import WorkerAdapter
+from app.workers.custom_cli_store import load_custom_cli_manifests
+from app.workers.generic_cli import GenericCliAdapter
 from app.workers.registry import AdapterRegistry
 
 logger = logging.getLogger(__name__)
@@ -462,11 +474,19 @@ def _build_doctor_engine(ctx: DoctorContext) -> DoctorEngine:
         def _codemap_provider_probes() -> Mapping[str, ProbeResult]:
             probes: dict[str, ProbeResult] = {}
             try:
-                from app.codemap.graphify_provider import GraphifyProvider, load_facts
+                from app.codemap.graphify_provider import (
+                    GraphifyProvider,
+                    load_facts,
+                    resolve_graphify_command_prefix,
+                )
 
                 facts = load_facts()
+                gf_cmd = resolve_graphify_command_prefix(
+                    tools_dir=ctx.dirs.tools,
+                    repo_root=ctx.repo_root,
+                )
                 provider = GraphifyProvider(
-                    command_prefix=[sys.executable, "-m", "graphify"],
+                    command_prefix=gf_cmd,
                     facts=facts,
                     sandbox_home=ctx.dirs.root / "sandbox",
                 )
@@ -653,12 +673,19 @@ def build_runtime(
     mirror_writer = MirrorWriter(repo_for=_repo_for, brain_for=brain_for, adrs=adr_service)
 
     # (4) Code map: ProviderRegistry, MapManager, CodeMapService
+    repo_root = Path(__file__).resolve().parents[2]
     codemap_providers: dict[str, object] = {"builtin": BuiltinAstProvider()}
     pref_codemap = "builtin"
     try:
+        from app.codemap.graphify_provider import resolve_graphify_command_prefix
+
         gf_facts = load_facts()
+        gf_cmd = resolve_graphify_command_prefix(
+            tools_dir=dirs.tools,
+            repo_root=repo_root,
+        )
         codemap_providers["graphify"] = GraphifyProvider(
-            command_prefix=[sys.executable, "-m", "graphify"],
+            command_prefix=gf_cmd,
             facts=gf_facts,
             sandbox_home=dirs.root / "sandbox",
         )
@@ -759,11 +786,22 @@ def build_runtime(
         llm_providers = build_providers(vault)
 
     llm_registry = ModelRegistry(cache_path=dirs.cache / "models.json", providers=llm_providers)
+    default_mode_routes = make_execution_mode_default_routes_fn(
+        session_factory=session_factory,
+        vault=vault,
+        providers=llm_providers,
+        registry=llm_registry,
+        global_mode_getter=lambda: active_settings[0].execution_mode,
+    )
     llm_router = LLMRouter(
         providers=llm_providers,
         registry=llm_registry,
         session_factory=session_factory,
-        routes_for=lambda pid: load_routes_from_db(session_factory, pid),
+        routes_for=lambda pid: load_routes_from_db(
+            session_factory,
+            pid,
+            default_routes_for=default_mode_routes,
+        ),
         settings_for=lambda pid: load_settings_from_db(session_factory, pid),
         clock=clock,
         sleep=sleep,
@@ -771,13 +809,18 @@ def build_runtime(
     _ = RouterLLMClient(llm_router, project_id="default")
 
     # (7) Git layer, hooks, AdapterRegistry, MCP state
+    adapter_aliases: Final[dict[str, str]] = {"antigravity": "agy_headless"}
     adapter_registry: AdapterRegistry
     if overrides.adapters is not None:
         adapters_dict = dict(overrides.adapters)
         priority_list: list[str] = [
             str(name) for name in settings.worker_priority if str(name) in adapters_dict
         ] or list(adapters_dict.keys())
-        adapter_registry = AdapterRegistry(adapters=adapters_dict, priority=priority_list)
+        adapter_registry = AdapterRegistry(
+            adapters=adapters_dict,
+            priority=priority_list,
+            aliases=adapter_aliases,
+        )
     else:
         real_adapters: dict[str, WorkerAdapter] = {}
         try:
@@ -788,10 +831,38 @@ def build_runtime(
         except Exception as exc:
             logger.debug("Agy headless adapter unavailable: %s", exc)
 
+        try:
+            from app.workers.mcp_file import (
+                LocalNudgeChannel,
+                McpFileAdapter,
+                has_local_mcp_config,
+            )
+
+            real_adapters["mcp_file"] = McpFileAdapter(
+                nudge=LocalNudgeChannel(notifier_fn=lambda: notifier),
+                mcp_registered=has_local_mcp_config,
+            )
+        except Exception as exc:
+            logger.debug("MCP file adapter unavailable: %s", exc)
+
+        custom_manifests, manifest_errors = load_custom_cli_manifests(dirs.custom_clis)
+        for err_msg in manifest_errors:
+            logger.warning("Custom CLI manifest skipped during bootstrap: %s", err_msg)
+        for manifest in custom_manifests:
+            if manifest.name not in real_adapters:
+                real_adapters[manifest.name] = GenericCliAdapter(manifest)
+
         priority_list = [
             str(name) for name in settings.worker_priority if str(name) in real_adapters
-        ] or list(real_adapters.keys())
-        adapter_registry = AdapterRegistry(adapters=real_adapters, priority=priority_list)
+        ]
+        for adapter_name in real_adapters:
+            if adapter_name not in priority_list:
+                priority_list.append(adapter_name)
+        adapter_registry = AdapterRegistry(
+            adapters=real_adapters,
+            priority=priority_list,
+            aliases=adapter_aliases,
+        )
 
     # (8) Verification: gates in the spec §15 order with overrides.gate_overrides replacing by id, Verifier
     gate_deps = GateDeps(
@@ -893,8 +964,13 @@ def build_runtime(
 
     def _save_worker_priority(priority: Sequence[str]) -> None:
         updated = active_settings[0].model_copy(
-            update={"worker_priority": [cast(WorkerPriority, p) for p in priority]}
+            update={"worker_priority": [str(p) for p in priority]}
         )
+        save_settings(updated, dirs.root)
+        active_settings[0] = updated
+
+    def _save_execution_mode(mode: ExecutionMode) -> None:
+        updated = active_settings[0].model_copy(update={"execution_mode": mode})
         save_settings(updated, dirs.root)
         active_settings[0] = updated
 
@@ -908,6 +984,10 @@ def build_runtime(
         repo_for=_repo_for,
         brain_for=brain_for,
         tech_lock_for=_load_tech_lock_for,
+        ambiguity_checker=AmbiguityChecker(
+            router=llm_router,
+            mode=active_settings[0].preflight_llm,
+        ),
     )
     git_port = RealGitPort(
         session_factory=session_factory,
@@ -955,7 +1035,6 @@ def build_runtime(
     commander = orchestrator.commander()
 
     # (12) Doctor runner from engine logic imported from app.doctor
-    repo_root = Path(__file__).resolve().parents[2]
     runner_tool = overrides.tool_runner or default_tool_runner
 
     def _get_project_ids() -> Sequence[str]:
@@ -983,7 +1062,13 @@ def build_runtime(
     # (13) create_app with all routers
     token_auth = TokenAuth(overrides.token) if overrides.token is not None else TokenAuth()
     workspace_roots = WorkspaceRoots(active_settings[0], data_dir=dirs.root)
-    flight_recorder = FlightRecorder(log_dir=dirs.logs)
+    flight_recorder = FlightRecorder(
+        log_dir=dirs.logs,
+        native_log_paths=(
+            dirs.logs / NATIVE_DESKTOP_LOG_FILENAME,
+            repo_root / "logs" / NATIVE_DESKTOP_LOG_FILENAME,
+        ),
+    )
 
     static_dist = overrides.frontend_dist or (repo_root / "frontend" / "dist")
 
@@ -1006,6 +1091,12 @@ def build_runtime(
             session_factory=session_factory,
             router=llm_router,
             brain_for=brain_for,
+            flight_recorder=flight_recorder,
+        ),
+        build_harness_router(
+            token_auth=token_auth,
+            session_factory=session_factory,
+            router=llm_router,
         ),
         build_codemap_router(
             token_auth=token_auth,
@@ -1023,6 +1114,11 @@ def build_runtime(
             router=llm_router,
             providers=llm_providers,
             session_factory=session_factory,
+            vault=vault,
+            settings_store=lambda: active_settings[0],
+            save_execution_mode=_save_execution_mode,
+            worker_registry=adapter_registry,
+            custom_clis_dir=dirs.custom_clis,
         ),
         build_memory_router(
             token_auth=token_auth,
@@ -1068,6 +1164,11 @@ def build_runtime(
             token_auth=token_auth,
             recorder=flight_recorder,
         ),
+        build_system_router(
+            token_auth=token_auth,
+            repo_root=repo_root,
+            flight_recorder=flight_recorder,
+        ),
         build_workers_router(
             token_auth=token_auth,
             registry=adapter_registry,
@@ -1076,6 +1177,8 @@ def build_runtime(
             vault=vault,
             session_factory=session_factory,
             model_registry=llm_registry,
+            allowed_project_roots=workspace_roots,
+            custom_clis_dir=dirs.custom_clis,
         ),
         build_static_router(dist=static_dist),
     ]
@@ -1135,12 +1238,52 @@ async def _hourly_model_sync_loop(app: FastAPI) -> None:
         await asyncio.sleep(3600.0)
 
 
+def _is_benign_proactor_reset(context: Mapping[str, Any]) -> bool:
+    """Return True for harmless Windows Proactor WinError 10054 connection-lost callbacks."""
+    exc = context.get("exception")
+    if not isinstance(exc, ConnectionResetError) and not (
+        isinstance(exc, OSError) and getattr(exc, "winerror", None) == 10054
+    ):
+        return False
+    winerror = getattr(exc, "winerror", None)
+    if winerror is not None and winerror != 10054:
+        return False
+    msg = str(context.get("message", ""))
+    handle_repr = repr(context.get("handle", ""))
+    combined = f"{msg} {handle_repr}"
+    if "_ProactorBasePipeTransport._call_connection_lost" in combined:
+        return True
+    tb = getattr(exc, "__traceback__", None)
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        if code.co_name == "_call_connection_lost" and "proactor_events" in code.co_filename:
+            return True
+        tb = tb.tb_next
+    return False
+
+
 @asynccontextmanager
 async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
     """Execute asynchronous startup reconciliation and background loop initialization.
 
     Safely shuts down on exit or error.
     """
+    loop = asyncio.get_running_loop()
+    prev_exception_handler = loop.get_exception_handler()
+
+    def _loop_exception_handler(
+        running_loop: asyncio.AbstractEventLoop,
+        context: dict[str, Any],
+    ) -> None:
+        if _is_benign_proactor_reset(context):
+            return
+        if prev_exception_handler is not None:
+            prev_exception_handler(running_loop, context)
+        else:
+            running_loop.default_exception_handler(context)
+
+    loop.set_exception_handler(_loop_exception_handler)
+
     broken_pids: set[str] = set()
     all_pids: list[str] = []
 
@@ -1222,6 +1365,16 @@ async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
             logger.warning("Shutdown failure in orchestrator.stop_all: %s", exc.__class__.__name__)
 
         try:
+            active_tasks = getattr(runtime.app.state, "active_tasks", None)
+            if isinstance(active_tasks, set) and active_tasks:
+                snapshot = list(active_tasks)
+                for task in snapshot:
+                    task.cancel()
+                await asyncio.gather(*snapshot, return_exceptions=True)
+        except (GladronError, OSError) as exc:
+            logger.warning("Shutdown failure canceling active tasks: %s", exc.__class__.__name__)
+
+        try:
             if runtime.job_scheduler is not None:
                 tasks = list(runtime.job_scheduler.tasks)
                 for t in tasks:
@@ -1245,6 +1398,9 @@ async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
                 shutdown_recorder.close()
         except (GladronError, OSError) as exc:
             logger.warning("Shutdown failure in flight_recorder: %s", exc.__class__.__name__)
+        finally:
+            loop.set_exception_handler(prev_exception_handler)
+            runtime.app.state._lifespan_shutdown_done = True
 
 
 def create_production_app(

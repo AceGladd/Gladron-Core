@@ -1,0 +1,71 @@
+"""CPAC benchmark harness for measuring verified, cache-adjusted coding agent cost."""
+
+from __future__ import annotations
+
+from app.benchmark.metrics import (
+    compare_runs,
+    compute_net_cost_usd,
+    compute_percentile,
+    summarize_suite,
+)
+from app.benchmark.runner import (
+    BenchmarkRunner,
+    NoopExecutor,
+    SubprocessTaskExecutor,
+    TaskExecutor,
+    import_external_baseline,
+    import_external_run,
+    load_run_artifact,
+    load_suite,
+    render_comparison_markdown,
+    write_comparison_outputs,
+    write_results,
+    write_run_artifact,
+)
+from app.benchmark.schema import (
+    BenchmarkError,
+    BenchmarkRunArtifact,
+    BenchmarkSuite,
+    BenchmarkTask,
+    ComparisonReport,
+    ComparisonVerdict,
+    ExecutionTrace,
+    ModelPricing,
+    SuiteSummary,
+    TaskCategory,
+    TaskComplexity,
+    TaskRunResult,
+    TokenBreakdown,
+)
+
+__all__ = [
+    "BenchmarkError",
+    "BenchmarkRunArtifact",
+    "BenchmarkRunner",
+    "BenchmarkSuite",
+    "BenchmarkTask",
+    "ComparisonReport",
+    "ComparisonVerdict",
+    "ExecutionTrace",
+    "ModelPricing",
+    "NoopExecutor",
+    "SubprocessTaskExecutor",
+    "SuiteSummary",
+    "TaskCategory",
+    "TaskComplexity",
+    "TaskExecutor",
+    "TaskRunResult",
+    "TokenBreakdown",
+    "compare_runs",
+    "compute_net_cost_usd",
+    "compute_percentile",
+    "import_external_baseline",
+    "import_external_run",
+    "load_run_artifact",
+    "load_suite",
+    "render_comparison_markdown",
+    "summarize_suite",
+    "write_comparison_outputs",
+    "write_results",
+    "write_run_artifact",
+]

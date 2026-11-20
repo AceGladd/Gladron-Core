@@ -17,9 +17,13 @@ from pathlib import Path
 SKIP_DIR_NAMES: frozenset[str] = frozenset(
     {
         ".git", ".venv", ".venv-spikes", "venv", "node_modules", "__pycache__", ".mypy_cache",
-        ".pytest_cache", ".ruff_cache", "graphify-out", ".gladron", "dist", "build", "fixtures",
-        "out", "reference",
+        ".pytest_cache", ".ruff_cache", "graphify-out", ".gladron", "dist", "dist.staging",
+        "dist.prev", "webview_profile", "build", "fixtures", "out", "reference",
     }
+)
+SKIP_REL_PATHS: tuple[tuple[str, ...], ...] = (
+    (".gladron_brain", "webview_profile"),
+    ("frontend", "dist.staging"),
 )
 SUFFIX_LANG: dict[str, str] = {
     ".py": "python", ".ts": "clike", ".tsx": "clike", ".js": "clike", ".jsx": "clike", ".ps1": "hash",
@@ -183,15 +187,25 @@ def scan_text_source(source: str, path: str, language: str) -> list[Violation]:
     return _comment_violations(comments, path)
 
 
+def _is_skipped_dir(path: Path) -> bool:
+    if path.name in SKIP_DIR_NAMES:
+        return True
+    lowered = tuple(part.lower() for part in path.parts)
+    return any(len(lowered) >= len(rel) and lowered[-len(rel) :] == rel for rel in SKIP_REL_PATHS)
+
+
 def iter_files(root: Path) -> Iterator[Path]:
     if root.is_file():
         if root.suffix in SUFFIX_LANG:
             yield root
         return
     for current, directories, files in os.walk(root):
-        directories[:] = sorted(name for name in directories if name not in SKIP_DIR_NAMES)
+        current_path = Path(current)
+        directories[:] = sorted(
+            name for name in directories if not _is_skipped_dir(current_path / name)
+        )
         for name in sorted(files):
-            candidate = Path(current) / name
+            candidate = current_path / name
             if candidate.suffix in SUFFIX_LANG:
                 yield candidate
 

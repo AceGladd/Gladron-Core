@@ -413,6 +413,50 @@
         "title": "ArrView",
         "type": "object"
       },
+      "AskResponse": {
+        "additionalProperties": false,
+        "description": "Read-only UPDATE/ask response using Zone A + Zone B + 0-token symbol slices.",
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "cache_hit_ratio": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "cache_savings_usd": {
+            "default": 0.0,
+            "title": "Cache Savings Usd",
+            "type": "number"
+          },
+          "compaction_performed": {
+            "default": false,
+            "title": "Compaction Performed",
+            "type": "boolean"
+          },
+          "next_compaction_state": {
+            "$ref": "#/components/schemas/CompactionState"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenBreakdown"
+          },
+          "zone_a_sha256": {
+            "title": "Zone A Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer",
+          "zone_a_sha256",
+          "tokens"
+        ],
+        "title": "AskResponse",
+        "type": "object"
+      },
       "AttemptView": {
         "description": "View model representing a verification attempt.",
         "properties": {
@@ -612,6 +656,137 @@
         "title": "BudgetUpdateRequest",
         "type": "object"
       },
+      "ChangeResult": {
+        "additionalProperties": false,
+        "description": "Structured verified output and CPAC telemetry returned by HarnessEngine.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "assistant_summary": {
+            "default": "",
+            "title": "Assistant Summary",
+            "type": "string"
+          },
+          "attempts": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "cache_hit_ratio": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "cache_savings_usd": {
+            "default": 0.0,
+            "title": "Cache Savings Usd",
+            "type": "number"
+          },
+          "compaction_performed": {
+            "default": false,
+            "title": "Compaction Performed",
+            "type": "boolean"
+          },
+          "files_touched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files Touched",
+            "type": "array"
+          },
+          "halt_report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halt Report"
+          },
+          "mode": {
+            "enum": [
+              "update",
+              "build",
+              "mcp"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "net_cost_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Net Cost Usd",
+            "type": "number"
+          },
+          "next_compaction_state": {
+            "$ref": "#/components/schemas/CompactionState"
+          },
+          "patch_apply_failures": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Patch Apply Failures",
+            "type": "integer"
+          },
+          "raw_log_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Raw Log Tokens",
+            "type": "integer"
+          },
+          "review_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sliced_log_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sliced Log Tokens",
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenBreakdown"
+          },
+          "triage_used": {
+            "default": false,
+            "title": "Triage Used",
+            "type": "boolean"
+          },
+          "unified_diff": {
+            "default": "",
+            "title": "Unified Diff",
+            "type": "string"
+          },
+          "verification_summary": {
+            "title": "Verification Summary",
+            "type": "string"
+          },
+          "zone_a_sha256": {
+            "default": "",
+            "title": "Zone A Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "mode",
+          "verification_summary"
+        ],
+        "title": "ChangeResult",
+        "type": "object"
+      },
       "ChatExchangeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -802,6 +977,42 @@
           "message"
         ],
         "title": "CommandResponse",
+        "type": "object"
+      },
+      "CompactionState": {
+        "additionalProperties": false,
+        "description": "Persisted boundary of the latest immutable Zone B batch compaction checkpoint.",
+        "properties": {
+          "compacted_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted Summary"
+          },
+          "compacted_up_to_index": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Compacted Up To Index",
+            "type": "integer"
+          },
+          "compacted_up_to_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted Up To Message Id"
+          }
+        },
+        "title": "CompactionState",
         "type": "object"
       },
       "ContextResponse": {
@@ -2363,6 +2574,219 @@
           "content"
         ],
         "title": "HaltReportResponse",
+        "type": "object"
+      },
+      "HarnessTelemetryResponse": {
+        "additionalProperties": false,
+        "description": "Live rolling CPAC, cache hit ratio, and net savings telemetry from CostLedger.",
+        "properties": {
+          "accepted_tasks": {
+            "minimum": 0.0,
+            "title": "Accepted Tasks",
+            "type": "integer"
+          },
+          "cache_hit_ratio": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "cache_savings_usd": {
+            "default": 0.0,
+            "title": "Cache Savings Usd",
+            "type": "number"
+          },
+          "cpac_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpac Usd"
+          },
+          "first_pass_rate": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "First Pass Rate",
+            "type": "number"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tokens_cache_read": {
+            "minimum": 0.0,
+            "title": "Tokens Cache Read",
+            "type": "integer"
+          },
+          "tokens_cache_write": {
+            "minimum": 0.0,
+            "title": "Tokens Cache Write",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "minimum": 0.0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "minimum": 0.0,
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_calls": {
+            "minimum": 0.0,
+            "title": "Total Calls",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "minimum": 0.0,
+            "title": "Total Cost Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "project_id",
+          "total_calls",
+          "accepted_tasks",
+          "total_cost_usd",
+          "cache_hit_ratio",
+          "first_pass_rate",
+          "tokens_in",
+          "tokens_cache_read",
+          "tokens_cache_write",
+          "tokens_out"
+        ],
+        "title": "HarnessTelemetryResponse",
+        "type": "object"
+      },
+      "HarnessUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for running a verified UPDATE or read-only ask turn via HarnessEngine.",
+        "properties": {
+          "acceptance_criteria": {
+            "default": "",
+            "title": "Acceptance Criteria",
+            "type": "string"
+          },
+          "max_attempts": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "update",
+            "enum": [
+              "auto",
+              "ask",
+              "update"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "session_key": {
+            "default": "default",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Session Key",
+            "type": "string"
+          },
+          "stage_in_worktree": {
+            "default": true,
+            "title": "Stage In Worktree",
+            "type": "boolean"
+          },
+          "target_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Files",
+            "type": "array"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "verify_commands": {
+            "items": {
+              "$ref": "#/components/schemas/StageCommand"
+            },
+            "title": "Verify Commands",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "HarnessUpdateRequest",
+        "type": "object"
+      },
+      "HarnessUpdateResponse": {
+        "additionalProperties": false,
+        "description": "Response from POST /api/projects/{project_id}/harness/update.",
+        "properties": {
+          "ask_response": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AskResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved_mode": {
+            "enum": [
+              "ask",
+              "update"
+            ],
+            "title": "Resolved Mode",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Id"
+          }
+        },
+        "required": [
+          "resolved_mode"
+        ],
+        "title": "HarnessUpdateResponse",
         "type": "object"
       },
       "InceptionAnswerRequest": {
@@ -4146,6 +4570,132 @@
         "title": "RetryFromLevelRequest",
         "type": "object"
       },
+      "ReviewIssue": {
+        "additionalProperties": false,
+        "description": "Single blocking defect reported by the diff reviewer.",
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "message": {
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "default": "high",
+            "enum": [
+              "critical",
+              "high",
+              "medium"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "suggested_fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Fix"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ReviewIssue",
+        "type": "object"
+      },
+      "ReviewVerdict": {
+        "additionalProperties": false,
+        "description": "Structured verdict from CrossModelDiffReviewer including cross-family provenance.",
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "blocking_issues": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewIssue"
+            },
+            "title": "Blocking Issues",
+            "type": "array"
+          },
+          "cross_family": {
+            "title": "Cross Family",
+            "type": "boolean"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          },
+          "non_blocking_notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Non Blocking Notes",
+            "type": "array"
+          },
+          "reviewer_model": {
+            "minLength": 1,
+            "title": "Reviewer Model",
+            "type": "string"
+          },
+          "risk_level": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Risk Level",
+            "type": "string"
+          },
+          "skipped": {
+            "default": false,
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approved",
+          "reviewer_model",
+          "cross_family",
+          "risk_level"
+        ],
+        "title": "ReviewVerdict",
+        "type": "object"
+      },
       "RouteEntry": {
         "additionalProperties": false,
         "description": "Routing destination and optional quota fallback for a specific purpose or default.",
@@ -4607,6 +5157,107 @@
         "title": "StackChallengeReport",
         "type": "object"
       },
+      "StageCommand": {
+        "additionalProperties": false,
+        "description": "Single deterministic verification command belonging to one VerifyLoop stage.",
+        "properties": {
+          "argv": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Argv",
+            "type": "array"
+          },
+          "stage": {
+            "enum": [
+              "stage_0_syntax_stubs",
+              "stage_1_lint_type",
+              "stage_2_targeted_tests",
+              "stage_3_security"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 120.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1800.0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "tool": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "pytest",
+              "mypy",
+              "ruff",
+              "tsc",
+              "vitest",
+              "eslint",
+              "cargo"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "argv"
+        ],
+        "title": "StageCommand",
+        "type": "object"
+      },
+      "StagedActionRequest": {
+        "additionalProperties": false,
+        "description": "Request payload targeting a staged worktree change for apply or rollback.",
+        "properties": {
+          "stage_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Stage Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id"
+        ],
+        "title": "StagedActionRequest",
+        "type": "object"
+      },
+      "StagedActionResponse": {
+        "additionalProperties": false,
+        "description": "Outcome of applying or rolling back a staged harness worktree diff.",
+        "properties": {
+          "files_touched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files Touched",
+            "type": "array"
+          },
+          "stage_id": {
+            "title": "Stage Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "staged",
+              "applied",
+              "rolled_back"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id",
+          "status"
+        ],
+        "title": "StagedActionResponse",
+        "type": "object"
+      },
       "TelemetrySummaryResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4742,6 +5393,38 @@
           "enabled"
         ],
         "title": "ToggleAutoPilotRequest",
+        "type": "object"
+      },
+      "TokenBreakdown": {
+        "additionalProperties": false,
+        "description": "Cache-aware token accounting for one task or an entire suite.",
+        "properties": {
+          "tokens_cache_read": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Tokens Cache Read",
+            "type": "integer"
+          },
+          "tokens_cache_write": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Tokens Cache Write",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "title": "TokenBreakdown",
         "type": "object"
       },
       "UiLogBatchInput": {
@@ -8614,6 +9297,204 @@
         "summary": "Get Project Execution Mode Preflight",
         "tags": [
           "llm"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/harness/apply": {
+      "post": {
+        "operationId": "harness_apply_api_projects__project_id__harness_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagedActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Harness Apply",
+        "tags": [
+          "harness"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/harness/rollback": {
+      "post": {
+        "operationId": "harness_rollback_api_projects__project_id__harness_rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagedActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Harness Rollback",
+        "tags": [
+          "harness"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/harness/telemetry": {
+      "get": {
+        "operationId": "harness_telemetry_api_projects__project_id__harness_telemetry_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Harness Telemetry",
+        "tags": [
+          "harness"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/harness/update": {
+      "post": {
+        "operationId": "harness_update_api_projects__project_id__harness_update_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarnessUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessUpdateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Harness Update",
+        "tags": [
+          "harness"
         ]
       }
     },

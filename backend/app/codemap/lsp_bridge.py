@@ -6,6 +6,7 @@ import ast
 import asyncio
 import contextlib
 import json
+import os
 import re
 import shutil
 from collections.abc import Mapping, Sequence
@@ -92,9 +93,26 @@ class LspDiagnostic(FrozenModel):
 
 
 def discover_language_server(language: LspLanguage) -> tuple[str, ...] | None:
-    """Auto-discover an installed LSP server binary on PATH for language, or return None."""
+    """Auto-discover an installed LSP server binary on PATH (plus Windows npm/WinGet dirs)."""
+    extra_path = ""
+    if os.name == "nt" and getattr(shutil.which, "__module__", "") == "shutil":
+        extra_dirs: list[str] = []
+        app_data = os.environ.get("APPDATA")
+        if app_data:
+            npm_bin = Path(app_data) / "npm"
+            if npm_bin.is_dir():
+                extra_dirs.append(str(npm_bin))
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            winget_links = Path(local_app) / "Microsoft" / "WinGet" / "Links"
+            if winget_links.is_dir():
+                extra_dirs.append(str(winget_links))
+        extra_path = os.pathsep.join(extra_dirs)
+
     for candidate in _DEFAULT_SERVER_CANDIDATES.get(language, ()):
         resolved = shutil.which(candidate[0])
+        if resolved is None and extra_path:
+            resolved = shutil.which(candidate[0], path=extra_path)
         if resolved is not None:
             return (resolved, *candidate[1:])
     return None

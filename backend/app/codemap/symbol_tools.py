@@ -23,6 +23,41 @@ from app.core.types import FrozenModel
 _MAX_LINE_CHARS: Final[int] = 300
 _MAX_FALLBACK_FILE_BYTES: Final[int] = 500_000
 
+
+def _resolve_cli_binary(name: str) -> str | None:
+    """Resolve a CLI binary on PATH, falling back to standard Windows WinGet/npm install dirs."""
+    direct = shutil.which(name)
+    if direct is not None:
+        return direct
+    if os.name != "nt" or getattr(shutil.which, "__module__", "") != "shutil":
+        return None
+    extra_dirs: list[str] = []
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        winget_links = Path(local_app) / "Microsoft" / "WinGet" / "Links"
+        if winget_links.is_dir():
+            extra_dirs.append(str(winget_links))
+        winget_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if winget_pkgs.is_dir():
+            for pkg in winget_pkgs.iterdir():
+                if not pkg.is_dir():
+                    continue
+                if (pkg / f"{name}.exe").is_file():
+                    extra_dirs.append(str(pkg))
+                extra_dirs.extend(
+                    str(child)
+                    for child in pkg.iterdir()
+                    if child.is_dir() and (child / f"{name}.exe").is_file()
+                )
+    app_data = os.environ.get("APPDATA")
+    if app_data:
+        npm_bin = Path(app_data) / "npm"
+        if npm_bin.is_dir():
+            extra_dirs.append(str(npm_bin))
+    if not extra_dirs:
+        return None
+    return shutil.which(name, path=os.pathsep.join(extra_dirs))
+
 _SKIP_DIRS: Final[frozenset[str]] = frozenset(
     {
         ".git",
@@ -201,7 +236,7 @@ def search_text(
     if not resolved.is_dir():
         raise NotFoundError(f"Repository directory not found: {resolved}")
 
-    rg_bin = shutil.which("rg")
+    rg_bin = _resolve_cli_binary("rg")
     if rg_bin is not None:
         argv: list[str] = [
             rg_bin,
@@ -277,7 +312,7 @@ def search_ast(
     if not resolved.is_dir():
         raise NotFoundError(f"Repository directory not found: {resolved}")
 
-    sg_bin = shutil.which("sg") or shutil.which("ast-grep")
+    sg_bin = _resolve_cli_binary("sg") or _resolve_cli_binary("ast-grep")
     if sg_bin is None:
         return AstSearchResult(
             pattern=pattern,

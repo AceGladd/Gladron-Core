@@ -926,12 +926,13 @@ export const llm = {
         explicitRaw !== null && typeof explicitRaw === "object" && !Array.isArray(explicitRaw)
           ? (explicitRaw as Record<string, RouteEntry>)
           : {};
-      if (Object.keys(explicit).length > 0) {
-        return explicit;
-      }
       const effRaw = "effective_routes" in res ? res.effective_routes : undefined;
-      if (effRaw !== null && typeof effRaw === "object" && !Array.isArray(effRaw)) {
-        return effRaw as Record<string, RouteEntry>;
+      const effective =
+        effRaw !== null && typeof effRaw === "object" && !Array.isArray(effRaw)
+          ? (effRaw as Record<string, RouteEntry>)
+          : {};
+      if (Object.keys(effective).length > 0) {
+        return effective;
       }
       return explicit;
     }

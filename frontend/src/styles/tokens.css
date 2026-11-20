@@ -97,6 +97,27 @@
   --accent-glow: rgba(225, 29, 72, 0.28);
 }
 
+:root[data-theme="midnight"] {
+  --color-background: #09060d;
+  --color-card: #120b18;
+  --color-raised: #1a1124;
+  --color-border: #3a1c38;
+  --color-muted-bg: #221329;
+  --color-primary: #f43f5e;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-background: #f6f7fb;
+  --color-card: #ffffff;
+  --color-raised: #eef0f6;
+  --color-border: #d7dbe6;
+  --color-foreground: #12151f;
+  --color-muted: #52596b;
+  --color-muted-bg: #e4e8f2;
+  --color-primary: #e11d48;
+}
+
 html,
 body,
 #root {
@@ -168,10 +189,83 @@ dialog::backdrop {
 
 .agy-titlebar-drag {
   -webkit-app-region: drag;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .agy-titlebar-nodrag {
   -webkit-app-region: no-drag;
+}
+
+/* Desktop shell chrome discipline: prevent accidental text selection on UI chrome */
+header,
+aside,
+nav,
+button,
+[role="button"],
+[role="tab"],
+[role="tablist"],
+[role="menubar"],
+[role="menu"],
+[role="menuitem"],
+[data-testid="layout-topbar"],
+[data-testid="layout-sidebar"],
+[data-testid="layout-bottombar"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Preserve explicit text selection inside chat content, code, logs, diffs, and inputs */
+input,
+textarea,
+[contenteditable="true"],
+[contenteditable=""],
+pre,
+code,
+[data-testid^="chat-message-"],
+[data-testid="chat-messages"],
+[data-testid="log-viewer"],
+[data-selectable="true"],
+.monaco-editor,
+.select-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@keyframes gladron-splash-logo {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+    filter: drop-shadow(0 0 0 rgba(225, 29, 72, 0));
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.03);
+    filter: drop-shadow(0 0 28px rgba(225, 29, 72, 0.55));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: drop-shadow(0 0 18px rgba(225, 29, 72, 0.35));
+  }
+}
+
+@keyframes gladron-splash-overlay {
+  0%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.gladron-splash-overlay {
+  animation: gladron-splash-overlay 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.gladron-splash-logo {
+  animation: gladron-splash-logo 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -15,16 +17,26 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import TokenAuth
+from app.core.config import DEFAULT_EXECUTION_MODE, ExecutionMode, Settings
 from app.core.errors import NotFoundError, ValidationFailure
 from app.core.middleware import make_auth_dependency
 from app.core.security import SecretVault
-from app.core.types import FrozenModel
+from app.core.types import FrozenModel, ProbeResult
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
 from app.db.session import session_scope
-from app.llm.factory import PROVIDER_BRANDS
+from app.llm.execution_mode import (
+    build_cli_mode_routes,
+    configured_api_brands,
+    evaluate_execution_mode_preflight,
+    list_available_cli_providers,
+    normalize_execution_mode,
+    resolve_mode_default_routes,
+    resolve_project_execution_mode,
+)
+from app.llm.factory import PROVIDER_BRANDS, VAULT_KEY_NAMES
 from app.llm.registry import ModelRegistry
-from app.llm.router import LLMRouter
+from app.llm.router import LLMRouter, Route
 from app.llm.types import (
     PURPOSES,
     CompletionRequest,
@@ -33,6 +45,7 @@ from app.llm.types import (
     ProviderClient,
 )
 from app.memory.brain_store import validate_project_id
+from app.workers.cli_catalog import list_cli_catalog
 
 
 class RefreshModelsRequest(FrozenModel):
@@ -98,6 +111,22 @@ class CustomEndpointRequest(FrozenModel):
     output_price_per_mtok: float = Field(default=0.0, ge=0.0)
 
 
+class PutGlobalExecutionModeRequest(FrozenModel):
+    """Payload to switch Gladron Core's global execution mode without restart."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    mode: ExecutionMode
+
+
+class PutProjectExecutionModeRequest(FrozenModel):
+    """Payload to configure or clear a per-project execution mode override."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    mode: ExecutionMode | None = None
+    use_global: bool = False
+    cli_provider: str | None = None
+
+
 def _is_key_set_for_brand(
     brand_id: str,
     vault_key: str | None,
@@ -105,13 +134,20 @@ def _is_key_set_for_brand(
     vault: SecretVault | None,
     providers: Mapping[str, ProviderClient],
 ) -> bool:
+    client = providers.get(brand_id)
+    is_avail_fn = getattr(client, "is_available", None) if client is not None else None
+    if callable(is_avail_fn):
+        try:
+            return bool(is_avail_fn())
+        except Exception as exc:
+            _err = exc
+            return False
     if keyless:
         return True
     if vault is not None and vault_key is not None and (
         vault.has(vault_key) or vault.has(brand_id)
     ):
         return True
-    client = providers.get(brand_id)
     if client is not None:
         kg = getattr(client, "key_getter", None)
         if callable(kg):
@@ -119,6 +155,24 @@ def _is_key_set_for_brand(
                 return kg() is not None
             except Exception as exc:
                 _err = exc
+    return False
+
+
+_CLI_MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def _normalize_route_provider(provider: str) -> str:
+    """Normalize legacy/short CLI provider aliases to canonical provider identifiers."""
+    cleaned = provider.strip()
+    if cleaned == "antigravity":
+        return "antigravity_cli"
+    return cleaned
+
+
+def _is_valid_cli_route_model(provider: str, model: str) -> bool:
+    """Return True when a CLI provider carries a valid dynamic CLI model slug."""
+    if provider == "antigravity_cli" or provider.endswith("_cli"):
+        return bool(_CLI_MODEL_SLUG_RE.match(model.strip()))
     return False
 
 
@@ -141,6 +195,10 @@ def build_llm_router(
     providers: Mapping[str, ProviderClient],
     session_factory: sessionmaker[Session],
     vault: SecretVault | None = None,
+    settings_store: Callable[[], Settings] | None = None,
+    save_execution_mode: Callable[[ExecutionMode], None] | None = None,
+    worker_registry: Any | None = None,
+    custom_clis_dir: Path | None = None,
 ) -> APIRouter:
     """Build and configure the FastAPI router for LLM management endpoints."""
     api_router = APIRouter(
@@ -148,7 +206,107 @@ def build_llm_router(
         dependencies=[Depends(make_auth_dependency(token_auth))],
     )
 
+    fallback_global_mode: list[ExecutionMode] = [DEFAULT_EXECUTION_MODE]
     bg_refresh_task: asyncio.Task[dict[str, str]] | None = None
+
+    def _current_global_mode() -> ExecutionMode:
+        if settings_store is not None:
+            try:
+                return normalize_execution_mode(
+                    getattr(settings_store(), "execution_mode", DEFAULT_EXECUTION_MODE),
+                    DEFAULT_EXECUTION_MODE,
+                )
+            except Exception:
+                return fallback_global_mode[0]
+        return fallback_global_mode[0]
+
+    async def _probe_workers_safe() -> dict[str, ProbeResult] | None:
+        if worker_registry is None:
+            return None
+        probe_fn = getattr(worker_registry, "probe_all", None)
+        if not callable(probe_fn):
+            return None
+        try:
+            raw = await probe_fn()
+            if isinstance(raw, Mapping):
+                return {
+                    str(k): v
+                    for k, v in raw.items()
+                    if isinstance(v, ProbeResult)
+                }
+        except Exception:
+            return None
+        return None
+
+    async def _installed_cli_tools_safe(
+        worker_probes: Mapping[str, ProbeResult] | None,
+    ) -> list[str]:
+        if worker_probes is not None:
+            ok_names = {name for name, probe in worker_probes.items() if probe.ok}
+            aliases = getattr(worker_registry, "_aliases", None)
+            if isinstance(aliases, Mapping):
+                for alias_name, target_name in aliases.items():
+                    if target_name in ok_names:
+                        ok_names.add(str(alias_name))
+            return sorted(ok_names)
+        try:
+            from app.workers.custom_cli_store import load_custom_cli_manifests
+
+            manifests: list[Any] = []
+            if custom_clis_dir is not None:
+                manifests, _errs = await asyncio.to_thread(
+                    load_custom_cli_manifests, custom_clis_dir
+                )
+            entries = await asyncio.to_thread(
+                list_cli_catalog,
+                registry,
+                custom_manifests=manifests,
+            )
+            return [entry.tool_id for entry in entries if entry.installed]
+        except Exception:
+            return []
+
+    def _global_mode_response() -> dict[str, Any]:
+        mode = _current_global_mode()
+        return {
+            "mode": mode,
+            "available_modes": ["cli", "direct_api", "hybrid"],
+            "configured_api_providers": configured_api_brands(vault, VAULT_KEY_NAMES),
+            "available_cli_providers": list_available_cli_providers(
+                providers, brands=PROVIDER_BRANDS
+            ),
+        }
+
+    async def _project_execution_mode_payload(
+        project_id: str,
+        s_json: Mapping[str, object],
+    ) -> dict[str, Any]:
+        global_mode = _current_global_mode()
+        mode, source, cli_provider = resolve_project_execution_mode(
+            s_json,
+            global_mode=global_mode,
+        )
+        worker_probes = await _probe_workers_safe()
+        installed_tools = await _installed_cli_tools_safe(worker_probes)
+        preflight = evaluate_execution_mode_preflight(
+            s_json=s_json,
+            global_mode=global_mode,
+            vault=vault,
+            providers=providers,
+            brands=PROVIDER_BRANDS,
+            vault_key_names=VAULT_KEY_NAMES,
+            worker_probes=worker_probes,
+            installed_cli_tools=installed_tools,
+            tool_aliases=getattr(worker_registry, "_aliases", None),
+        )
+        return {
+            "project_id": project_id,
+            "mode": mode,
+            "global_mode": global_mode,
+            "source": source,
+            "cli_provider": cli_provider or preflight.active_cli_provider,
+            "preflight": preflight.model_dump(),
+        }
 
     def _build_brands_list() -> list[dict[str, object]]:
         cat_status = registry.catalog_status()
@@ -200,7 +358,7 @@ def build_llm_router(
 
     @api_router.get("/api/llm/brands")
     async def list_brands() -> list[dict[str, object]]:
-        """List all 10 provider brands with key presence (never values) and catalog status."""
+        """List all provider brands with key/CLI readiness (never values) and catalog status."""
         return _build_brands_list()
 
     @api_router.get("/api/llm/catalog")
@@ -320,7 +478,97 @@ def build_llm_router(
             s_json = proj.settings_json if isinstance(proj.settings_json, dict) else {}
             llm_cfg = s_json.get("llm", {}) if isinstance(s_json, dict) else {}
             routes = llm_cfg.get("routes", {}) if isinstance(llm_cfg, dict) else {}
-            return {"routes": routes}
+            effective_routes: dict[str, Any] = {}
+            default_source = "explicit" if routes else "unset"
+            mode, _source, _pref = resolve_project_execution_mode(
+                s_json,
+                global_mode=_current_global_mode(),
+            )
+            if not routes:
+                resolved, resolved_source = resolve_mode_default_routes(
+                    s_json=s_json,
+                    vault=vault,
+                    providers=providers,
+                    brands=PROVIDER_BRANDS,
+                    vault_key_names=VAULT_KEY_NAMES,
+                    models=registry.list(),
+                    global_mode=_current_global_mode(),
+                )
+                if resolved:
+                    default_source = resolved_source
+                    for purpose, route in resolved.items():
+                        entry: dict[str, Any] = {
+                            "provider": route.provider,
+                            "model": route.model,
+                        }
+                        if route.fallback_provider is not None:
+                            entry["fallback_provider"] = route.fallback_provider
+                        if route.fallback_model is not None:
+                            entry["fallback_model"] = route.fallback_model
+                        effective_routes[purpose] = entry
+            else:
+                # Heal any stale/missing purpose routes dynamically against the live synced catalog
+                all_models = registry.list()
+                valid_by_provider: dict[str, set[str]] = {}
+                for m in all_models:
+                    valid_by_provider.setdefault(m.provider, set()).add(m.id)
+
+                default_entry = routes.get("default")
+                seed_provider: str | None = (
+                    str(default_entry.get("provider"))
+                    if isinstance(default_entry, dict) and default_entry.get("provider")
+                    else None
+                )
+                if seed_provider is None:
+                    for val in routes.values():
+                        if isinstance(val, dict) and val.get("provider"):
+                            seed_provider = str(val.get("provider"))
+                            break
+
+                recommended: dict[str, Route] = {}
+                if seed_provider and valid_by_provider.get(seed_provider):
+                    recommended = build_cli_mode_routes(seed_provider, all_models)
+
+                if recommended:
+                    for purpose_key in ("default", *PURPOSES):
+                        existing_entry = routes.get(purpose_key)
+                        if isinstance(existing_entry, dict):
+                            ep = str(existing_entry.get("provider") or "")
+                            em = str(existing_entry.get("model") or "")
+                            is_custom = bool(existing_entry.get("custom", False))
+                            known_models = valid_by_provider.get(ep, set())
+                            model_valid = bool(em) and (
+                                is_custom or not known_models or em in known_models
+                            )
+                            if model_valid:
+                                healed = dict(existing_entry)
+                                fb_p = str(healed.get("fallback_provider") or "")
+                                fb_m = str(healed.get("fallback_model") or "")
+                                fb_known = valid_by_provider.get(fb_p, set())
+                                if fb_p and fb_m and fb_known and fb_m not in fb_known:
+                                    rec = recommended.get(purpose_key)
+                                    if rec and rec.fallback_model:
+                                        healed["fallback_provider"] = rec.fallback_provider
+                                        healed["fallback_model"] = rec.fallback_model
+                                effective_routes[purpose_key] = healed
+                                continue
+                        rec_route = recommended.get(purpose_key)
+                        if rec_route is not None:
+                            rec_entry: dict[str, Any] = {
+                                "provider": rec_route.provider,
+                                "model": rec_route.model,
+                            }
+                            if rec_route.fallback_provider is not None:
+                                rec_entry["fallback_provider"] = rec_route.fallback_provider
+                            if rec_route.fallback_model is not None:
+                                rec_entry["fallback_model"] = rec_route.fallback_model
+                            effective_routes[purpose_key] = rec_entry
+            return {
+                "routes": routes,
+                "effective_routes": effective_routes,
+                "default_source": default_source,
+                "execution_mode": mode,
+            }
 
     @api_router.put("/api/projects/{project_id}/llm/routes")
     async def put_project_routes(
@@ -328,6 +576,7 @@ def build_llm_router(
     ) -> dict[str, Any]:
         """Update task purpose routing designations (including default and fallback) for a project."""
         valid_id = validate_project_id(project_id)
+        normalized_routes: dict[str, RouteEntry] = {}
 
         for purpose, route_entry in body.routes.items():
             if purpose != "default" and purpose not in PURPOSES:
@@ -335,27 +584,35 @@ def build_llm_router(
                     f"Unknown purpose: {purpose!r}",
                     details={"purpose": purpose},
                 )
-            if route_entry.provider not in providers:
+            norm_provider = _normalize_route_provider(route_entry.provider)
+            if norm_provider not in providers:
                 raise ValidationFailure(
                     f"Unknown provider: {route_entry.provider!r}",
                     details={"provider": route_entry.provider},
                 )
-            if not route_entry.custom:
-                m = registry.get(route_entry.provider, route_entry.model)
+            if not route_entry.custom and not _is_valid_cli_route_model(
+                norm_provider, route_entry.model
+            ):
+                m = registry.get(norm_provider, route_entry.model)
                 if m is None:
                     raise ValidationFailure(
                         f"Model {route_entry.model!r} not in registry for "
-                        f"provider {route_entry.provider!r}",
+                        f"provider {norm_provider!r}",
                         details={
-                            "provider": route_entry.provider,
+                            "provider": norm_provider,
                             "model": route_entry.model,
                         },
                     )
 
-            fb_prov = (
+            fb_prov_raw = (
                 route_entry.fallback_provider.strip()
                 if route_entry.fallback_provider is not None
                 and route_entry.fallback_provider.strip()
+                else None
+            )
+            fb_prov = (
+                _normalize_route_provider(fb_prov_raw)
+                if fb_prov_raw is not None
                 else None
             )
             fb_mod = (
@@ -375,15 +632,17 @@ def build_llm_router(
                         f"Unknown fallback provider: {fb_prov!r}",
                         details={"fallback_provider": fb_prov},
                     )
-                if fb_prov == route_entry.provider and fb_mod == route_entry.model:
+                if fb_prov == norm_provider and fb_mod == route_entry.model:
                     raise ValidationFailure(
                         "Fallback route must differ from primary route",
                         details={
-                            "provider": route_entry.provider,
+                            "provider": norm_provider,
                             "model": route_entry.model,
                         },
                     )
-                if not route_entry.custom:
+                if not route_entry.custom and not _is_valid_cli_route_model(
+                    fb_prov, fb_mod
+                ):
                     fb_m_info = registry.get(fb_prov, fb_mod)
                     if fb_m_info is None:
                         raise ValidationFailure(
@@ -395,6 +654,14 @@ def build_llm_router(
                             },
                         )
 
+            normalized_routes[purpose] = RouteEntry(
+                provider=norm_provider,
+                model=route_entry.model.strip(),
+                custom=route_entry.custom,
+                fallback_provider=fb_prov,
+                fallback_model=fb_mod,
+            )
+
         with session_factory() as session:
             proj = session.get(Project, valid_id)
             if proj is None:
@@ -405,8 +672,8 @@ def build_llm_router(
             s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
             llm_cfg = dict(s_json.get("llm", {})) if isinstance(s_json.get("llm"), dict) else {}
             llm_cfg["routes"] = {
-                purpose: route_entry.model_dump()
-                for purpose, route_entry in body.routes.items()
+                purpose: entry.model_dump()
+                for purpose, entry in normalized_routes.items()
             }
             s_json["llm"] = llm_cfg
             proj.settings_json = s_json
@@ -414,8 +681,8 @@ def build_llm_router(
 
         return {
             "routes": {
-                purpose: route_entry.model_dump()
-                for purpose, route_entry in body.routes.items()
+                purpose: entry.model_dump()
+                for purpose, entry in normalized_routes.items()
             }
         }
 
@@ -571,5 +838,97 @@ def build_llm_router(
             "spent_today_usd": spent_today,
             "daily_budget_usd": daily_budget,
         }
+
+    @api_router.get("/api/llm/execution-mode")
+    async def get_global_execution_mode() -> dict[str, Any]:
+        """Return global default execution mode and detected capabilities."""
+        return _global_mode_response()
+
+    @api_router.put("/api/llm/execution-mode")
+    async def put_global_execution_mode(
+        body: PutGlobalExecutionModeRequest,
+    ) -> dict[str, Any]:
+        """Switch global default execution mode at runtime without restart."""
+        fallback_global_mode[0] = body.mode
+        if save_execution_mode is not None:
+            save_execution_mode(body.mode)
+        return _global_mode_response()
+
+    @api_router.get("/api/projects/{project_id}/execution-mode")
+    async def get_project_execution_mode(project_id: str) -> dict[str, Any]:
+        """Return resolved execution mode and preflight readiness for a project."""
+        valid_id = validate_project_id(project_id)
+        with session_factory() as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+        return await _project_execution_mode_payload(valid_id, s_json)
+
+    @api_router.put("/api/projects/{project_id}/execution-mode")
+    async def put_project_execution_mode(
+        project_id: str,
+        body: PutProjectExecutionModeRequest,
+    ) -> dict[str, Any]:
+        """Set or reset a per-project execution mode override and evaluate readiness."""
+        valid_id = validate_project_id(project_id)
+        if not body.use_global and body.mode is None:
+            raise ValidationFailure(
+                "Either provide mode or set use_global=true",
+                details={"project_id": valid_id},
+            )
+        with session_scope(session_factory) as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+            raw_exec = s_json.get("execution")
+            exec_cfg = dict(raw_exec) if isinstance(raw_exec, dict) else {}
+            if body.use_global:
+                s_json.pop("execution_mode", None)
+                exec_cfg.pop("mode", None)
+                if body.cli_provider is None:
+                    exec_cfg.pop("cli_provider", None)
+            else:
+                s_json["execution_mode"] = body.mode
+                exec_cfg["mode"] = body.mode
+            if body.cli_provider is not None:
+                cli_clean = body.cli_provider.strip()
+                if cli_clean:
+                    if cli_clean not in providers:
+                        raise ValidationFailure(
+                            f"Unknown CLI provider: {body.cli_provider!r}",
+                            details={"cli_provider": body.cli_provider},
+                        )
+                    exec_cfg["cli_provider"] = cli_clean
+                else:
+                    exec_cfg.pop("cli_provider", None)
+            if exec_cfg:
+                s_json["execution"] = exec_cfg
+            else:
+                s_json.pop("execution", None)
+            proj.settings_json = s_json
+        return await _project_execution_mode_payload(valid_id, s_json)
+
+    @api_router.get("/api/projects/{project_id}/execution-mode/preflight")
+    async def get_project_execution_mode_preflight(project_id: str) -> dict[str, Any]:
+        """Run instant preflight readiness check for the project's active execution mode."""
+        valid_id = validate_project_id(project_id)
+        with session_factory() as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+        payload = await _project_execution_mode_payload(valid_id, s_json)
+        return dict(payload["preflight"])
 
     return api_router

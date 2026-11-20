@@ -1795,7 +1795,12 @@ export function App(): ReactElement {
                 setPlanDrawerTab(tab ?? "plan");
                 openProjectDrawer("plan");
               }}
-              onBackToChat={() => handleSelectWorkspaceView("chat")}
+              onBackToChat={() => {
+                if (selfUpdateProjectId) {
+                  select(selfUpdateProjectId);
+                }
+                handleSelectWorkspaceView("chat");
+              }}
             />
           </ErrorBoundary>
         ) : workspaceView === "automations" ? (

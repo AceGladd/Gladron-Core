@@ -1,9 +1,9 @@
 /**
- * Project models panel: catalog browser, usage, sync status, and debounced routing
+ * Project models panel: clean catalog browser, sync status, and debounced routing
  * with quota fallback and per-purpose overrides.
  */
 
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 
 import type { CatalogModel, ProviderBrand, RouteEntry } from "../../api/types";
 import { logUiEvent } from "../../api/uiLogger";
@@ -23,6 +23,181 @@ export const PURPOSE_KEYS = [
   "summarize",
 ] as const;
 
+function stripEffortSuffix(modelId: string): { base: string; tier: string } {
+  const lower = modelId.toLowerCase();
+  for (const tier of ["xhigh", "high", "medium", "low"]) {
+    const suffix = `-${tier}`;
+    if (lower.endsWith(suffix)) {
+      return { base: modelId.slice(0, -suffix.length), tier };
+    }
+  }
+  return { base: modelId, tier: "" };
+}
+
+function inferFamily(provider: string, modelId: string): string {
+  const lower = modelId.toLowerCase();
+  if (lower.includes("claude")) return "anthropic";
+  if (lower.includes("gemini")) return "google";
+  if (lower.includes("gpt") || lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4")) {
+    return "openai";
+  }
+  return provider.toLowerCase();
+}
+
+function capabilityRank(modelId: string): number {
+  const lower = modelId.toLowerCase();
+  if (/(flash|mini|haiku|lite|nano)/.test(lower)) return 20;
+  if (lower.includes("neon")) return 100;
+  if (lower.includes("hydrogen")) return 92;
+  if (lower.includes("opus")) return 88;
+  if (lower.includes("sonnet")) return 84;
+  if (lower.includes("pro")) return 78;
+  if (lower.includes("argon")) return 74;
+  if (/(gpt-5|o3|o4)/.test(lower)) return 72;
+  if (lower.includes("gpt-4")) return 66;
+  if (lower.includes("gpt-oss")) return 55;
+  return 45;
+}
+
+function versionRank(modelId: string): number {
+  const pair = /(\d+)[.-](\d+)/.exec(modelId);
+  if (pair) return Number(pair[1]) * 10 + Number(pair[2]);
+  const single = /(\d+)/.exec(modelId);
+  return single ? Number(single[1]) * 10 : 0;
+}
+
+function pickBestModel(
+  candidates: readonly string[],
+  scorer: (id: string) => number,
+): string {
+  let best = candidates[0] ?? "";
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (const id of candidates) {
+    const score = scorer(id);
+    if (score > bestScore) {
+      bestScore = score;
+      best = id;
+    }
+  }
+  return best;
+}
+
+export function computeSmartDefaultRoutes(
+  models: readonly CatalogModel[],
+  preferredProvider: string,
+): RouteMap {
+  const providerIds = models
+    .filter((m) => m.provider === preferredProvider)
+    .map((m) => m.id);
+  if (providerIds.length === 0) return {};
+
+  const tierScoreCoder: Record<string, number> = {
+    high: 30,
+    xhigh: 25,
+    medium: 18,
+    "": 14,
+    low: 6,
+  };
+  const coder = pickBestModel(providerIds, (id) => {
+    const { tier } = stripEffortSuffix(id);
+    return capabilityRank(id) * 1000 + (tierScoreCoder[tier] ?? 10) * 10 + versionRank(id);
+  });
+  const coderFamily = inferFamily(preferredProvider, coder);
+  const { base: coderBase } = stripEffortSuffix(coder);
+
+  const reviewerCandidates = providerIds.filter((id) => id !== coder);
+  const reviewer = pickBestModel(
+    reviewerCandidates.length > 0 ? reviewerCandidates : providerIds,
+    (id) => {
+      const famBonus = inferFamily(preferredProvider, id) !== coderFamily ? 100_000 : 0;
+      const { tier } = stripEffortSuffix(id);
+      return famBonus + capabilityRank(id) * 1000 + (tierScoreCoder[tier] ?? 10) * 10 + versionRank(id);
+    },
+  );
+  const reviewerFamily = inferFamily(preferredProvider, reviewer);
+
+  const altCandidates = providerIds.filter((id) => id !== coder && id !== reviewer);
+  const altReviewer = pickBestModel(
+    altCandidates.length > 0 ? altCandidates : [reviewer],
+    (id) => {
+      const fam = inferFamily(preferredProvider, id);
+      const famBonus = fam !== coderFamily && fam !== reviewerFamily ? 100_000 : fam !== coderFamily ? 50_000 : 0;
+      const { tier } = stripEffortSuffix(id);
+      return famBonus + capabilityRank(id) * 1000 + (tierScoreCoder[tier] ?? 10) * 10 + versionRank(id);
+    },
+  );
+
+  const tierScoreChat: Record<string, number> = {
+    medium: 30,
+    high: 24,
+    "": 16,
+    low: 10,
+    xhigh: 8,
+  };
+  const chatModel = pickBestModel(providerIds, (id) => {
+    const { base, tier } = stripEffortSuffix(id);
+    const sameBase = base.toLowerCase() === coderBase.toLowerCase() ? 100_000 : 0;
+    return sameBase + capabilityRank(id) * 1000 + (tierScoreChat[tier] ?? 10) * 10 + versionRank(id);
+  });
+
+  const tierScoreFast: Record<string, number> = {
+    medium: 24,
+    low: 20,
+    "": 16,
+    high: 10,
+    xhigh: 4,
+  };
+  const fastModel = pickBestModel(providerIds, (id) => {
+    const lower = id.toLowerCase();
+    const { tier } = stripEffortSuffix(id);
+    const fastBonus = /(flash|mini|haiku|lite|nano)/.test(lower)
+      ? 200_000
+      : tier === "low"
+        ? 100_000
+        : 0;
+    return fastBonus + (tierScoreFast[tier] ?? 10) * 100 + versionRank(id);
+  });
+
+  const coderRoute: RouteEntry = {
+    provider: preferredProvider,
+    model: coder,
+    fallback_provider: preferredProvider,
+    fallback_model: reviewer,
+  };
+  const chatRoute: RouteEntry = {
+    provider: preferredProvider,
+    model: chatModel,
+    fallback_provider: preferredProvider,
+    fallback_model: reviewer,
+  };
+  const fastRoute: RouteEntry = {
+    provider: preferredProvider,
+    model: fastModel,
+    fallback_provider: preferredProvider,
+    fallback_model: reviewer,
+  };
+  const reviewerRoute: RouteEntry = {
+    provider: preferredProvider,
+    model: reviewer,
+    fallback_provider: preferredProvider,
+    fallback_model: altReviewer,
+  };
+
+  const routes: RouteMap = { default: coderRoute };
+  for (const purpose of PURPOSE_KEYS) {
+    if (purpose === "audit" || purpose === "red_team") {
+      routes[purpose] = reviewerRoute;
+    } else if (purpose === "chat") {
+      routes[purpose] = chatRoute;
+    } else if (purpose === "research" || purpose === "preflight" || purpose === "summarize") {
+      routes[purpose] = fastRoute;
+    } else {
+      routes[purpose] = coderRoute;
+    }
+  }
+  return routes;
+}
+
 export type PurposeKey = (typeof PURPOSE_KEYS)[number];
 
 export const ROUTE_SAVE_DEBOUNCE_MS = 300;
@@ -33,15 +208,6 @@ export interface ModelsPanelProps {
 }
 
 type RouteMap = Record<string, RouteEntry>;
-
-function usageLine(
-  usage: { tokens_in: number; tokens_out: number; calls: number; cost_usd: number } | undefined,
-): string {
-  if (!usage) {
-    return "0 in · 0 out · 0 calls · $0.00";
-  }
-  return `${usage.tokens_in} in · ${usage.tokens_out} out · ${usage.calls} calls · $${usage.cost_usd.toFixed(2)}`;
-}
 
 function lastSyncLabel(brands: ProviderBrand[]): string {
   const timestamps = brands
@@ -70,10 +236,8 @@ function routeValidationError(routes: RouteMap): string | null {
 export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactElement {
   const catalog = useSettingsStore((s) => s.catalog);
   const routesByProject = useSettingsStore((s) => s.routesByProject);
-  const usageByProject = useSettingsStore((s) => s.usageByProject);
   const routeError = useSettingsStore((s) => s.error.routes);
   const loadCatalog = useSettingsStore((s) => s.loadCatalog);
-  const loadUsage = useSettingsStore((s) => s.loadUsage);
   const syncModels = useSettingsStore((s) => s.syncModels);
   const saveRoutes = useSettingsStore((s) => s.saveRoutes);
 
@@ -82,7 +246,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
   const effectiveRoutes: RouteMap = draftRoutes ?? storeRoutes;
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [overridesOpen, setOverridesOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -90,28 +253,21 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
 
   const brands = Array.isArray(catalog?.brands) ? catalog.brands : [];
   const models = Array.isArray(catalog?.models) ? catalog.models : [];
-  const usage = usageByProject[projectId];
   const activeBrandId = selectedBrand ?? brands[0]?.id ?? "";
   const activeBrand = brands.find((brand) => brand.id === activeBrandId) ?? null;
   const brandModels = models.filter((model) => model.provider === activeBrandId);
-  const tags = useMemo(
-    () => [...new Set(brandModels.flatMap((model) => model.tags))].sort(),
-    [brandModels],
-  );
   const visibleModels = brandModels.filter(
     (model) =>
-      (search.trim() === "" ||
-        model.id.toLowerCase().includes(search.trim().toLowerCase())) &&
-      (activeTag === null || model.tags.includes(activeTag)),
+      search.trim() === "" ||
+      model.id.toLowerCase().includes(search.trim().toLowerCase()),
   );
 
   useEffect(() => {
     void loadCatalog().catch(() => undefined);
-    void loadUsage(projectId).catch(() => undefined);
-  }, [projectId, loadCatalog, loadUsage]);
+  }, [projectId, loadCatalog]);
 
   useEffect(() => {
-    if (pendingRoutes === null) {
+    if (pendingRoutes === null || !projectId) {
       return;
     }
     const timer = setTimeout(() => {
@@ -137,6 +293,62 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
     model: "",
   };
 
+  const applySmartDefaults = (replaceAll: boolean, freshModels?: readonly CatalogModel[]): void => {
+    const sourceModels = freshModels ?? models;
+    const preferredProvider =
+      defaultRoute.provider ||
+      (brands.some((b) => b.id === "antigravity_cli" && b.key_set) ? "antigravity_cli" : activeBrandId);
+    if (!preferredProvider) return;
+
+    const smart = computeSmartDefaultRoutes(sourceModels, preferredProvider);
+    if (Object.keys(smart).length === 0) return;
+
+    if (replaceAll) {
+      commitRoutes(smart);
+      return;
+    }
+
+    const validByProvider = new Map<string, Set<string>>();
+    for (const m of sourceModels) {
+      const bucket = validByProvider.get(m.provider) ?? new Set<string>();
+      bucket.add(m.id);
+      validByProvider.set(m.provider, bucket);
+    }
+
+    let changed = false;
+    const merged: RouteMap = { ...effectiveRoutes };
+    for (const key of ["default", ...PURPOSE_KEYS]) {
+      const existing = merged[key];
+      const rec = smart[key];
+      if (!rec) continue;
+      if (!existing || !existing.provider || !existing.model) {
+        merged[key] = rec;
+        changed = true;
+        continue;
+      }
+      const known = validByProvider.get(existing.provider);
+      if (known && known.size > 0 && !known.has(existing.model)) {
+        merged[key] = rec;
+        changed = true;
+        continue;
+      }
+      if (existing.fallback_provider && existing.fallback_model) {
+        const fbKnown = validByProvider.get(existing.fallback_provider);
+        if (fbKnown && fbKnown.size > 0 && !fbKnown.has(existing.fallback_model)) {
+          merged[key] = {
+            ...existing,
+            fallback_provider: rec.fallback_provider ?? null,
+            fallback_model: rec.fallback_model ?? null,
+          };
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      commitRoutes(merged);
+    }
+  };
+
   const modelsForProvider = (provider: string): CatalogModel[] =>
     models.filter((model) => model.provider === provider);
 
@@ -154,7 +366,7 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
   ): ReactElement => (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-16 shrink-0 text-[11px] text-muted">Primary</span>
+        <span className="w-16 shrink-0 text-[0.6875rem] text-muted">Primary</span>
         <select
           aria-label={`${keyPrefix} primary brand`}
           disabled={disabled}
@@ -190,7 +402,7 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-16 shrink-0 text-[11px] text-muted">Fallback</span>
+        <span className="w-16 shrink-0 text-[0.6875rem] text-muted">Fallback</span>
         <select
           aria-label={`${keyPrefix} fallback brand`}
           disabled={disabled}
@@ -226,7 +438,7 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
           ))}
         </select>
       </div>
-      <p className="text-[10px] text-muted">
+      <p className="text-[0.625rem] text-muted">
         Quota fallback — used only when the primary is out of quota or rate limited.
       </p>
     </div>
@@ -239,11 +451,8 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
           <div className="text-sm font-semibold text-foreground">
             {models.length} model(s) · last sync: {lastSyncLabel(brands)}
           </div>
-          <div className="text-[11px] text-muted" data-testid="usage-totals">
-            Total: {usageLine(usage?.totals)} · Today ${(usage?.spent_today_usd ?? 0).toFixed(2)}
-            {usage?.daily_budget_usd !== null && usage?.daily_budget_usd !== undefined
-              ? ` of $${usage.daily_budget_usd.toFixed(2)}`
-              : " · no daily budget"}
+          <div className="text-[0.6875rem] text-muted">
+            Select a provider brand to inspect models and set your default primary or fallback.
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -265,6 +474,12 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                 detail: { project_id: projectId, active_brand: activeBrandId },
               });
               void syncModels()
+                .then(() => {
+                  const latestCatalog = useSettingsStore.getState().catalog;
+                  if (latestCatalog && Array.isArray(latestCatalog.models) && latestCatalog.models.length > 0) {
+                    applySmartDefaults(false, latestCatalog.models);
+                  }
+                })
                 .catch((err: unknown) => {
                   const msg = err instanceof Error ? err.message : String(err);
                   logUiEvent({
@@ -291,7 +506,7 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
         >
           {brands.map((brand) => {
             const selected = brand.id === activeBrandId;
-            const keyStatus = brand.key_set ? "Key set" : brand.keyless ? "Local" : "No key";
+            const keyStatus = keyStatusText(brand);
             return (
               <button
                 key={brand.id}
@@ -300,7 +515,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                 aria-current={selected ? "true" : undefined}
                 onClick={() => {
                   setSelectedBrand(brand.id);
-                  setActiveTag(null);
                 }}
                 className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-left transition-colors ${
                   selected
@@ -313,9 +527,9 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                     <BrandIcon brand={brand.id} size={14} />
                     <span className="truncate font-medium">{brand.label}</span>
                   </span>
-                  <span className="shrink-0 text-[10px]">{brand.models}</span>
+                  <span className="shrink-0 text-[0.625rem]">{brand.models}</span>
                 </span>
-                <span className="flex items-center gap-1.5 text-[10px]">
+                <span className="flex items-center gap-1.5 text-[0.625rem]">
                   <span
                     aria-hidden="true"
                     className={`inline-block h-1.5 w-1.5 rounded-full ${
@@ -334,101 +548,82 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
           })}
         </div>
 
-        <div className="min-w-0 flex-1 space-y-2 rounded border border-border bg-card p-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="search"
-              aria-label="Search models"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search models…"
-              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-            />
-            {tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                aria-pressed={activeTag === tag}
-                onClick={() => setActiveTag(activeTag === tag ? null : tag)}
-                className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                  activeTag === tag
-                    ? "border-primary text-primary"
-                    : "border-border text-muted hover:text-foreground"
-                }`}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-
+        <div className="min-w-0 flex-1 space-y-2.5 rounded border border-border bg-card p-3">
           {activeBrand && (
-            <p className="text-[11px] text-muted">
-              {activeBrand.label} · {keyStatusText(activeBrand)}
-            </p>
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+              <div className="flex items-center gap-2">
+                <BrandIcon brand={activeBrand.id} size={16} />
+                <span className="text-sm font-semibold text-foreground">{activeBrand.label}</span>
+              </div>
+              <span className="text-[0.6875rem] text-muted">{keyStatusText(activeBrand)}</span>
+            </div>
           )}
+
+          <input
+            type="search"
+            aria-label="Search models"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search models…"
+            className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+          />
 
           {visibleModels.length === 0 ? (
             <p className="p-4 text-center text-xs text-muted">No models for this brand.</p>
           ) : (
-            <ul className="space-y-1">
+            <ul className="space-y-1.5">
               {visibleModels.map((model) => {
-                const modelUsage = usage?.by_model.find(
-                  (row) => row.provider === model.provider && row.model === model.id,
-                );
+                const isPrimary =
+                  defaultRoute.provider === model.provider && defaultRoute.model === model.id;
+                const isFallback =
+                  defaultRoute.fallback_provider === model.provider &&
+                  defaultRoute.fallback_model === model.id;
                 return (
                   <li
                     key={`${model.provider}:${model.id}`}
                     data-testid={`model-row-${model.id}`}
-                    className="rounded border border-border bg-raised p-2"
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 transition-colors ${
+                      isPrimary
+                        ? "border-primary/60 bg-primary/10"
+                        : "border-border bg-raised"
+                    }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <BrandIcon brand={model.provider} size={14} />
-                        <span className="truncate font-mono text-xs text-foreground">{model.id}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <BrandIcon brand={model.provider} size={14} />
+                      <span className="truncate font-mono text-xs text-foreground">
+                        {model.id}
                       </span>
-                      <span className="flex gap-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            updateRoute("default", {
-                              ...defaultRoute,
-                              provider: model.provider,
-                              model: model.id,
-                            })
-                          }
-                        >
-                          Use as primary
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            updateRoute("default", {
-                              ...defaultRoute,
-                              fallback_provider: model.provider,
-                              fallback_model: model.id,
-                            })
-                          }
-                        >
-                          Use as fallback
-                        </Button>
-                      </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-muted">
-                      {model.tags.map((tag) => (
-                        <Badge key={tag} tone="neutral">
-                          {tag}
-                        </Badge>
-                      ))}
-                      <span>context {model.context_window ?? "unknown"}</span>
-                      <span data-testid={`model-price-${model.id}`} className="font-mono text-foreground">
-                        {`$${(model.input_price_per_mtok ?? 0).toFixed(2)} in · $${(model.output_price_per_mtok ?? 0).toFixed(2)} out / 1M`}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-[10px] text-foreground" data-testid={`model-usage-${model.id}`}>
-                      {usageLine(modelUsage)}
-                    </div>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant={isPrimary ? "primary" : "ghost"}
+                        aria-pressed={isPrimary}
+                        onClick={() =>
+                          updateRoute("default", {
+                            ...defaultRoute,
+                            provider: model.provider,
+                            model: model.id,
+                          })
+                        }
+                      >
+                        {isPrimary ? "Default" : "Use as primary"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={isFallback ? "secondary" : "ghost"}
+                        aria-pressed={isFallback}
+                        onClick={() =>
+                          updateRoute("default", {
+                            ...defaultRoute,
+                            fallback_provider: model.provider,
+                            fallback_model: model.id,
+                          })
+                        }
+                      >
+                        {isFallback ? "Fallback active" : "Use as fallback"}
+                      </Button>
+                    </span>
                   </li>
                 );
               })}
@@ -439,8 +634,20 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
 
       <Card title="Purpose Model Routes">
         <div className="space-y-3">
+          {(brands.some((b) => b.id === "antigravity_cli" && b.key_set) ||
+            Object.values(effectiveRoutes).some((r) => r.provider === "antigravity_cli")) && (
+            <div
+              data-testid="antigravity-routing-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-800/70 bg-emerald-950/30 px-3 py-2 text-[0.6875rem] text-emerald-200"
+            >
+              <span className="font-medium">
+                Brain &amp; Planning: Antigravity Session Quota (No API Key Required)
+              </span>
+              <Badge tone="success">Session Quota · Included</Badge>
+            </div>
+          )}
           <div data-testid="route-row-default" className="space-y-2">
-            <div className="font-mono text-[11px] font-semibold uppercase text-foreground">
+            <div className="font-mono text-[0.6875rem] font-semibold uppercase text-foreground">
               Default (all purposes)
             </div>
             {renderRouteEditor(
@@ -450,7 +657,7 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
             )}
           </div>
 
-          <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button
               size="sm"
               variant="ghost"
@@ -459,6 +666,17 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
             >
               Per-purpose overrides
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="auto-select-best-routes-btn"
+              disabled={models.length === 0}
+              onClick={() => applySmartDefaults(true)}
+            >
+              Auto-Select Best Models
+            </Button>
+          </div>
+          <div>
             {overridesOpen && (
               <div className="mt-2 space-y-2" data-testid="per-purpose-list">
                 {PURPOSE_KEYS.map((purpose) => {
@@ -473,10 +691,10 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                       className="space-y-1 rounded border border-border bg-raised p-2"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-[11px] uppercase text-foreground">
+                        <span className="font-mono text-[0.6875rem] uppercase text-foreground">
                           {purpose}
                         </span>
-                        <label className="flex items-center gap-1 text-[10px] text-muted">
+                        <label className="flex items-center gap-1 text-[0.625rem] text-muted">
                           <input
                             type="checkbox"
                             aria-label={`Inherit default for ${purpose}`}
@@ -519,7 +737,10 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
 }
 
 function keyStatusText(brand: ProviderBrand): string {
+  if (brand.id === "antigravity_cli") {
+    return brand.key_set ? "Session Quota · Ready" : "CLI Not Detected";
+  }
   if (brand.key_set) return "Key set";
-  if (brand.keyless) return "Local";
+  if (brand.keyless) return brand.local ? "Local" : "Session Quota";
   return "No key";
 }

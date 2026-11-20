@@ -509,3 +509,25 @@ def test_harness_api_update_apply_rollback_and_telemetry(tmp_path: Path) -> None
     assert tdata["tokens_cache_read"] == 1_500
     assert tdata["cache_hit_ratio"] > 0.0
 
+
+def test_autodetect_verify_commands_ts_and_python(tmp_path: Path) -> None:
+    """Auto-detector finds local tsc only outside detached worktree and ruff in both modes."""
+    from app.api.harness import autodetect_verify_commands
+
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+    tsc_path = tmp_path / "node_modules" / ".bin" / "tsc.cmd"
+    tsc_path.parent.mkdir(parents=True, exist_ok=True)
+    tsc_path.write_text("@echo off\n", encoding="utf-8")
+
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    ruff_path = tmp_path / ".venv" / "Scripts" / "ruff.exe"
+    ruff_path.parent.mkdir(parents=True, exist_ok=True)
+    ruff_path.write_bytes(b"")
+
+    direct_cmds = autodetect_verify_commands(tmp_path, isolated_worktree=False)
+    assert {cmd.tool for cmd in direct_cmds} == {"tsc", "ruff"}
+
+    isolated_cmds = autodetect_verify_commands(tmp_path, isolated_worktree=True)
+    assert [cmd.tool for cmd in isolated_cmds] == ["ruff"]
+
+

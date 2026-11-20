@@ -22,6 +22,56 @@ from app.harness.update_mode import AskResponse, UpdateModeController, detect_up
 from app.harness.verify_loop import StageCommand
 
 
+def autodetect_verify_commands(
+    repo_root: Path,
+    *,
+    isolated_worktree: bool = False,
+) -> list[StageCommand]:
+    """Discover zero-config local type/lint verification commands for a project repository."""
+    commands: list[StageCommand] = []
+    if not repo_root.is_dir():
+        return commands
+
+    # TypeScript check requires node_modules visible in cwd (skip in detached temp worktree
+    # where gitignored node_modules is absent; Stage 0 tree-sitter TS/TSX AST guard still runs)
+    if not isolated_worktree and (repo_root / "tsconfig.json").is_file():
+        for rel_bin in (
+            Path("node_modules") / ".bin" / "tsc.cmd",
+            Path("node_modules") / ".bin" / "tsc",
+        ):
+            tsc_bin = repo_root / rel_bin
+            if tsc_bin.is_file():
+                commands.append(
+                    StageCommand(
+                        stage="stage_1_lint_type",
+                        tool="tsc",
+                        argv=[str(tsc_bin), "--noEmit"],
+                        timeout_s=90.0,
+                    )
+                )
+                break
+
+    # Python ruff lint works cleanly in detached worktrees without site-packages
+    if (repo_root / "pyproject.toml").is_file():
+        for rel_bin in (
+            Path(".venv") / "Scripts" / "ruff.exe",
+            Path(".venv") / "bin" / "ruff",
+        ):
+            ruff_bin = repo_root / rel_bin
+            if ruff_bin.is_file():
+                commands.append(
+                    StageCommand(
+                        stage="stage_1_lint_type",
+                        tool="ruff",
+                        argv=[str(ruff_bin), "check", "."],
+                        timeout_s=60.0,
+                    )
+                )
+                break
+
+    return commands
+
+
 class HarnessUpdateRequest(FrozenModel):
     """Request payload for running a verified UPDATE or read-only ask turn via HarnessEngine."""
 
@@ -126,6 +176,21 @@ def build_harness_router(
                 ask_response=ask_res,
             )
 
+        if body.stage_in_worktree and not (repo_root / ".git").exists():
+            raise ValidationFailure(
+                "Isolated staging requires a Git repository in the project folder "
+                "(run 'git init' and make an initial commit first)."
+            )
+
+        effective_verify = (
+            list(body.verify_commands)
+            if body.verify_commands
+            else autodetect_verify_commands(
+                repo_root,
+                isolated_worktree=body.stage_in_worktree,
+            )
+        )
+
         change_res, staged = await active_controller.run_update(
             project_id=project_id,
             session_key=body.session_key,
@@ -133,7 +198,7 @@ def build_harness_router(
             prompt=body.prompt,
             target_files=body.target_files,
             acceptance_criteria=body.acceptance_criteria,
-            verify_commands=body.verify_commands,
+            verify_commands=effective_verify,
             max_attempts=body.max_attempts,
             task_id=body.task_id,
             stage_in_worktree=body.stage_in_worktree,

@@ -32,14 +32,31 @@ export function parse<T>(value: unknown, guard: (v: unknown) => v is T, what: st
 // Core Schemas from docs/openapi.json
 // ============================================================================
 
+export type ProjectStageKey = "planning" | "coder" | "tester" | "reviewer";
+
+export interface ProjectPermissionsConfig {
+  workspace_scope: "repo_only" | "repo_and_docs" | "custom";
+  allow_external_dirs: boolean;
+  terminal_sandbox: "workspace_write" | "read_only" | "unrestricted";
+  network_access: boolean;
+  enforce_git_hooks: boolean;
+}
+
 export interface ProjectItem {
   id: string;
   name: string;
   repo_path: string;
   base_branch: string;
   created_at: string;
-  onboarding_status?: string;
-  is_existing_codebase?: boolean;
+  onboarding_status?: string | undefined;
+  is_existing_codebase?: boolean | undefined;
+  is_prepared?: boolean | undefined;
+  auto_pilot?: boolean | undefined;
+  execution_policy?: "turbo" | "manual" | undefined;
+  model_preference?: string | null | undefined;
+  reviewer_preference?: string | null | undefined;
+  stage_models?: Partial<Record<ProjectStageKey, string>> | Record<string, string> | undefined;
+  permissions?: ProjectPermissionsConfig | undefined;
 }
 
 export type ProjectItemResponse = ProjectItem;
@@ -48,6 +65,17 @@ export interface CreateProjectRequest {
   name: string;
   repo_path: string;
   base_branch?: string;
+}
+
+export interface PatchProjectRequest {
+  name?: string | undefined;
+  auto_pilot?: boolean | undefined;
+  execution_policy?: "turbo" | "manual" | undefined;
+  model_preference?: string | null | undefined;
+  reviewer_preference?: string | null | undefined;
+  stage_models?: Record<string, string> | undefined;
+  permissions?: ProjectPermissionsConfig | undefined;
+  safety?: SafetyModesConfig | undefined;
 }
 
 export type ModuleKind = "CODE" | "TEST" | "DOCS" | "SPIKE" | "INFRA";
@@ -441,6 +469,8 @@ export interface ChatSession {
   model: string | null;
   created_at: string;
   updated_at: string;
+  active_job?: boolean;
+  active_job_started_at?: string | null | undefined;
 }
 
 export type ChatRole = "user" | "assistant" | "system";
@@ -646,6 +676,31 @@ export interface SafetyModesConfig {
   strict_mode: boolean;
 }
 
+export type DoctorStatus = "OK" | "WARN" | "FAIL";
+
+export interface NormalizedDoctorCheck {
+  check: string;
+  status: DoctorStatus;
+  cause?: string | undefined;
+  fix_command?: string | undefined;
+  id?: string | undefined;
+  group?: string | undefined;
+}
+
+export interface DoctorFixOutcome {
+  check_id: string;
+  applied: boolean;
+  message: string;
+}
+
+export interface DoctorReportNormalized {
+  ok: boolean;
+  overall?: DoctorStatus | undefined;
+  counts?: Record<string, number> | undefined;
+  checks: NormalizedDoctorCheck[];
+  outcomes?: DoctorFixOutcome[] | undefined;
+}
+
 export interface CliSetupStep {
   step_number: number;
   title: string;
@@ -678,6 +733,125 @@ export interface CliToolEntry {
   setup_steps: CliSetupStep[];
   docs_url: string;
   env_var_name: string;
+  auth_mode?: string | undefined;
+  requires_api_key?: boolean | undefined;
+  is_custom?: boolean | undefined;
+}
+
+export type ExecutionMode = "cli" | "direct_api" | "hybrid";
+
+export interface ExecutionModePreflight {
+  mode: ExecutionMode;
+  global_mode: ExecutionMode;
+  source: "project" | "global";
+  ready: boolean;
+  status: "ready" | "action_required";
+  summary: string;
+  missing_requirements: string[];
+  configured_api_providers: string[];
+  available_cli_providers: string[];
+  available_worker_adapters: string[];
+  active_cli_provider: string | null;
+  active_coder_tool: string | null;
+  active_reviewer_tool: string | null;
+}
+
+export interface GlobalExecutionModeResponse {
+  mode: ExecutionMode;
+  available_modes: ExecutionMode[];
+  configured_api_providers: string[];
+  available_cli_providers: string[];
+}
+
+export interface ProjectExecutionModeResponse {
+  project_id: string;
+  mode: ExecutionMode;
+  global_mode: ExecutionMode;
+  source: "project" | "global";
+  cli_provider: string | null;
+  preflight: ExecutionModePreflight;
+}
+
+export interface UpdateProjectExecutionModeRequest {
+  mode?: ExecutionMode | null | undefined;
+  use_global?: boolean | undefined;
+  cli_provider?: string | null | undefined;
+}
+
+export interface CustomCliItem {
+  tool_id: string;
+  name: string;
+  display_name: string;
+  command: string[];
+  prompt_via: "arg" | "stdin" | "file";
+  cwd_mode: "process_cwd";
+  version_args: string[];
+  quota_patterns: string[];
+  auth_patterns: string[];
+  timeout_s: number;
+  default_model: string;
+  compatible_providers: string[];
+  docs_url: string;
+  env_var_name: string;
+  requires_api_key: boolean;
+  raw_toml: string;
+  installed?: boolean | undefined;
+  resolved_path?: string | null | undefined;
+  version?: string | null | undefined;
+  registered_in_registry?: boolean | undefined;
+}
+
+export interface CustomCliListResponse {
+  items: CustomCliItem[];
+  errors: string[];
+}
+
+export interface CreateCustomCliRequest {
+  name?: string | undefined;
+  display_name?: string | null | undefined;
+  command?: string[] | undefined;
+  prompt_via?: "arg" | "stdin" | "file" | undefined;
+  cwd_mode?: "process_cwd" | undefined;
+  version_args?: string[] | undefined;
+  quota_patterns?: string[] | undefined;
+  auth_patterns?: string[] | undefined;
+  timeout_s?: number | undefined;
+  default_model?: string | undefined;
+  compatible_providers?: string[] | undefined;
+  docs_url?: string | undefined;
+  env_var_name?: string | undefined;
+  requires_api_key?: boolean | undefined;
+  raw_toml?: string | null | undefined;
+}
+
+export interface CreateCustomCliResponse {
+  created: boolean;
+  manifest_path: string;
+  item: CustomCliItem;
+  tool: CliToolEntry;
+}
+
+export interface DeleteCustomCliResponse {
+  deleted: boolean;
+  tool_id: string;
+}
+
+export interface CustomCliTestResult {
+  tool_id: string;
+  ok: boolean;
+  detail: string;
+  version: string | null;
+  resolved_path: string | null;
+  probe_command: string[];
+  dispatch_preview: string[];
+  prompt_via: string;
+}
+
+export interface CliToolSyncModelsResponse {
+  tool_id: string;
+  sync_source: string;
+  models: CliToolModelOption[];
+  synced_at: string;
 }
 
 export interface CliToolCatalogResponse {
@@ -696,6 +870,8 @@ export interface ProjectCliWorkerConfig {
   active_tool_id: string;
   active_model_id: string;
   auto_sync_models: boolean;
+  reviewer_tool_id?: string | null | undefined;
+  reviewer_model_id?: string | null | undefined;
   updated_at?: string | undefined;
 }
 
@@ -747,6 +923,71 @@ export interface FlightSessionReportDTO {
   unhandled_errors: Array<Record<string, unknown>>;
   report_json_path: string;
   report_md_path: string;
+}
+
+export interface ErrorEventRecordDTO {
+  id: string;
+  ts: string;
+  source: string;
+  level: string;
+  category: string;
+  component: string;
+  message: string;
+  error_code: string | null;
+  http_status: number | null;
+  detail: Record<string, unknown>;
+  resolved: boolean;
+}
+
+export interface ErrorEventCreateRequest {
+  source: string;
+  level?: string;
+  category: string;
+  component: string;
+  message: string;
+  error_code?: string | null;
+  http_status?: number | null;
+  detail?: Record<string, unknown>;
+}
+
+export interface ErrorEventListResponse {
+  events: ErrorEventRecordDTO[];
+  unresolved_count: number;
+  total_count: number;
+}
+
+export interface ErrorEventClearResponse {
+  cleared: number;
+  unresolved_count: number;
+}
+
+export interface PrepareProjectRequest {
+  init_git?: boolean;
+  initial_commit?: boolean;
+  force?: boolean;
+}
+
+export interface PrepareProjectStatusResponse {
+  project_id: string;
+  status: string;
+  is_prepared: boolean;
+  stage: string;
+  detail: string;
+  error_code: string | null;
+  summary_markdown: string | null;
+}
+
+export interface SelfUpdateTriggerRequest {
+  auto_restart?: boolean;
+  no_lock_wait?: boolean;
+}
+
+export interface SelfUpdateTriggerResponse {
+  accepted: boolean;
+  pid: number;
+  log_path: string;
+  script: string;
+  message: string;
 }
 
 // ============================================================================
@@ -830,4 +1071,67 @@ export function isBudgetStatus(v: unknown): v is BudgetStatus {
     typeof v.share_used === "number" &&
     typeof v.warn === "boolean"
   );
+}
+
+// ============================================================================
+// V5 Harness (Verified UPDATE + Staged Apply / Rollback)
+// ============================================================================
+
+export interface HarnessReviewIssue {
+  severity: "blocking" | "warning";
+  file: string | null;
+  line: number | null;
+  description: string;
+}
+
+export interface HarnessReviewVerdict {
+  approved: boolean;
+  blocking_issues: HarnessReviewIssue[];
+  non_blocking_notes: string[];
+  reviewer_model: string;
+  cross_family: boolean;
+  risk_level?: "LOW" | "MEDIUM" | "HIGH";
+}
+
+export interface HarnessChangeResult {
+  accepted: boolean;
+  unified_diff: string;
+  files_touched: string[];
+  verification_summary: string;
+  assistant_summary: string;
+  attempts: number;
+  review_verdict: HarnessReviewVerdict | null;
+  halt_report: string | null;
+}
+
+export interface HarnessAskResponse {
+  answer: string;
+}
+
+export interface HarnessUpdateRequest {
+  prompt: string;
+  session_key?: string;
+  mode?: "auto" | "ask" | "update";
+  target_files?: string[];
+  acceptance_criteria?: string;
+  max_attempts?: number;
+  stage_in_worktree?: boolean;
+  task_id?: string | null;
+}
+
+export interface HarnessUpdateResponse {
+  resolved_mode: "ask" | "update";
+  stage_id: string | null;
+  change_result: HarnessChangeResult | null;
+  ask_response: HarnessAskResponse | null;
+}
+
+export interface StagedActionRequest {
+  stage_id: string;
+}
+
+export interface StagedActionResponse {
+  stage_id: string;
+  status: "staged" | "applied" | "rolled_back";
+  files_touched: string[];
 }

@@ -3,11 +3,17 @@
  * Each method documents its OpenAPI path template in a one-line comment.
  */
 
-import { request } from "./client";
+import {
+  LONG_LLM_TIMEOUT_MS,
+  request,
+  requestText,
+  suppressNetworkErrorReporting,
+} from "./client";
 import {
   isBudgetStatus,
   isCommandResult,
   isPlanResponse,
+  isRecord,
   isRunStateResponse,
   type AddRootResponse,
   type AdrDetail,
@@ -26,6 +32,7 @@ import {
   type ChatMessage,
   type ChatSession,
   type CliToolCatalogResponse,
+  type CliToolSyncModelsResponse,
   type CliToolVerifyResponse,
   type CommandResult,
   type ContextResponse,
@@ -33,18 +40,37 @@ import {
   type ContractTestsResponse,
   type CreateArrRequest,
   type CreateChatRequest,
+  type CreateCustomCliRequest,
+  type CreateCustomCliResponse,
   type CreateProjectRequest,
   type CreateRuleRequest,
+  type CustomCliListResponse,
+  type CustomCliTestResult,
   type CustomEndpointRegisterPayload,
   type CustomEndpointRegisterResponse,
   type DecomposeResponse,
+  type DoctorFixOutcome,
+  type DoctorReportNormalized,
+  type DoctorStatus,
+  type ErrorEventClearResponse,
+  type ErrorEventCreateRequest,
+  type ErrorEventListResponse,
+  type ErrorEventRecordDTO,
+  type NormalizedDoctorCheck,
+  type PatchProjectRequest,
   type DeleteChatResponse,
+  type DeleteCustomCliResponse,
+  type ExecutionMode,
+  type ExecutionModePreflight,
   type ExplainRequestBody,
   type FlightLogListResponse,
   type FlightSessionReportDTO,
   type FolderInspection,
   type GateResultView,
+  type GlobalExecutionModeResponse,
   type HaltReportResponse,
+  type HarnessUpdateRequest,
+  type HarnessUpdateResponse,
   type InceptionAnswerRequest,
   type InceptionResultResponse,
   type InceptionStartRequest,
@@ -56,10 +82,13 @@ import {
   type PickFolderResponse,
   type PlanModuleSummary,
   type PlanResponse,
+  type PrepareProjectRequest,
+  type PrepareProjectStatusResponse,
   type PreviewPromptResponse,
   type PrivacyConfig,
   type ProbeResult,
   type ProjectCliWorkerConfig,
+  type ProjectExecutionModeResponse,
   type ProjectItemResponse,
   type ProjectUsageResponse,
   type ProposalKind,
@@ -81,12 +110,17 @@ import {
   type RulesResponse,
   type RunStateResponse,
   type SafetyModesConfig,
+  type SelfUpdateTriggerRequest,
+  type SelfUpdateTriggerResponse,
   type SendMessageResponse,
   type SliceApplyRequest,
   type SliceApplyResponse,
   type SliceProposalResponse,
   type SliceProposeRequest,
+  type StagedActionRequest,
+  type StagedActionResponse,
   type TestLLMRequest,
+  type UpdateProjectExecutionModeRequest,
 } from "./types";
 
 // ============================================================================
@@ -127,6 +161,43 @@ export const projects = {
   // POST /api/projects
   async create(body: CreateProjectRequest): Promise<ProjectItemResponse> {
     return request<ProjectItemResponse>("POST", "/api/projects", { body });
+  },
+
+  // PATCH /api/projects/{pid}
+  async update(pid: string, body: PatchProjectRequest): Promise<ProjectItemResponse> {
+    return request<ProjectItemResponse>(
+      "PATCH",
+      `/api/projects/${encodeURIComponent(pid)}`,
+      { body },
+    );
+  },
+
+  // DELETE /api/projects/{pid}
+  async remove(pid: string): Promise<{ deleted: boolean; project_id: string }> {
+    return request<{ deleted: boolean; project_id: string }>(
+      "DELETE",
+      `/api/projects/${encodeURIComponent(pid)}`,
+    );
+  },
+
+  // POST /api/projects/{pid}/prepare
+  async prepare(
+    pid: string,
+    body: PrepareProjectRequest = {},
+  ): Promise<PrepareProjectStatusResponse> {
+    return request<PrepareProjectStatusResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/prepare`,
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+
+  // GET /api/projects/{pid}/prepare/status
+  async prepareStatus(pid: string): Promise<PrepareProjectStatusResponse> {
+    return request<PrepareProjectStatusResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(pid)}/prepare/status`,
+    );
   },
 
   // GET /api/projects/{pid}/state
@@ -205,6 +276,24 @@ export const control = {
       { body, guard: isCommandResult },
     );
   },
+
+  // POST /api/projects/{pid}/pause
+  async pause(projectId: string): Promise<CommandResult> {
+    return request<CommandResult>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/pause`,
+      { guard: isCommandResult },
+    );
+  },
+
+  // POST /api/projects/{pid}/emergency-stop
+  async emergencyStop(projectId: string): Promise<CommandResult> {
+    return request<CommandResult>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/emergency-stop`,
+      { guard: isCommandResult },
+    );
+  },
 };
 
 // ============================================================================
@@ -253,7 +342,7 @@ export const analysis = {
     return request<ApproveAnalysisResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(pid)}/analysis/approve`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 };
@@ -276,7 +365,7 @@ export const chats = {
     return request<ChatSession>(
       "POST",
       `/api/projects/${encodeURIComponent(pid)}/chats`,
-      { body },
+      body !== undefined ? { body } : undefined,
     );
   },
 
@@ -315,11 +404,23 @@ export const chats = {
     pid: string,
     chatId: string,
     content: string,
+    mode: "agent" | "ask" = "agent",
   ): Promise<SendMessageResponse> {
     return request<SendMessageResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/messages`,
-      { body: { content } },
+      {
+        body: { content, mode },
+        timeoutMs: mode === "agent" ? 0 : LONG_LLM_TIMEOUT_MS,
+      },
+    );
+  },
+
+  // POST /api/projects/{pid}/chats/{chat_id}/cancel
+  async cancel(pid: string, chatId: string): Promise<{ cancelled: number }> {
+    return request<{ cancelled: number }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/cancel`,
     );
   },
 };
@@ -337,7 +438,7 @@ export const planning = {
     return request<InceptionResultResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/inception/start`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -357,7 +458,7 @@ export const planning = {
     return request<InceptionStatusResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/inception/answer`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -366,6 +467,7 @@ export const planning = {
     return request<DecomposeResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/decompose`,
+      { timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -452,7 +554,7 @@ export const planning = {
     return request<SliceProposalResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/slice/propose`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -503,7 +605,7 @@ export const planning = {
     return request<ContractTestsResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/contract-tests/generate`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 };
@@ -691,10 +793,27 @@ export const codemap = {
 
   // GET /api/projects/{project_id}/codemap/report
   async report(projectId: string): Promise<{ report: string }> {
-    return request<{ report: string }>(
+    const raw = await requestText(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/report`,
     );
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          parsed !== null &&
+          typeof parsed === "object" &&
+          "report" in parsed &&
+          typeof (parsed as { report?: unknown }).report === "string"
+        ) {
+          return { report: (parsed as { report: string }).report };
+        }
+      } catch {
+        // Treat non-JSON text starting with '{' as plain text report
+      }
+    }
+    return { report: raw };
   },
 
   // POST /api/projects/{project_id}/codemap/refresh
@@ -727,7 +846,10 @@ export const techintel = {
 
   // POST /api/techintel/refresh
   async refresh(body?: RefreshRequestBody): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>("POST", "/api/techintel/refresh", { body });
+    return request<{ ok: boolean }>("POST", "/api/techintel/refresh", {
+      body,
+      timeoutMs: LONG_LLM_TIMEOUT_MS,
+    });
   },
 
   // GET /api/techintel/profiles
@@ -744,7 +866,10 @@ export const techintel = {
 
   // POST /api/techintel/maint
   async maint(body: MaintRequestBody): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>("POST", "/api/techintel/maint", { body });
+    return request<{ ok: boolean }>("POST", "/api/techintel/maint", {
+      body,
+      timeoutMs: LONG_LLM_TIMEOUT_MS,
+    });
   },
 
   // GET /api/techintel/updates
@@ -784,10 +909,33 @@ export const llm = {
 
   // GET /api/projects/{project_id}/llm/routes
   async routes(projectId: string): Promise<Record<string, RouteEntry>> {
-    return request<Record<string, RouteEntry>>(
+    const res = await request<
+      | Record<string, RouteEntry>
+      | {
+          routes?: Record<string, RouteEntry>;
+          effective_routes?: Record<string, RouteEntry>;
+          default_source?: string;
+        }
+    >(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/llm/routes`,
     );
+    if (res !== null && typeof res === "object" && "routes" in res) {
+      const explicitRaw = res.routes;
+      const explicit =
+        explicitRaw !== null && typeof explicitRaw === "object" && !Array.isArray(explicitRaw)
+          ? (explicitRaw as Record<string, RouteEntry>)
+          : {};
+      if (Object.keys(explicit).length > 0) {
+        return explicit;
+      }
+      const effRaw = "effective_routes" in res ? res.effective_routes : undefined;
+      if (effRaw !== null && typeof effRaw === "object" && !Array.isArray(effRaw)) {
+        return effRaw as Record<string, RouteEntry>;
+      }
+      return explicit;
+    }
+    return res as Record<string, RouteEntry>;
   },
 
   // PUT /api/projects/{project_id}/llm/routes
@@ -863,6 +1011,52 @@ export const llm = {
       `/api/projects/${encodeURIComponent(pid)}/llm/usage`,
     );
   },
+
+  // GET /api/llm/execution-mode
+  async globalExecutionMode(): Promise<GlobalExecutionModeResponse> {
+    return request<GlobalExecutionModeResponse>("GET", "/api/llm/execution-mode");
+  },
+
+  // PUT /api/llm/execution-mode
+  async setGlobalExecutionMode(
+    mode: ExecutionMode,
+  ): Promise<GlobalExecutionModeResponse> {
+    return request<GlobalExecutionModeResponse>("PUT", "/api/llm/execution-mode", {
+      body: { mode },
+    });
+  },
+
+  // GET /api/projects/{project_id}/execution-mode
+  async projectExecutionMode(
+    projectId: string,
+  ): Promise<ProjectExecutionModeResponse> {
+    return request<ProjectExecutionModeResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/execution-mode`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/execution-mode
+  async setProjectExecutionMode(
+    projectId: string,
+    body: UpdateProjectExecutionModeRequest,
+  ): Promise<ProjectExecutionModeResponse> {
+    return request<ProjectExecutionModeResponse>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/execution-mode`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/execution-mode/preflight
+  async executionModePreflight(
+    projectId: string,
+  ): Promise<ExecutionModePreflight> {
+    return request<ExecutionModePreflight>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/execution-mode/preflight`,
+    );
+  },
 };
 
 // ============================================================================
@@ -909,12 +1103,29 @@ export const workers = {
 
   // GET /api/workers/priority
   async priority(): Promise<string[]> {
-    return request<string[]>("GET", "/api/workers/priority");
+    const res = await request<string[] | { priority?: unknown }>(
+      "GET",
+      "/api/workers/priority",
+    );
+    if (Array.isArray(res)) {
+      return res.filter((item): item is string => typeof item === "string");
+    }
+    if (
+      res !== null &&
+      typeof res === "object" &&
+      "priority" in res &&
+      Array.isArray(res.priority)
+    ) {
+      return res.priority.filter(
+        (item): item is string => typeof item === "string",
+      );
+    }
+    return [];
   },
 
   // PUT /api/workers/priority
-  async putPriority(body: PutPriorityRequest): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>("PUT", "/api/workers/priority", { body });
+  async putPriority(body: PutPriorityRequest): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>("PUT", "/api/workers/priority", { body });
   },
 
   // GET /api/projects/{project_id}/hooks/status
@@ -926,16 +1137,16 @@ export const workers = {
   },
 
   // POST /api/projects/{project_id}/hooks/install
-  async installHooks(projectId: string): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>(
+  async installHooks(projectId: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/hooks/install`,
     );
   },
 
   // POST /api/projects/{project_id}/hooks/uninstall
-  async uninstallHooks(projectId: string): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>(
+  async uninstallHooks(projectId: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/hooks/uninstall`,
     );
@@ -954,6 +1165,15 @@ export const workers = {
     );
   },
 
+  // POST /api/workers/{tool_id}/sync-models
+  async syncModels(toolId: string): Promise<CliToolSyncModelsResponse> {
+    return request<CliToolSyncModelsResponse>(
+      "POST",
+      `/api/workers/${encodeURIComponent(toolId)}/sync-models`,
+      { timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+
   // GET /api/projects/{project_id}/workers/config
   async getProjectConfig(projectId: string): Promise<ProjectCliWorkerConfig> {
     return request<ProjectCliWorkerConfig>(
@@ -969,6 +1189,8 @@ export const workers = {
       active_tool_id: string;
       active_model_id: string;
       auto_sync_models?: boolean | undefined;
+      reviewer_tool_id?: string | null | undefined;
+      reviewer_model_id?: string | null | undefined;
     },
   ): Promise<ProjectCliWorkerConfig> {
     return request<ProjectCliWorkerConfig>(
@@ -976,6 +1198,36 @@ export const workers = {
       `/api/projects/${encodeURIComponent(projectId)}/workers/config`,
       { body: payload },
     );
+  },
+
+  customClis: {
+    // GET /api/workers/custom-clis
+    async list(): Promise<CustomCliListResponse> {
+      return request<CustomCliListResponse>("GET", "/api/workers/custom-clis");
+    },
+
+    // POST /api/workers/custom-clis
+    async create(body: CreateCustomCliRequest): Promise<CreateCustomCliResponse> {
+      return request<CreateCustomCliResponse>("POST", "/api/workers/custom-clis", {
+        body,
+      });
+    },
+
+    // DELETE /api/workers/custom-clis/{tool_id}
+    async remove(toolId: string): Promise<DeleteCustomCliResponse> {
+      return request<DeleteCustomCliResponse>(
+        "DELETE",
+        `/api/workers/custom-clis/${encodeURIComponent(toolId)}`,
+      );
+    },
+
+    // POST /api/workers/custom-clis/{tool_id}/test
+    async test(toolId: string): Promise<CustomCliTestResult> {
+      return request<CustomCliTestResult>(
+        "POST",
+        `/api/workers/custom-clis/${encodeURIComponent(toolId)}/test`,
+      );
+    },
   },
 };
 
@@ -1013,6 +1265,31 @@ export const logs = {
   async clearFlight(): Promise<{ cleared: number }> {
     return request<{ cleared: number }>("DELETE", "/api/logs/flight");
   },
+
+  // POST /api/logs/error-event
+  async postErrorEvent(body: ErrorEventCreateRequest): Promise<ErrorEventRecordDTO> {
+    return request<ErrorEventRecordDTO>("POST", "/api/logs/error-event", { body });
+  },
+
+  // GET /api/logs/error-events
+  async errorEvents(params?: {
+    limit?: number | undefined;
+    includeResolved?: boolean | undefined;
+  }): Promise<ErrorEventListResponse> {
+    return request<ErrorEventListResponse>("GET", "/api/logs/error-events", {
+      query: {
+        limit: params?.limit,
+        include_resolved: params?.includeResolved,
+      },
+    });
+  },
+
+  // POST /api/logs/error-events/clear
+  async clearErrorEvents(ids?: string[]): Promise<ErrorEventClearResponse> {
+    return request<ErrorEventClearResponse>("POST", "/api/logs/error-events/clear", {
+      body: ids !== undefined ? { ids } : {},
+    });
+  },
 };
 
 // ============================================================================
@@ -1049,9 +1326,166 @@ export const verification = {
 // Doctor (guarded before M12.4)
 // ============================================================================
 
+function normalizeDoctorStatus(raw: unknown): DoctorStatus {
+  if (raw === "WARN" || raw === "FAIL" || raw === "OK") {
+    return raw;
+  }
+  return "OK";
+}
+
+function normalizeDoctorChecks(items: unknown[]): NormalizedDoctorCheck[] {
+  const out: NormalizedDoctorCheck[] = [];
+  for (const item of items) {
+    if (!isRecord(item)) continue;
+    const rawId =
+      typeof item.id === "string" && item.id.trim().length > 0 ? item.id.trim() : undefined;
+    const rawGroup =
+      typeof item.group === "string" && item.group.trim().length > 0
+        ? item.group.trim()
+        : undefined;
+    const rawTitle = typeof item.title === "string" ? item.title.trim() : "";
+    const rawCheck = typeof item.check === "string" ? item.check.trim() : "";
+    const check = rawTitle || rawCheck || rawId || "Diagnostic check";
+    const status = normalizeDoctorStatus(item.status);
+    const cause = typeof item.cause === "string" ? item.cause : undefined;
+    const fixCommand =
+      typeof item.fix_command === "string" && item.fix_command.trim().length > 0
+        ? item.fix_command
+        : undefined;
+    out.push({
+      check,
+      status,
+      ...(cause !== undefined ? { cause } : {}),
+      ...(fixCommand !== undefined ? { fix_command: fixCommand } : {}),
+      ...(rawId !== undefined ? { id: rawId } : {}),
+      ...(rawGroup !== undefined ? { group: rawGroup } : {}),
+    });
+  }
+  return out;
+}
+
+export function normalizeDoctorReport(raw: unknown): DoctorReportNormalized {
+  if (!isRecord(raw)) {
+    return { ok: true, checks: [] };
+  }
+
+  let checks: NormalizedDoctorCheck[] = [];
+  if (Array.isArray(raw.results)) {
+    checks = normalizeDoctorChecks(raw.results);
+  } else if (Array.isArray(raw.checks)) {
+    checks = normalizeDoctorChecks(raw.checks);
+  }
+
+  const overall =
+    typeof raw.overall === "string"
+      ? normalizeDoctorStatus(raw.overall)
+      : checks.some((c) => c.status === "FAIL")
+      ? "FAIL"
+      : checks.some((c) => c.status === "WARN")
+      ? "WARN"
+      : "OK";
+
+  const ok = typeof raw.ok === "boolean" ? raw.ok : overall !== "FAIL";
+
+  let counts: Record<string, number> | undefined;
+  if (isRecord(raw.counts)) {
+    const parsedCounts: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw.counts)) {
+      if (typeof v === "number") {
+        parsedCounts[k] = v;
+      }
+    }
+    counts = parsedCounts;
+  }
+
+  let outcomes: DoctorFixOutcome[] | undefined;
+  if (Array.isArray(raw.outcomes)) {
+    outcomes = raw.outcomes
+      .filter((entry): entry is Record<string, unknown> => isRecord(entry))
+      .map((entry) => ({
+        check_id: typeof entry.check_id === "string" ? entry.check_id : "",
+        applied: Boolean(entry.applied),
+        message: typeof entry.message === "string" ? entry.message : "",
+      }));
+  }
+
+  return {
+    ok,
+    overall,
+    ...(counts !== undefined ? { counts } : {}),
+    checks,
+    ...(outcomes !== undefined ? { outcomes } : {}),
+  };
+}
+
 export const doctor = {
   // GET /api/doctor
-  async diagnose(): Promise<{ ok: boolean; checks: unknown[] }> {
-    return request<{ ok: boolean; checks: unknown[] }>("GET", "/api/doctor");
+  async diagnose(): Promise<DoctorReportNormalized> {
+    const raw = await request<unknown>("GET", "/api/doctor");
+    return normalizeDoctorReport(raw);
+  },
+
+  // POST /api/doctor/fix
+  async fixSafe(): Promise<DoctorReportNormalized> {
+    const raw = await request<unknown>("POST", "/api/doctor/fix");
+    return normalizeDoctorReport(raw);
+  },
+};
+
+export const system = {
+  // POST /api/system/self-update
+  async selfUpdate(
+    body?: SelfUpdateTriggerRequest,
+  ): Promise<SelfUpdateTriggerResponse> {
+    const payload = body ?? { auto_restart: true };
+    const response = await request<SelfUpdateTriggerResponse>(
+      "POST",
+      "/api/system/self-update",
+      { body: payload },
+    );
+    if (payload.auto_restart !== false) {
+      suppressNetworkErrorReporting(30_000);
+    }
+    return response;
+  },
+};
+
+export const harness = {
+  // POST /api/projects/{project_id}/harness/update
+  async update(
+    projectId: string,
+    body: HarnessUpdateRequest,
+  ): Promise<HarnessUpdateResponse> {
+    return request<HarnessUpdateResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/harness/update`,
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+
+  // POST /api/projects/{project_id}/harness/apply
+  async apply(
+    projectId: string,
+    stageId: string,
+  ): Promise<StagedActionResponse> {
+    const body: StagedActionRequest = { stage_id: stageId };
+    return request<StagedActionResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/harness/apply`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{project_id}/harness/rollback
+  async rollback(
+    projectId: string,
+    stageId: string,
+  ): Promise<StagedActionResponse> {
+    const body: StagedActionRequest = { stage_id: stageId };
+    return request<StagedActionResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/harness/rollback`,
+      { body },
+    );
   },
 };

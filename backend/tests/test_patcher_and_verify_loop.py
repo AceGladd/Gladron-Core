@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
 from pathlib import Path
 
 import pytest
 
 from app.core.errors import PathEscapeError
+from app.harness.verify_loop import (
+    PatchAttemptOutput,
+    PatchAttemptRequest,
+    StageCommand,
+    StageOutcome,
+    VerifyLoop,
+    VerifyLoopConfig,
+)
 from app.patcher.adaptive import (
     FilePatch,
     PatchApplyError,
@@ -247,3 +257,125 @@ def test_log_slicer_compresses_noisy_pytest_and_mypy_logs_by_over_80_pct(tmp_pat
     combined = slice_multiple_logs([("mypy", raw_log), ("pytest", raw_log)], repo_root=repo, max_tokens=500)
     assert combined.sliced_tokens <= 500
     assert combined.reduction_pct >= 80.0
+
+
+class _RepeatingBrokenProducer:
+    def __init__(self) -> None:
+        self.attempts_seen: list[PatchAttemptRequest] = []
+
+    async def produce_patch(self, request: PatchAttemptRequest) -> PatchAttemptOutput:
+        self.attempts_seen.append(request)
+        return PatchAttemptOutput(
+            patches=[
+                FilePatch(
+                    path="calc.py",
+                    mode="full",
+                    content="def add(a: int, b: int) -> int:\n    return a - b\n",
+                )
+            ],
+            author_provider="anthropic",
+            author_model="claude-sonnet-4-5",
+        )
+
+
+def test_verify_loop_circuit_breaker_stops_on_repeated_error_fingerprint(tmp_path: Path) -> None:
+    """Repeated identical failing fingerprint on attempt 2 halts immediately instead of wasting attempt 3."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "calc.py").write_text("def add(a: int, b: int) -> int:\n    return 0\n", encoding="utf-8")
+
+    stage_calls: list[str] = []
+
+    async def fake_stage_runner(cmd: StageCommand, workdir: Path) -> StageOutcome:
+        _ = workdir
+        stage_calls.append(cmd.stage)
+        if cmd.stage == "stage_1_lint_type":
+            return StageOutcome(stage=cmd.stage, tool="mypy", passed=True, raw_output="")
+        return StageOutcome(
+            stage=cmd.stage,
+            tool="pytest",
+            passed=False,
+            raw_output=(
+                "calc.py:2: in add\n"
+                "E   AssertionError: assert -1 == 5\n"
+                "FAILED test_calc.py::test_add\n"
+            ),
+        )
+
+    loop = VerifyLoop(
+        repo_root=repo,
+        commands=[
+            StageCommand(stage="stage_2_targeted_tests", tool="pytest", argv=["pytest", "-q"]),
+            StageCommand(stage="stage_1_lint_type", tool="mypy", argv=["mypy", "--strict", "calc.py"]),
+        ],
+        config=VerifyLoopConfig(max_attempts=3, enable_stagnation_breaker=True),
+        stage_runner=fake_stage_runner,
+    )
+    producer = _RepeatingBrokenProducer()
+    report = asyncio.run(loop.run(producer))
+
+    assert report.passed is False
+    assert report.halted_reason == "stagnation_circuit_breaker"
+    # Halted at attempt 2 instead of wasting attempt 3!
+    assert report.attempts == 2
+    assert len(producer.attempts_seen) == 2
+    assert producer.attempts_seen[1].previous_error_slice is not None
+    assert "calc.py:2" in producer.attempts_seen[1].previous_error_slice
+    assert len(report.fingerprints_seen) == 2
+    assert report.fingerprints_seen[0] == report.fingerprints_seen[1]
+    # Stage 1 ran before Stage 2 despite reverse registration order
+    assert stage_calls == [
+        "stage_1_lint_type",
+        "stage_2_targeted_tests",
+        "stage_1_lint_type",
+        "stage_2_targeted_tests",
+    ]
+
+
+class _SelfHealingProducer:
+    async def produce_patch(self, request: PatchAttemptRequest) -> PatchAttemptOutput:
+        if request.attempt == 1:
+            # First attempt emits an empty pass body -> caught by Stage 0 before slower stages!
+            return PatchAttemptOutput(
+                patches=[
+                    FilePatch(
+                        path="calc.py",
+                        mode="full",
+                        content="def add(a: int, b: int) -> int:\n    pass\n",
+                    )
+                ]
+            )
+        return PatchAttemptOutput(
+            patches=[
+                FilePatch(
+                    path="calc.py",
+                    mode="full",
+                    content="def add(a: int, b: int) -> int:\n    return a + b\n",
+                )
+            ]
+        )
+
+
+def test_verify_loop_stage0_short_circuits_and_heals_on_attempt_2(tmp_path: Path) -> None:
+    """Stage 0 catches stub body in milliseconds, skips slower stages, and passes on attempt 2."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "calc.py").write_text("def add(a: int, b: int) -> int:\n    return 0\n", encoding="utf-8")
+
+    loop = VerifyLoop(
+        repo_root=repo,
+        commands=[
+            StageCommand(
+                stage="stage_2_targeted_tests",
+                tool="pytest",
+                argv=[sys.executable, "-c", "import calc; assert calc.add(2, 3) == 5"],
+            )
+        ],
+        config=VerifyLoopConfig(max_attempts=3),
+    )
+    report = asyncio.run(loop.run(_SelfHealingProducer()))
+    assert report.passed is True
+    assert report.halted_reason == "passed"
+    assert report.attempts == 2
+    assert report.changed_files == ["calc.py"]
+

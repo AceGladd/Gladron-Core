@@ -48,10 +48,12 @@ In accordance with `docs/INTERFACES.md` §3, the `backend/app/` tree is partitio
 - `db`: Relational persistence layer using SQLAlchemy and SQLite with WAL mode, alembic migrations, core execution models, and extension models (`db/models_core.py`, `db/models_ext.py`, `db/session.py`).
 - `doctor`: Comprehensive diagnostic engine running core, project, and tool verification checks (`doctor/engine.py`, `doctor/checks_core.py`, `doctor/checks_project.py`, `doctor/checks_tools.py`).
 - `git`: Local and bare repository management, worktree provisioning, managed pre-push and post-commit hooks, completion detection, and push guards (`git/repo.py`, `git/worktree.py`, `git/hooks.py`, `git/completion.py`, `git/push.py`).
+- `harness`: Closed-loop fast-first verification controller (`VerifyLoop` with stagnation circuit breaker) and risk-gated cross-model diff reviewer (`harness/verify_loop.py`, `harness/diff_reviewer.py`).
 - `llm`: Provider client abstractions, token budgeting, prompt compilation, forensic remediation analysis, task slicing, and inception pipelines (`llm/router.py`, `llm/prompts.py`, `llm/forensic.py`, `llm/inception.py`).
 - `mcp_server`: Model Context Protocol server exposing project tools, status queries, and proposal interfaces (`mcp_server/server.py`).
 - `memory`: Long-term project memory, markdown knowledge stores, rule management, proposal review lifecycle, ADR tracking, and context builders (`memory/brain_store.py`, `memory/rules.py`, `memory/proposals.py`, `memory/adr.py`, `memory/context_builder.py`).
 - `notify`: Toast notifications, system alerts, and triage notifications (`notify/toast.py`, `notify/base.py`).
+- `patcher`: Adaptive surgical file patcher implementing size/ratio full-vs-anchored SEARCH/REPLACE selection, strict exact matching, pre-commit AST/tree-sitter syntax validation, and atomic multi-file rollback (`patcher/adaptive.py`).
 - `pipeline`: DevSecOps inner loop verification pipeline running gates P0 and G0 through G8 in isolated worktrees (`pipeline/verifier.py`, `pipeline/gates/base.py`, `pipeline/gates/registry.py`).
 - `techintel`: Live package registry querying, dependency profiling, license checking, tech-lock management, and technology radar (`techintel/tech_lock.py`, `techintel/flow.py`, `techintel/radar.py`, `techintel/dependency_profile.py`).
 - `workers`: Worker adapter interfaces, process lifecycle managers, generic CLI adapters, and desktop GUI bridges (`workers/base.py`, `workers/generic_cli.py`, `workers/agy_headless.py`, `workers/gui_cdp.py`, `workers/gui_uia.py`).

@@ -268,8 +268,13 @@ class CostLedger(Base, IdMixin, TimestampMixin):
     model: Mapped[str] = mapped_column(String(200), nullable=False)
     purpose: Mapped[str] = mapped_column(String(50), nullable=False)
     tokens_in: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tokens_cache_read: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tokens_cache_write: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     estimated_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    cache_savings_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="update")
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
 
 
 class Event(Base):

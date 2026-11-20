@@ -9,7 +9,8 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final, TypeVar
+from pathlib import Path
+from typing import Any, Final, Literal, TypeVar
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -35,6 +36,7 @@ from app.llm.types import (
     PrivacyBlocked,
     ProviderClient,
     Purpose,
+    infer_model_family,
 )
 from app.memory.llm_protocol import LLMClient
 
@@ -196,12 +198,17 @@ class LLMRouter:
                         "free-tier provider may train on data; acknowledge in settings"
                     )
 
-        if (
-            purpose == "red_team"
-            and settings.worker_family is not None
-            and provider_name == settings.worker_family
-        ):
-            raise PolicyViolation("red_team must use a different model family than the worker")
+        if purpose == "red_team" and settings.worker_family is not None:
+            raw_worker_fam = settings.worker_family.strip().lower()
+            route_fam = infer_model_family(provider_name, model_id)
+            worker_fam = infer_model_family("", raw_worker_fam)
+            if provider_name.strip().lower() == raw_worker_fam or route_fam in (
+                raw_worker_fam,
+                worker_fam,
+            ):
+                raise PolicyViolation(
+                    "red_team must use a different model family than the worker"
+                )
 
         with self.session_factory() as session:
             spent_today = self._get_spent_today(session, project_id, now)
@@ -246,6 +253,56 @@ class LLMRouter:
 
         raise LLMProviderDown("Exhausted retries without completion response")
 
+    def _compute_usage_cost(
+        self,
+        *,
+        provider_name: str,
+        model_id: str,
+        resp: CompletionResponse,
+    ) -> tuple[float, float]:
+        """Compute (actual_usd, cache_savings_usd) pricing cached and uncached tokens separately."""
+        in_p, out_p = self.registry.price_for(provider_name, model_id)
+        explicit_read_p, explicit_write_p = self.registry.cache_prices_for(provider_name, model_id)
+
+        family = infer_model_family(provider_name, model_id)
+        if family == "anthropic":
+            default_read_mult = 0.10
+            default_write_mult = 1.25
+        else:
+            default_read_mult = 0.25
+            default_write_mult = 1.0
+
+        cache_read_p = (
+            explicit_read_p
+            if explicit_read_p is not None
+            else (in_p * default_read_mult if in_p is not None else None)
+        )
+        cache_write_p = (
+            explicit_write_p
+            if explicit_write_p is not None
+            else (in_p * default_write_mult if in_p is not None else None)
+        )
+
+        usage = resp.usage
+        actual_usd = 0.0
+        if in_p is not None:
+            actual_usd += (usage.tokens_in / 1_000_000.0) * in_p
+        if cache_read_p is not None:
+            actual_usd += (usage.tokens_cache_read / 1_000_000.0) * cache_read_p
+        if cache_write_p is not None:
+            actual_usd += (usage.tokens_cache_write / 1_000_000.0) * cache_write_p
+        if out_p is not None:
+            actual_usd += (usage.tokens_out / 1_000_000.0) * out_p
+
+        uncached_hypothetical_usd = 0.0
+        if in_p is not None:
+            uncached_hypothetical_usd += (usage.total_tokens_in / 1_000_000.0) * in_p
+        if out_p is not None:
+            uncached_hypothetical_usd += (usage.tokens_out / 1_000_000.0) * out_p
+
+        savings_usd = round(uncached_hypothetical_usd - actual_usd, 10)
+        return round(actual_usd, 10), savings_usd
+
     def _record_ledger(
         self,
         *,
@@ -254,13 +311,14 @@ class LLMRouter:
         model_id: str,
         purpose: Purpose,
         resp: CompletionResponse,
-    ) -> None:
-        in_p, out_p = self.registry.price_for(provider_name, model_id)
-        cost = 0.0
-        if in_p is not None:
-            cost += (resp.usage.tokens_in / 1_000_000.0) * in_p
-        if out_p is not None:
-            cost += (resp.usage.tokens_out / 1_000_000.0) * out_p
+        mode: str = "update",
+        task_id: str | None = None,
+    ) -> float:
+        cost, savings = self._compute_usage_cost(
+            provider_name=provider_name,
+            model_id=model_id,
+            resp=resp,
+        )
 
         with self.session_factory() as session:
             entry = CostLedger(
@@ -269,11 +327,17 @@ class LLMRouter:
                 model=model_id,
                 purpose=str(purpose),
                 tokens_in=resp.usage.tokens_in,
+                tokens_cache_read=resp.usage.tokens_cache_read,
+                tokens_cache_write=resp.usage.tokens_cache_write,
                 tokens_out=resp.usage.tokens_out,
                 estimated_cost_usd=cost,
+                cache_savings_usd=savings,
+                mode=mode,
+                task_id=task_id,
             )
             session.add(entry)
             session.commit()
+        return savings
 
     def _is_in_cooldown(self, provider_name: str, model_id: str, now: datetime) -> bool:
         key = (provider_name, model_id)
@@ -305,6 +369,12 @@ class LLMRouter:
         temperature: float,
         json_schema: Mapping[str, object] | None,
         timeout_s: float,
+        cwd: Path | None = None,
+        execution_mode: Literal["plan", "accept-edits"] = "plan",
+        cache_key: str | None = None,
+        gemini_cached_content: str | None = None,
+        mode: str = "update",
+        task_id: str | None = None,
         settings: RouterSettings,
         now: datetime,
         original_exc: Exception,
@@ -325,6 +395,10 @@ class LLMRouter:
                 max_tokens=max_tokens,
                 json_schema=dict(json_schema) if json_schema is not None else None,
                 timeout_s=timeout_s,
+                cwd=cwd,
+                execution_mode=execution_mode,
+                cache_key=cache_key,
+                gemini_cached_content=gemini_cached_content,
             )
             fb_resp = await self._invoke_with_retries(fb_client, fb_req, settings)
         except PolicyViolation:
@@ -339,14 +413,16 @@ class LLMRouter:
                 "used_fallback": True,
             }
         )
-        self._record_ledger(
+        savings = self._record_ledger(
             project_id=project_id,
             provider_name=fb_provider,
             model_id=fb_model,
             purpose=purpose,
             resp=final_resp,
+            mode=mode,
+            task_id=task_id,
         )
-        return final_resp
+        return final_resp.model_copy(update={"cache_savings_usd": savings})
 
     async def complete(
         self,
@@ -358,6 +434,12 @@ class LLMRouter:
         temperature: float = 0.2,
         json_schema: Mapping[str, object] | None = None,
         timeout_s: float = 60.0,
+        cwd: Path | None = None,
+        execution_mode: Literal["plan", "accept-edits"] = "plan",
+        cache_key: str | None = None,
+        gemini_cached_content: str | None = None,
+        mode: str = "update",
+        task_id: str | None = None,
     ) -> CompletionResponse:
         """Route completion request with policies, retries, quota fallback, and cost logging."""
         routes = self.routes_for(project_id)
@@ -392,6 +474,12 @@ class LLMRouter:
                 temperature=temperature,
                 json_schema=json_schema,
                 timeout_s=timeout_s,
+                cwd=cwd,
+                execution_mode=execution_mode,
+                cache_key=cache_key,
+                gemini_cached_content=gemini_cached_content,
+                mode=mode,
+                task_id=task_id,
                 settings=settings,
                 now=now,
                 original_exc=cooldown_exc,
@@ -413,6 +501,10 @@ class LLMRouter:
             max_tokens=max_tokens,
             json_schema=dict(json_schema) if json_schema is not None else None,
             timeout_s=timeout_s,
+            cwd=cwd,
+            execution_mode=execution_mode,
+            cache_key=cache_key,
+            gemini_cached_content=gemini_cached_content,
         )
 
         try:
@@ -436,19 +528,27 @@ class LLMRouter:
                 temperature=temperature,
                 json_schema=json_schema,
                 timeout_s=timeout_s,
+                cwd=cwd,
+                execution_mode=execution_mode,
+                cache_key=cache_key,
+                gemini_cached_content=gemini_cached_content,
+                mode=mode,
+                task_id=task_id,
                 settings=settings,
                 now=now_after,
                 original_exc=exc,
             )
 
-        self._record_ledger(
+        savings = self._record_ledger(
             project_id=project_id,
             provider_name=route.provider,
             model_id=route.model,
             purpose=purpose,
             resp=resp,
+            mode=mode,
+            task_id=task_id,
         )
-        return resp
+        return resp.model_copy(update={"cache_savings_usd": savings})
 
     async def complete_structured(
         self,

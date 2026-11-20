@@ -625,6 +625,41 @@
               }
             ]
           },
+          "cache_hit_ratio": {
+            "default": 0.0,
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "cache_savings_usd": {
+            "default": 0.0,
+            "title": "Cache Savings Usd",
+            "type": "number"
+          },
+          "compaction_performed": {
+            "default": false,
+            "title": "Compaction Performed",
+            "type": "boolean"
+          },
+          "session_cache_hit_ratio": {
+            "default": 0.0,
+            "title": "Session Cache Hit Ratio",
+            "type": "number"
+          },
+          "session_cache_savings_usd": {
+            "default": 0.0,
+            "title": "Session Cache Savings Usd",
+            "type": "number"
+          },
+          "session_tokens_cache_read": {
+            "default": 0,
+            "title": "Session Tokens Cache Read",
+            "type": "integer"
+          },
+          "session_tokens_cache_write": {
+            "default": 0,
+            "title": "Session Tokens Cache Write",
+            "type": "integer"
+          },
           "system_message": {
             "anyOf": [
               {
@@ -635,8 +670,29 @@
               }
             ]
           },
+          "tokens_cache_read": {
+            "default": 0,
+            "title": "Tokens Cache Read",
+            "type": "integer"
+          },
+          "tokens_cache_write": {
+            "default": 0,
+            "title": "Tokens Cache Write",
+            "type": "integer"
+          },
           "user_message": {
             "$ref": "#/components/schemas/MessageView"
+          },
+          "zone_a_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone A Sha256"
           }
         },
         "required": [
@@ -648,6 +704,22 @@
       "ChatSummary": {
         "additionalProperties": false,
         "properties": {
+          "active_job": {
+            "default": false,
+            "title": "Active Job",
+            "type": "boolean"
+          },
+          "active_job_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Job Started At"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -993,6 +1065,125 @@
         "title": "CreateChatRequest",
         "type": "object"
       },
+      "CreateCustomCliRequest": {
+        "additionalProperties": false,
+        "description": "Payload to register or update a custom CLI manifest adapter.",
+        "properties": {
+          "auth_patterns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Auth Patterns",
+            "type": "array"
+          },
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Command",
+            "type": "array"
+          },
+          "compatible_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Compatible Providers",
+            "type": "array"
+          },
+          "cwd_mode": {
+            "const": "process_cwd",
+            "default": "process_cwd",
+            "title": "Cwd Mode",
+            "type": "string"
+          },
+          "default_model": {
+            "default": "",
+            "title": "Default Model",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "docs_url": {
+            "default": "",
+            "title": "Docs Url",
+            "type": "string"
+          },
+          "env_var_name": {
+            "default": "",
+            "title": "Env Var Name",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "prompt_via": {
+            "default": "file",
+            "enum": [
+              "arg",
+              "stdin",
+              "file"
+            ],
+            "title": "Prompt Via",
+            "type": "string"
+          },
+          "quota_patterns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quota Patterns",
+            "type": "array"
+          },
+          "raw_toml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Toml"
+          },
+          "requires_api_key": {
+            "default": false,
+            "title": "Requires Api Key",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 60.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 3600.0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "version_args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Version Args",
+            "type": "array"
+          }
+        },
+        "title": "CreateCustomCliRequest",
+        "type": "object"
+      },
       "CreateProjectRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1134,6 +1325,25 @@
         "title": "DeleteChatResponse",
         "type": "object"
       },
+      "DeleteProjectResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "project_id"
+        ],
+        "title": "DeleteProjectResponse",
+        "type": "object"
+      },
       "DoctorCheckResultView": {
         "additionalProperties": false,
         "description": "Sanitized view of a single diagnostic check result for the REST API.",
@@ -1177,6 +1387,69 @@
           "cause"
         ],
         "title": "DoctorCheckResultView",
+        "type": "object"
+      },
+      "DoctorFixOutcomeView": {
+        "additionalProperties": false,
+        "description": "Sanitized outcome of attempting a single reversible remediation action.",
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_id",
+          "applied",
+          "message"
+        ],
+        "title": "DoctorFixOutcomeView",
+        "type": "object"
+      },
+      "DoctorFixResponseView": {
+        "additionalProperties": false,
+        "description": "Updated diagnostic report plus reversible fix execution outcomes.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorFixOutcomeView"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/CheckStatus"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheckResultView"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "overall",
+          "counts",
+          "results",
+          "outcomes"
+        ],
+        "title": "DoctorFixResponseView",
         "type": "object"
       },
       "DoctorReportView": {
@@ -1269,6 +1542,241 @@
           }
         },
         "title": "EnforceRules",
+        "type": "object"
+      },
+      "ErrorEventClearRequest": {
+        "additionalProperties": false,
+        "description": "Optional request body for POST /api/logs/error-events/clear.",
+        "properties": {
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
+          }
+        },
+        "title": "ErrorEventClearRequest",
+        "type": "object"
+      },
+      "ErrorEventClearResponse": {
+        "additionalProperties": false,
+        "description": "Response returned by POST /api/logs/error-events/clear.",
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "integer"
+          },
+          "unresolved_count": {
+            "title": "Unresolved Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cleared",
+          "unresolved_count"
+        ],
+        "title": "ErrorEventClearResponse",
+        "type": "object"
+      },
+      "ErrorEventCreateRequest": {
+        "additionalProperties": false,
+        "description": "Payload accepted by POST /api/logs/error-event.",
+        "properties": {
+          "category": {
+            "default": "ui.error",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "component": {
+            "default": "ui",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Component",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "maximum": 599.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "level": {
+            "default": "ERROR",
+            "enum": [
+              "WARN",
+              "ERROR",
+              "CRITICAL"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "source": {
+            "default": "ui",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ErrorEventCreateRequest",
+        "type": "object"
+      },
+      "ErrorEventListResponse": {
+        "additionalProperties": false,
+        "description": "Response returned by GET /api/logs/error-events.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorEventRecord"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "unresolved_count": {
+            "title": "Unresolved Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events",
+          "unresolved_count",
+          "total_count"
+        ],
+        "title": "ErrorEventListResponse",
+        "type": "object"
+      },
+      "ErrorEventRecord": {
+        "additionalProperties": false,
+        "description": "Persistent redacted error event entry stored in logs/error_events.jsonl.",
+        "properties": {
+          "category": {
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "component": {
+            "minLength": 1,
+            "title": "Component",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "level": {
+            "default": "ERROR",
+            "enum": [
+              "WARN",
+              "ERROR",
+              "CRITICAL"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "resolved": {
+            "default": false,
+            "title": "Resolved",
+            "type": "boolean"
+          },
+          "source": {
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "ts": {
+            "minLength": 1,
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "source",
+          "category",
+          "component",
+          "message"
+        ],
+        "title": "ErrorEventRecord",
         "type": "object"
       },
       "Evidence": {
@@ -2071,6 +2579,16 @@
       "MessageView": {
         "additionalProperties": false,
         "properties": {
+          "cache_hit_ratio": {
+            "default": 0.0,
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "cache_savings_usd": {
+            "default": 0.0,
+            "title": "Cache Savings Usd",
+            "type": "number"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -2108,6 +2626,16 @@
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "tokens_cache_read": {
+            "default": 0,
+            "title": "Tokens Cache Read",
+            "type": "integer"
+          },
+          "tokens_cache_write": {
+            "default": 0,
+            "title": "Tokens Cache Write",
+            "type": "integer"
           },
           "tokens_in": {
             "title": "Tokens In",
@@ -2408,6 +2936,109 @@
           "size_note"
         ],
         "title": "PackagingOption",
+        "type": "object"
+      },
+      "PatchProjectRequest": {
+        "additionalProperties": false,
+        "description": "Partial update payload for project permissions, policy, and stage model routing.",
+        "properties": {
+          "auto_pilot": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Pilot"
+          },
+          "execution_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "turbo",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Policy"
+          },
+          "model_preference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Preference"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPermissionsPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewer_preference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Preference"
+          },
+          "safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SafetyModesPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage_models": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Models"
+          }
+        },
+        "title": "PatchProjectRequest",
         "type": "object"
       },
       "PathRequestBody": {
@@ -2720,12 +3351,111 @@
             "minLength": 1,
             "title": "Content",
             "type": "string"
+          },
+          "mode": {
+            "default": "agent",
+            "enum": [
+              "agent",
+              "ask"
+            ],
+            "title": "Mode",
+            "type": "string"
           }
         },
         "required": [
           "content"
         ],
         "title": "PostMessageRequest",
+        "type": "object"
+      },
+      "PrepareProjectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "init_git": {
+            "default": false,
+            "title": "Init Git",
+            "type": "boolean"
+          },
+          "initial_commit": {
+            "default": false,
+            "title": "Initial Commit",
+            "type": "boolean"
+          }
+        },
+        "title": "PrepareProjectRequest",
+        "type": "object"
+      },
+      "PrepareProjectStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "is_prepared": {
+            "title": "Is Prepared",
+            "type": "boolean"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "preparing",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Markdown"
+          }
+        },
+        "required": [
+          "project_id",
+          "status",
+          "is_prepared",
+          "stage"
+        ],
+        "title": "PrepareProjectStatusResponse",
         "type": "object"
       },
       "PreviewPromptResponse": {
@@ -2783,12 +3513,26 @@
       "ProjectItemResponse": {
         "additionalProperties": false,
         "properties": {
+          "auto_pilot": {
+            "default": false,
+            "title": "Auto Pilot",
+            "type": "boolean"
+          },
           "base_branch": {
             "title": "Base Branch",
             "type": "string"
           },
           "created_at": {
             "title": "Created At",
+            "type": "string"
+          },
+          "execution_policy": {
+            "default": "manual",
+            "enum": [
+              "turbo",
+              "manual"
+            ],
+            "title": "Execution Policy",
             "type": "string"
           },
           "id": {
@@ -2800,6 +3544,22 @@
             "title": "Is Existing Codebase",
             "type": "boolean"
           },
+          "is_prepared": {
+            "default": false,
+            "title": "Is Prepared",
+            "type": "boolean"
+          },
+          "model_preference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Preference"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2809,9 +3569,30 @@
             "title": "Onboarding Status",
             "type": "string"
           },
+          "permissions": {
+            "$ref": "#/components/schemas/ProjectPermissionsPayload"
+          },
           "repo_path": {
             "title": "Repo Path",
             "type": "string"
+          },
+          "reviewer_preference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Preference"
+          },
+          "stage_models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Stage Models",
+            "type": "object"
           }
         },
         "required": [
@@ -2822,6 +3603,49 @@
           "created_at"
         ],
         "title": "ProjectItemResponse",
+        "type": "object"
+      },
+      "ProjectPermissionsPayload": {
+        "additionalProperties": false,
+        "description": "Per-project workspace access and execution sandbox permissions.",
+        "properties": {
+          "allow_external_dirs": {
+            "default": false,
+            "title": "Allow External Dirs",
+            "type": "boolean"
+          },
+          "enforce_git_hooks": {
+            "default": true,
+            "title": "Enforce Git Hooks",
+            "type": "boolean"
+          },
+          "network_access": {
+            "default": false,
+            "title": "Network Access",
+            "type": "boolean"
+          },
+          "terminal_sandbox": {
+            "default": "workspace_write",
+            "enum": [
+              "workspace_write",
+              "read_only",
+              "unrestricted"
+            ],
+            "title": "Terminal Sandbox",
+            "type": "string"
+          },
+          "workspace_scope": {
+            "default": "repo_only",
+            "enum": [
+              "repo_only",
+              "repo_and_docs",
+              "custom"
+            ],
+            "title": "Workspace Scope",
+            "type": "string"
+          }
+        },
+        "title": "ProjectPermissionsPayload",
         "type": "object"
       },
       "ProjectStateResponse": {
@@ -3018,6 +3842,26 @@
         "title": "ProposeRequestBody",
         "type": "object"
       },
+      "PutGlobalExecutionModeRequest": {
+        "additionalProperties": false,
+        "description": "Payload to switch Gladron Core's global execution mode without restart.",
+        "properties": {
+          "mode": {
+            "enum": [
+              "cli",
+              "direct_api",
+              "hybrid"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "PutGlobalExecutionModeRequest",
+        "type": "object"
+      },
       "PutPriorityRequest": {
         "additionalProperties": false,
         "description": "Payload to update worker adapter priority list.",
@@ -3035,6 +3879,46 @@
           "priority"
         ],
         "title": "PutPriorityRequest",
+        "type": "object"
+      },
+      "PutProjectExecutionModeRequest": {
+        "additionalProperties": false,
+        "description": "Payload to configure or clear a per-project execution mode override.",
+        "properties": {
+          "cli_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Provider"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cli",
+                  "direct_api",
+                  "hybrid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "use_global": {
+            "default": false,
+            "title": "Use Global",
+            "type": "boolean"
+          }
+        },
+        "title": "PutProjectExecutionModeRequest",
         "type": "object"
       },
       "PutRoutesRequest": {
@@ -3088,6 +3972,28 @@
             "default": true,
             "title": "Auto Sync Models",
             "type": "boolean"
+          },
+          "reviewer_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Model Id"
+          },
+          "reviewer_tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Tool Id"
           }
         },
         "required": [
@@ -3441,6 +4347,59 @@
           "dropped"
         ],
         "title": "SectionReportModel",
+        "type": "object"
+      },
+      "SelfUpdateTriggerRequest": {
+        "additionalProperties": false,
+        "description": "Optional configuration accepted by POST /api/system/self-update.",
+        "properties": {
+          "auto_restart": {
+            "default": true,
+            "title": "Auto Restart",
+            "type": "boolean"
+          },
+          "no_lock_wait": {
+            "default": false,
+            "title": "No Lock Wait",
+            "type": "boolean"
+          }
+        },
+        "title": "SelfUpdateTriggerRequest",
+        "type": "object"
+      },
+      "SelfUpdateTriggerResponse": {
+        "additionalProperties": false,
+        "description": "202 Accepted response returned after spawning the detached self-update worker.",
+        "properties": {
+          "accepted": {
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "log_path": {
+            "title": "Log Path",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pid",
+          "log_path",
+          "script",
+          "message"
+        ],
+        "title": "SelfUpdateTriggerResponse",
         "type": "object"
       },
       "SkipModuleRequest": {
@@ -4077,6 +5036,28 @@
         ]
       }
     },
+    "/api/doctor/fix": {
+      "post": {
+        "description": "Apply ONLY safe reversible fixes and return the refreshed diagnostic report.",
+        "operationId": "post_doctor_fix_api_doctor_fix_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctorFixResponseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Post Doctor Fix",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
     "/api/doctor/table": {
       "get": {
         "description": "Run diagnostics and return aligned text/plain ASCII table.",
@@ -4124,20 +5105,40 @@
     "/api/health": {
       "get": {
         "operationId": "health_check_api_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "details",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Details",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Health Check Api Health Get",
                   "type": "object"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Health Check",
@@ -4148,7 +5149,7 @@
     },
     "/api/llm/brands": {
       "get": {
-        "description": "List all 10 provider brands with key presence (never values) and catalog status.",
+        "description": "List all provider brands with key/CLI readiness (never values) and catalog status.",
         "operationId": "list_brands_api_llm_brands_get",
         "responses": {
           "200": {
@@ -4236,6 +5237,72 @@
           }
         },
         "summary": "Register Custom Endpoint",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/llm/execution-mode": {
+      "get": {
+        "description": "Return global default execution mode and detected capabilities.",
+        "operationId": "get_global_execution_mode_api_llm_execution_mode_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Global Execution Mode Api Llm Execution Mode Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Global Execution Mode",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Switch global default execution mode at runtime without restart.",
+        "operationId": "put_global_execution_mode_api_llm_execution_mode_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutGlobalExecutionModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Global Execution Mode Api Llm Execution Mode Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Global Execution Mode",
         "tags": [
           "llm"
         ]
@@ -4397,6 +5464,150 @@
         "summary": "Test Provider Model",
         "tags": [
           "llm"
+        ]
+      }
+    },
+    "/api/logs/error-event": {
+      "post": {
+        "operationId": "post_error_event_api_logs_error_event_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEventCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEventRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Error Event",
+        "tags": [
+          "flight-log"
+        ]
+      }
+    },
+    "/api/logs/error-events": {
+      "get": {
+        "operationId": "list_error_events_api_logs_error_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 2000,
+              "minimum": 0,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_resolved",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Resolved",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEventListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Error Events",
+        "tags": [
+          "flight-log"
+        ]
+      }
+    },
+    "/api/logs/error-events/clear": {
+      "post": {
+        "operationId": "clear_error_events_api_logs_error_events_clear_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ErrorEventClearRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEventClearResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Error Events",
+        "tags": [
+          "flight-log"
         ]
       }
     },
@@ -4669,6 +5880,98 @@
         ]
       }
     },
+    "/api/projects/{pid}": {
+      "delete": {
+        "operationId": "delete_project_api_projects__pid__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Project",
+        "tags": [
+          "control"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_project_api_projects__pid__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchProjectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Project",
+        "tags": [
+          "control"
+        ]
+      }
+    },
     "/api/projects/{pid}/analysis": {
       "get": {
         "operationId": "get_analysis_api_projects__pid__analysis_get",
@@ -4825,11 +6128,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateChatRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CreateChatRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -4964,6 +6274,61 @@
           }
         },
         "summary": "Rename Chat",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/projects/{pid}/chats/{chat_id}/cancel": {
+      "post": {
+        "operationId": "cancel_chat_api_projects__pid__chats__chat_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Cancel Chat Api Projects  Pid  Chats  Chat Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Chat",
         "tags": [
           "chats"
         ]
@@ -5566,6 +6931,48 @@
         ]
       }
     },
+    "/api/projects/{pid}/emergency-stop": {
+      "post": {
+        "operationId": "emergency_stop_project_api_projects__pid__emergency_stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Emergency Stop Project",
+        "tags": [
+          "control"
+        ]
+      }
+    },
     "/api/projects/{pid}/events": {
       "get": {
         "operationId": "get_project_events_api_projects__pid__events_get",
@@ -5781,6 +7188,149 @@
         "summary": "Get Module Diff",
         "tags": [
           "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/pause": {
+      "post": {
+        "operationId": "pause_project_api_projects__pid__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Project",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/projects/{pid}/prepare": {
+      "post": {
+        "operationId": "prepare_project_api_projects__pid__prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PrepareProjectRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepareProjectStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Project",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/projects/{pid}/prepare/status": {
+      "get": {
+        "operationId": "get_prepare_status_api_projects__pid__prepare_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepareProjectStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Prepare Status",
+        "tags": [
+          "workspace"
         ]
       }
     },
@@ -6922,6 +8472,149 @@
           }
         },
         "summary": "Decompose Plan"
+      }
+    },
+    "/api/projects/{project_id}/execution-mode": {
+      "get": {
+        "description": "Return resolved execution mode and preflight readiness for a project.",
+        "operationId": "get_project_execution_mode_api_projects__project_id__execution_mode_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Execution Mode Api Projects  Project Id  Execution Mode Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Execution Mode",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Set or reset a per-project execution mode override and evaluate readiness.",
+        "operationId": "put_project_execution_mode_api_projects__project_id__execution_mode_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutProjectExecutionModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Execution Mode Api Projects  Project Id  Execution Mode Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Execution Mode",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/execution-mode/preflight": {
+      "get": {
+        "description": "Run instant preflight readiness check for the project's active execution mode.",
+        "operationId": "get_project_execution_mode_preflight_api_projects__project_id__execution_mode_preflight_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Execution Mode Preflight Api Projects  Project Id  Execution Mode Preflight Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Execution Mode Preflight",
+        "tags": [
+          "llm"
+        ]
       }
     },
     "/api/projects/{project_id}/hooks/install": {
@@ -8535,6 +10228,54 @@
         ]
       }
     },
+    "/api/system/self-update": {
+      "post": {
+        "operationId": "trigger_self_update_api_system_self_update_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SelfUpdateTriggerRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfUpdateTriggerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Self Update",
+        "tags": [
+          "system"
+        ]
+      }
+    },
     "/api/techintel/components": {
       "get": {
         "description": "List tracked tech components from the database.",
@@ -9022,7 +10763,7 @@
     },
     "/api/workers/catalog": {
       "get": {
-        "description": "Return all 6 supported coding CLI tools with live compatible models and setup guides.",
+        "description": "Return built-in and custom coding CLI tools with live compatible models and setup guides.",
         "operationId": "get_workers_catalog_api_workers_catalog_get",
         "responses": {
           "200": {
@@ -9039,6 +10780,162 @@
           }
         },
         "summary": "Get Workers Catalog",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/workers/custom-clis": {
+      "get": {
+        "description": "List all registered custom CLI TOML manifests and their live probe status.",
+        "operationId": "list_custom_clis_api_workers_custom_clis_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Custom Clis Api Workers Custom Clis Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Custom Clis",
+        "tags": [
+          "workers"
+        ]
+      },
+      "post": {
+        "description": "Validate, persist as TOML, probe, and hot-register a custom CLI adapter.",
+        "operationId": "create_custom_cli_api_workers_custom_clis_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomCliRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Custom Cli Api Workers Custom Clis Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Custom Cli",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/workers/custom-clis/{tool_id}": {
+      "delete": {
+        "description": "Delete a custom CLI TOML manifest and unregister it from the live AdapterRegistry.",
+        "operationId": "remove_custom_cli_api_workers_custom_clis__tool_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Custom Cli Api Workers Custom Clis  Tool Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Custom Cli",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/workers/custom-clis/{tool_id}/test": {
+      "post": {
+        "description": "Execute safe non-shell dry-run probe on a registered custom CLI manifest.",
+        "operationId": "test_custom_cli_api_workers_custom_clis__tool_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Custom Cli Api Workers Custom Clis  Tool Id  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Custom Cli",
         "tags": [
           "workers"
         ]
@@ -9134,9 +11031,54 @@
         ]
       }
     },
+    "/api/workers/{tool_id}/sync-models": {
+      "post": {
+        "description": "Sync live models for a coding CLI tool (e.g. `agy models`) with registry fallback.",
+        "operationId": "sync_worker_tool_models_api_workers__tool_id__sync_models_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sync Worker Tool Models Api Workers  Tool Id  Sync Models Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Worker Tool Models",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
     "/api/workers/{tool_id}/verify": {
       "post": {
-        "description": "Verify installation and version of a coding CLI tool.",
+        "description": "Verify installation and version of a built-in or custom coding CLI tool.",
         "operationId": "verify_worker_tool_api_workers__tool_id__verify_post",
         "parameters": [
           {

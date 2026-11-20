@@ -42,6 +42,7 @@ flowchart TD
 In accordance with `docs/INTERFACES.md` §3, the `backend/app/` tree is partitioned into cohesive, strictly typed domain packages:
 
 - `api`: Authenticated REST routers and WebSocket streaming endpoints (`api/control.py`, `api/planning.py`, `api/memory.py`, `api/codemap.py`, `api/techintel.py`, `api/doctor.py`, `api/workers.py`, `api/vault.py`, `api/verification.py`, `api/static.py`).
+- `benchmark`: Isolated git worktree CPAC benchmark harness, cache-adjusted cost/quality metrics engine, baseline comparator, and CLI (`benchmark/schema.py`, `benchmark/metrics.py`, `benchmark/runner.py`, `benchmark/cli.py`).
 - `codemap`: Deterministic structural graph extraction, symbol indexing, blast radius analysis, freshness management, and architectural fitness checking (`codemap/builtin_python.py`, `codemap/builtin_ts.py`, `codemap/graphify_provider.py`, `codemap/freshness.py`).
 - `core`: Canonical primitives, state machine, event log, safe process execution, path sandboxing, Win32 Job Objects, and secret redaction (`core/state_machine.py`, `core/event_log.py`, `core/safe_exec.py`, `core/paths.py`, `core/winapi.py`, `core/redactor.py`).
 - `db`: Relational persistence layer using SQLAlchemy and SQLite with WAL mode, alembic migrations, core execution models, and extension models (`db/models_core.py`, `db/models_ext.py`, `db/session.py`).

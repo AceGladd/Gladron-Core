@@ -20,8 +20,9 @@ from app.core.ids import sha256_hex
 from app.core.types import FrozenModel
 from app.memory.context_builder import estimate_tokens
 
-DEFAULT_GLOBAL_MAP_BUDGET: Final[int] = 2_000
-DEFAULT_FOCUS_MAP_BUDGET: Final[int] = 1_200
+DEFAULT_GLOBAL_MAP_BUDGET: Final[int] = 600
+DEFAULT_TOPOLOGY_MAP_BUDGET: Final[int] = 600
+DEFAULT_FOCUS_MAP_BUDGET: Final[int] = 1_400
 DEFAULT_PAGERANK_DAMPING: Final[float] = 0.85
 DEFAULT_PAGERANK_ITERATIONS: Final[int] = 30
 _MAX_SCAN_FILE_BYTES: Final[int] = 300_000
@@ -461,6 +462,22 @@ def build_repo_map(
         map_sha256=sha256_hex(packed_text),
         commit_sha=commit_sha,
         ranked_scores=[(f, scores.get(f, 0.0)) for f in ranked_files],
+    )
+
+
+def build_topology_repo_map(
+    repo_root: Path,
+    *,
+    graph: CodeGraph | None = None,
+    token_budget: int = DEFAULT_TOPOLOGY_MAP_BUDGET,
+    commit_sha: str | None = None,
+) -> RepoMapResult:
+    """Build a compact <=600-token package topology & entry-point map for slim Zone A."""
+    return build_repo_map(
+        repo_root,
+        graph=graph,
+        token_budget=min(max(200, token_budget), DEFAULT_TOPOLOGY_MAP_BUDGET),
+        commit_sha=commit_sha,
     )
 
 

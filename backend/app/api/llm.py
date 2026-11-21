@@ -21,6 +21,7 @@ from app.core.config import DEFAULT_EXECUTION_MODE, ExecutionMode, Settings
 from app.core.errors import NotFoundError, ValidationFailure
 from app.core.middleware import make_auth_dependency
 from app.core.security import SecretVault
+from app.core.task_economics import ProjectEconomicsSummary, summarize_project_economics
 from app.core.types import FrozenModel, ProbeResult
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
@@ -50,7 +51,7 @@ from app.llm.types import (
     ModelInfo,
     ProviderClient,
 )
-from app.memory.brain_store import validate_project_id
+from app.memory.brain_store import BrainStore, validate_project_id
 from app.workers.cli_catalog import list_cli_catalog
 
 
@@ -216,6 +217,7 @@ def build_llm_router(
     save_execution_mode: Callable[[ExecutionMode], None] | None = None,
     worker_registry: Any | None = None,
     custom_clis_dir: Path | None = None,
+    brain_for: Callable[[str], BrainStore] | None = None,
 ) -> APIRouter:
     """Build and configure the FastAPI router for LLM management endpoints."""
     api_router = APIRouter(
@@ -1012,5 +1014,16 @@ def build_llm_router(
             providers=providers,
             catalog_models=catalog,
         )
+
+    @api_router.get(
+        "/api/projects/{project_id}/economics/summary",
+        response_model=ProjectEconomicsSummary,
+    )
+    async def get_project_economics_summary(project_id: str) -> ProjectEconomicsSummary:
+        """Return measured cost-per-verified-green-task and token efficiency metrics."""
+        valid_id = validate_project_id(project_id)
+        if brain_for is None:
+            return ProjectEconomicsSummary(project_id=valid_id)
+        return summarize_project_economics(brain_for(valid_id), valid_id)
 
     return api_router

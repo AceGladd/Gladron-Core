@@ -31,6 +31,11 @@ from app.core.errors import GladronError
 from app.core.ids import sha256_hex, to_iso_z
 from app.core.redactor import get_redactor
 from app.core.safe_exec import DEFAULT_ENV_ALLOWLIST, safe_run_async
+from app.core.task_economics import (
+    TaskEconomicsRecord,
+    ZoneAVariant,
+    record_task_economics,
+)
 from app.core.types import FrozenModel
 from app.db import models_core
 from app.harness.diff_reviewer import CrossModelDiffReviewer, ReviewCandidateModel
@@ -49,6 +54,7 @@ from app.memory.context_builder import (
     compile_zone_a,
     estimate_tokens,
 )
+from app.memory.native_memory_sync import sync_native_cli_memory
 from app.pipeline.log_slicer import slice_verification_log
 from app.workers.base import TaskPackage, WorkerState, extract_cli_worker_from_settings
 from app.workers.registry import AdapterRegistry
@@ -293,37 +299,41 @@ def compile_surgical_task_prompt(
     compaction_policy: BatchCompactionPolicy,
     graph: CodeGraph | None = None,
     suites: Sequence[DiscoveredVerifySuite] = (),
+    zone_a_variant: ZoneAVariant = "minimal",
 ) -> tuple[list[LLMMessage], str, bool, CompactionState, list[str], int]:
     """Compile a 3-zone cache-stable, surgical Worker Task Prompt."""
     zone_a_sections: dict[str, str] = {}
-    if brain.exists("Core.md"):
-        core_txt = brain.read_text("Core.md").strip()
-        if core_txt:
-            zone_a_sections["INVARIANTS"] = core_txt
-    if brain.exists("Rules.md"):
-        rules_txt = brain.read_text("Rules.md").strip()
-        if rules_txt:
-            zone_a_sections["ACTIVE_RULES"] = rules_txt
-    if brain.exists("CONVENTIONS.md"):
-        conv_txt = brain.read_text("CONVENTIONS.md").strip()
-        if conv_txt:
-            zone_a_sections["CONVENTIONS"] = conv_txt
-    if brain.exists(LESSONS_FILE):
-        lessons_txt = brain.read_text(LESSONS_FILE).strip()
-        if lessons_txt:
-            zone_a_sections["LESSONS"] = lessons_txt
+    if zone_a_variant != "none":
+        if brain.exists("Core.md"):
+            core_txt = brain.read_text("Core.md").strip()
+            if core_txt:
+                zone_a_sections["INVARIANTS"] = core_txt
+        if brain.exists("Rules.md"):
+            rules_txt = brain.read_text("Rules.md").strip()
+            if rules_txt:
+                zone_a_sections["ACTIVE_RULES"] = rules_txt
+        if zone_a_variant == "full":
+            if brain.exists("CONVENTIONS.md"):
+                conv_txt = brain.read_text("CONVENTIONS.md").strip()
+                if conv_txt:
+                    zone_a_sections["CONVENTIONS"] = conv_txt
+            if brain.exists(LESSONS_FILE):
+                lessons_txt = brain.read_text(LESSONS_FILE).strip()
+                if lessons_txt:
+                    zone_a_sections["LESSONS"] = lessons_txt
 
-    repomap_txt = brain.read_text(REPO_MAP_FILE).strip() if brain.exists(REPO_MAP_FILE) else ""
-    if not repomap_txt:
-        rm = build_repo_map(repo_root, graph=graph, token_budget=DEFAULT_GLOBAL_MAP_BUDGET)
-        repomap_txt = rm.text
+        repomap_txt = brain.read_text(REPO_MAP_FILE).strip() if brain.exists(REPO_MAP_FILE) else ""
+        if not repomap_txt:
+            rm = build_repo_map(repo_root, graph=graph, token_budget=DEFAULT_GLOBAL_MAP_BUDGET)
+            repomap_txt = rm.text
+            if repomap_txt:
+                brain.write_text(REPO_MAP_FILE, repomap_txt)
         if repomap_txt:
-            brain.write_text(REPO_MAP_FILE, repomap_txt)
-    if repomap_txt:
-        zone_a_sections["REPO_MAP"] = repomap_txt
+            zone_a_sections["REPO_MAP"] = repomap_txt
 
     zone_a_text, zone_a_sha = compile_zone_a(zone_a_sections, strict=False)
-    assert_no_volatile_tokens(zone_a_text)
+    if zone_a_text:
+        assert_no_volatile_tokens(zone_a_text)
 
     target_files = _discover_targets_zero_token(repo_root, user_prompt, graph)
     tail_parts: list[str] = [f"### Task\n{user_prompt.strip()}"]
@@ -876,7 +886,20 @@ class AutonomousTaskLoop:
             )
 
             if use_external_cli and tool_id is not None:
-                flat_prompt = "\n\n".join(f"[{m.role.upper()}]\n{m.content}" for m in current_messages)
+                sys_msgs = [m.content for m in current_messages if m.role == "system"]
+                non_sys = [m for m in current_messages if m.role != "system"]
+                if sys_msgs:
+                    await asyncio.to_thread(
+                        sync_native_cli_memory,
+                        repo_root,
+                        tool_id=tool_id,
+                        zone_a_text="\n\n".join(sys_msgs),
+                    )
+                    flat_prompt = "\n\n".join(f"[{m.role.upper()}]\n{m.content}" for m in non_sys)
+                else:
+                    flat_prompt = "\n\n".join(
+                        f"[{m.role.upper()}]\n{m.content}" for m in current_messages
+                    )
                 last_reply = await self._dispatch_external_cli(
                     project_id=project_id,
                     repo_root=repo_root,
@@ -924,6 +947,30 @@ class AutonomousTaskLoop:
             if not last_changed:
                 # Worker answered without editing files — treat as completed Q&A/reply
                 total_in_all = tok_in + tok_cache_r + tok_cache_w
+                cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                await asyncio.to_thread(
+                    record_task_economics,
+                    brain,
+                    TaskEconomicsRecord(
+                        task_id=task_id,
+                        project_id=project_id,
+                        status="verified_passed",
+                        worker_tool=effective_tool,
+                        provider=last_provider,
+                        model=last_model,
+                        gear_used="gear2_cli",
+                        zone_a_variant="minimal",
+                        zone_a_sha256=zone_a_sha,
+                        attempts=attempt,
+                        tokens_in=tok_in,
+                        tokens_cache_read=tok_cache_r,
+                        tokens_cache_write=tok_cache_w,
+                        tokens_out=tok_out,
+                        cache_hit_ratio=cache_ratio,
+                        raw_log_tokens=raw_log_tok,
+                        sliced_log_tokens=sliced_log_tok,
+                    ),
+                )
                 return TaskLoopResult(
                     status="verified_passed",
                     attempts=attempt,
@@ -1029,6 +1076,30 @@ class AutonomousTaskLoop:
                     ),
                 )
                 total_in_all = tok_in + tok_cache_r + tok_cache_w
+                cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                await asyncio.to_thread(
+                    record_task_economics,
+                    brain,
+                    TaskEconomicsRecord(
+                        task_id=task_id,
+                        project_id=project_id,
+                        status="verified_passed",
+                        worker_tool=effective_tool,
+                        provider=last_provider,
+                        model=last_model,
+                        gear_used="gear2_cli",
+                        zone_a_variant="minimal",
+                        zone_a_sha256=zone_a_sha,
+                        attempts=attempt,
+                        tokens_in=tok_in,
+                        tokens_cache_read=tok_cache_r,
+                        tokens_cache_write=tok_cache_w,
+                        tokens_out=tok_out,
+                        cache_hit_ratio=cache_ratio,
+                        raw_log_tokens=raw_log_tok,
+                        sliced_log_tokens=sliced_log_tok,
+                    ),
+                )
                 return TaskLoopResult(
                     status="verified_passed",
                     attempts=attempt,
@@ -1072,6 +1143,30 @@ class AutonomousTaskLoop:
                     ),
                 )
                 total_in_all = tok_in + tok_cache_r + tok_cache_w
+                cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                await asyncio.to_thread(
+                    record_task_economics,
+                    brain,
+                    TaskEconomicsRecord(
+                        task_id=task_id,
+                        project_id=project_id,
+                        status=status_final,
+                        worker_tool=effective_tool,
+                        provider=last_provider,
+                        model=last_model,
+                        gear_used="gear2_cli",
+                        zone_a_variant="minimal",
+                        zone_a_sha256=zone_a_sha,
+                        attempts=attempt,
+                        tokens_in=tok_in,
+                        tokens_cache_read=tok_cache_r,
+                        tokens_cache_write=tok_cache_w,
+                        tokens_out=tok_out,
+                        cache_hit_ratio=cache_ratio,
+                        raw_log_tokens=raw_log_tok,
+                        sliced_log_tokens=sliced_log_tok,
+                    ),
+                )
                 return TaskLoopResult(
                     status=status_final,
                     attempts=attempt,

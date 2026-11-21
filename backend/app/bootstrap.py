@@ -1266,6 +1266,7 @@ def build_runtime(
             save_execution_mode=_save_execution_mode,
             worker_registry=adapter_registry,
             custom_clis_dir=dirs.custom_clis,
+            brain_for=brain_for,
         ),
         build_memory_router(
             token_auth=token_auth,

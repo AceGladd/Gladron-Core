@@ -465,6 +465,9 @@ export interface AnalysisState {
   repomap_tokens?: number;
   codemap_nodes?: number;
   codemap_edges?: number;
+  deepening_in_background?: boolean;
+  retrieval_indexed_files?: number;
+  co_change_edges?: number;
 }
 
 export interface ChatSession {
@@ -986,6 +989,9 @@ export interface PrepareProjectStatusResponse {
   repomap_tokens?: number;
   codemap_nodes?: number;
   codemap_edges?: number;
+  deepening_in_background?: boolean;
+  retrieval_indexed_files?: number;
+  co_change_edges?: number;
 }
 
 export interface SelfUpdateTriggerRequest {
@@ -1233,6 +1239,25 @@ export interface TaskLoopSummary {
   sliced_log_tokens: number;
   brain_updated: boolean;
   halt_reason: string | null;
+  gear_used?: string | undefined;
+  tier0_autofix_saves?: number | undefined;
+  need_context_count?: number | undefined;
+  diff_coverage_pct?: number | null | undefined;
+  flakes_quarantined?: number | undefined;
+}
+
+export interface ProjectEconomicsSummary {
+  project_id: string;
+  total_tasks: number;
+  verified_green_tasks: number;
+  green_rate: number;
+  avg_tokens_per_green_task: number;
+  avg_cost_per_green_task_usd: number;
+  overall_cache_hit_ratio: number;
+  log_compression_pct: number;
+  tier0_zero_token_saves: number;
+  gear1_share: number;
+  gear2_share: number;
 }
 
 export interface UnifiedModelProfile {
@@ -1288,4 +1313,6 @@ export interface AutoBuildStatus {
   started_at_utc: string | null;
   recent_milestones: string[];
   token_totals: Record<string, number>;
+  active_wave_modules?: string[] | undefined;
+  parked_modules?: string[] | undefined;
 }

@@ -105,6 +105,18 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | V6-P3 | 2026-11-21 | 8fc25e4 | PASS | Implemented `AutonomousTaskLoop` (3-zone cache-stable surgical prompt -> CLI/Harness dispatch -> independent git diff + syntax/stub/anti-cheat + lint/type/test verification -> sliced auto-retry -> Brain learning) |
 | V6-P4 | 2026-11-21 | 75dd836 | PASS | Added `RepoMapSectionProvider`, unlimited auto-pilot (`auto_pilot_max_modules=0`/`auto_pilot_unlimited`), quota-pause auto-resume, and `AutonomousBuildService` (`/autobuild/{start,status,pause,resume,abort}`) |
 | V6-P5 | 2026-11-21 | 6f04fb3 | PASS | Unified single-source `model_sync.py` (`/profile` GET/PUT deriving 2-tier + cross-family routes), `brain_hygiene.py` token ceilings & auto-learning lessons, and `KnowledgeCompiler` pruning |
-| V6-P6 | 2026-11-21 | pending | PASS | Zero-friction `[CLI Tool + Model]` selector, `TaskVerificationCard`, 5-stage `AnalysisApproval` tool matrix, `Auto-Build` live strip, full V6 Backend + Playwright E2E proof, OpenAPI sync, and `GladronCore.exe` release build |
+| V6-P6 | 2026-11-21 | ec6e929 | PASS | Zero-friction `[CLI Tool + Model]` selector, `TaskVerificationCard`, 5-stage `AnalysisApproval` tool matrix, `Auto-Build` live strip, full V6 Backend + Playwright E2E proof, OpenAPI sync, and `GladronCore.exe` release build |
+
+## V7 — Inner-Loop Mastery: Measured Token Economics, Hybrid RRF Retrieval, ACP Control Plane, Anti-Reward-Hacking & Parallel Windows Scale
+
+| Phase | Date | Commit | Status | Summary |
+|---|---|---|---|---|
+| V7-P1 | 2026-11-21 | 33d6fe8 | PASS | SQLite `task_economics` ledger + `/economics/summary`, `v7_replay.py` A/B harness, slim `<=600`-token Zone-A topology `REPO_MAP.md`, cross-module Brain hygiene (`Core.md <= 450` tok, linter graduation & stale rule decay), and native CLI memory sync (`CLAUDE.md`/`GEMINI.md`/`AGENTS.md`) |
+| V7-P2 | 2026-11-21 | 05989b8 | PASS | Zero-token Tier-0 auto-fix (`ruff --fix` / `eslint --fix`), Dual-Gear router (`gear1_direct` vs `gear2_cli`), `NEED_CONTEXT` zero-penalty slice expansion, strict diff scope allowlist enforcement, `OutputProxy` spillover, and Windows `prevent_system_sleep()` (`SetThreadExecutionState`) |
+| V7-P3 | 2026-11-22 | 251d963 | PASS | Zero-token SQLite Hybrid RRF retriever (`FTS5 BM25 + Git Co-Change + Seeded 2-Hop PPR`), `retrieval_eval.py` git-commit evaluator, and 2-speed Fast-Start Deep Analysis (`fast_start_analyze`) |
+| V7-P4 | 2026-11-22 | 2e57355 | PASS | 4 Gladron Local MCP surgical tools (`gladron_find`, `gladron_slice`, `gladron_callers`, `gladron_verify`), ACP JSON-RPC 2.0 stdio adapter with live `session/request_permission` interception, transient `PreToolUse` hook guardrails, and `WarmSessionPool` with hard-reset boundaries |
+| V7-P5 | 2026-11-22 | 5ffab82 | PASS | Anti-reward-hacking diff audit (`detect_reward_hacking`, `scrub_test_env`, diff-line coverage, diff-scoped micro-mutation, executable ADR import boundaries, flake quarantine, `StagnationTracker`), graph-grounded cross-family diff review, Windows `WorktreeHydrator`, `<=160`-tok AST `ModuleDossier`, Walking Skeleton, parallel ready-wave scheduling, Park-Don't-Halt, quota cross-family fallback, and Contract RFC escalation |
+| V7-P6 | 2026-11-22 | pending | PASS | Live `TokenEconomicsBar`, upgraded `TaskVerificationCard` & `AnalysisApproval`, full V7 Backend + Playwright E2E proof, live V7 self-analysis on `gladron_core` (**579 indexed files, 1,217 co-change edges, 545-tok `REPO_MAP.md`, MRR=0.808, Recall@5=0.6513, avg 195.6ms**), OpenAPI sync, and `GladronCore.exe` release build |
+
 
 

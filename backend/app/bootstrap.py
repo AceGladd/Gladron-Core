@@ -42,12 +42,13 @@ from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.fitness import ArchitectureRules, load_architecture
 from app.codemap.freshness import MapManager, trusted_map_dir
 from app.codemap.graphify_provider import GraphifyProvider, load_facts
-from app.codemap.pointer import CodeMapPointerProvider
+from app.codemap.pointer import CodeMapPointerProvider, RepoMapSectionProvider
 from app.codemap.provider import CodeGraph, GraphSummary
 from app.codemap.registry import ProviderRegistry
 from app.codemap.selection import InterfaceSkeletonProvider
 from app.codemap.service import CodeMapService
 from app.core.auth import RateLimiter, TokenAuth
+from app.core.autobuild import AutonomousBuildService
 from app.core.config import (
     DataDirs,
     ExecutionMode,
@@ -835,6 +836,10 @@ def build_runtime(
         docs_cache_for=lambda pid: DocsCache(dirs.cache / "docs"),
     )
     codemap_pointer_provider = CodeMapPointerProvider(codemap_service)
+    repomap_section_provider = RepoMapSectionProvider(
+        brain_for=brain_for,
+        repo_root_for=_repo_for,
+    )
     interface_skeleton_provider = InterfaceSkeletonProvider(
         session_factory=session_factory,
         map_manager=map_manager,
@@ -844,6 +849,7 @@ def build_runtime(
         [
             *base_providers,
             tech_lock_provider,
+            repomap_section_provider,
             codemap_pointer_provider,
             cast(ContextSectionProvider, interface_skeleton_provider),
         ]
@@ -1194,6 +1200,18 @@ def build_runtime(
         max_attempts=3,
     )
 
+    autobuild_service = AutonomousBuildService(
+        session_factory=session_factory,
+        brain_for=brain_for,
+        inception=inception_pipeline,
+        decomposer=decomposer,
+        contract_tests=contract_generator,
+        orchestrator=orchestrator,
+        commander=commander,
+        fsm=run_services.fsm,
+        known_dependencies_for=lambda pid: (),
+    )
+
     routers = [
         build_control_router(
             token_auth=token_auth,
@@ -1269,6 +1287,7 @@ def build_runtime(
             contract_tests=contract_generator,
             session_factory=session_factory,
             known_dependencies_for=lambda pid: (),
+            autobuild=autobuild_service,
         ),
         build_techintel_router(
             token_auth=token_auth,

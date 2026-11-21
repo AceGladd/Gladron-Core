@@ -45,6 +45,7 @@ __all__ = [
     "ToolCheckRecord",
     "discover_project_suites",
     "top_modules_from_graph",
+    "write_graph_ignore",
 ]
 
 VERIFY_SUITES_FILE: Final[str] = "VERIFY_SUITES.json"

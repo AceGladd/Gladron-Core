@@ -34,7 +34,7 @@ from app.git.repo import GitError
 from app.memory.actor import UserActor
 from app.notify.base import Notification, build_notification
 from app.pipeline.report import VerificationOutcome
-from app.workers.base import DispatchHandle, TaskPackage
+from app.workers.base import DispatchHandle, TaskPackage, extract_cli_worker_from_settings
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +132,19 @@ class ProjectRunner:
     async def stop_loop(self) -> None:
         """Cancel the background run loop and wait for its clean shutdown."""
         if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
+            task = self._task
+            task_loop = task.get_loop()
+            current_loop = asyncio.get_running_loop()
+            if task_loop is current_loop:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            elif not task.done():
+                if task_loop.is_running():
+                    task_loop.call_soon_threadsafe(task.cancel)
+                else:
+                    with contextlib.suppress(RuntimeError):
+                        task.cancel()
             self._task = None
 
     def wake(self) -> None:
@@ -314,6 +324,18 @@ class ProjectRunner:
                 raise
 
             if sleep_task in done:
+                # Clear persisted pause metadata before auto-resuming
+                with self.services.session_factory() as session:
+                    p_row = (
+                        session.query(models_core.Project)
+                        .filter(models_core.Project.id == self.project_id)
+                        .first()
+                    )
+                    if p_row is not None and isinstance(p_row.settings_json, dict):
+                        sj = dict(p_row.settings_json)
+                        sj.pop("pause", None)
+                        p_row.settings_json = sj
+                        session.commit()
                 # Quota pause expired -> auto resume
                 target_state = RunState(prev_state_str) if prev_state_str else RunState.WORKING
                 self._emit_event(
@@ -561,6 +583,18 @@ class ProjectRunner:
             return
 
         if outcome.kind == "needs_decision":
+            summary_parts: list[str] = [outcome.reason or "preflight check requires decision"]
+            if outcome.preflight is not None and outcome.preflight.findings:
+                first_msg = outcome.preflight.findings[0].message
+                if first_msg:
+                    summary_parts.append(first_msg)
+            self._emit_event(
+                DecisionRequired(
+                    kind="preflight",
+                    ref_id=outcome.module_id,
+                    summary=": ".join(part for part in summary_parts if part)[:300],
+                )
+            )
             self.services.fsm.transition(
                 self.project_id,
                 RunState.AWAITING_DECISION,
@@ -897,6 +931,13 @@ class ProjectRunner:
         elif decision.kind in ("failed", "empty_commit"):
             self._last_outcome = decision.outcome
             self._empty_commit = (decision.kind == "empty_commit")
+            logger.warning(
+                "Verification failed for project=%s module=%s (%s); "
+                "entering DIAGNOSING->DISPATCHED repair loop",
+                self.project_id,
+                module_id,
+                decision.message or decision.kind,
+            )
             self.services.fsm.transition(
                 self.project_id,
                 RunState.DIAGNOSING,
@@ -956,6 +997,16 @@ class ProjectRunner:
                 timeout_s = float(timeout_minutes * 60)
 
                 with self.services.session_factory() as session:
+                    proj_cfg = (
+                        session.query(models_core.Project)
+                        .filter(models_core.Project.id == self.project_id)
+                        .first()
+                    )
+                    retry_tool_id, retry_model_id = (
+                        extract_cli_worker_from_settings(proj_cfg.settings_json)
+                        if proj_cfg is not None
+                        else (None, None)
+                    )
                     mod = (
                         session.query(models_core.Module)
                         .filter(models_core.Module.id == module_id)
@@ -989,6 +1040,8 @@ class ProjectRunner:
                     handoff_path=handoff_path,
                     context_sha256=fail_plan.prompt.sha256,
                     branch=branch.branch,
+                    tool_id=retry_tool_id,
+                    model=retry_model_id,
                 )
                 self._current_task = new_task
                 self._current_attempt_id = actual_attempt_id

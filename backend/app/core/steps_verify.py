@@ -516,15 +516,20 @@ async def handle_pass(
     ]
 
     auto_pilot_cap = getattr(settings, "auto_pilot_max_modules", 3)
+    proj_settings = proj.settings_json if isinstance(proj.settings_json, Mapping) else {}
+    unlimited_auto_pilot = bool(
+        auto_pilot_cap == 0 or proj_settings.get("auto_pilot_unlimited", False)
+    )
 
     if has_halted:
         next_step: Literal["next_module", "await_approval", "final_regression"] = "await_approval"
     elif not remaining:
         next_step = "final_regression" if proj.auto_pilot else "await_approval"
     else:
+        within_cap = unlimited_auto_pilot or (session_auto_pilot_runs < auto_pilot_cap)
         is_auto = (
             proj.auto_pilot
-            and (session_auto_pilot_runs < auto_pilot_cap)
+            and within_cap
             and (not override_unacknowledged)
         )
         next_step = "next_module" if is_auto else "await_approval"

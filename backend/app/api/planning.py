@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import TokenAuth
+from app.core.autobuild import AutoBuildStartRequest, AutoBuildStatus, AutonomousBuildService
 from app.core.enums import ArrStatus, AutonomyMode, ModuleKind, ModuleStatus
 from app.core.errors import NotFoundError, ValidationFailure
 from app.core.middleware import make_auth_dependency
@@ -254,6 +255,7 @@ def build_planning_router(
     contract_tests: ContractTestGenerator,
     session_factory: sessionmaker[Session],
     known_dependencies_for: Callable[[str], Sequence[str]],
+    autobuild: AutonomousBuildService | None = None,
 ) -> APIRouter:
     """Build and return configured FastAPI router for inception, planning, ARRs, slicing, and prompts."""
 
@@ -639,5 +641,40 @@ def build_planning_router(
             files=[ContractTestFileModel(path=f.path, content=f.content) for f in test_set.files],
             module_order=test_set.module_order,
         )
+
+    if autobuild is not None:
+        ab_svc = autobuild
+
+        @router.post("/autobuild/start", response_model=AutoBuildStatus)
+        async def autobuild_start(
+            project_id: str,
+            body: AutoBuildStartRequest,
+        ) -> AutoBuildStatus:
+            return await ab_svc.start_autonomous_build(
+                project_id,
+                body.spec,
+                autonomy_mode=body.autonomy_mode,
+                unlimited_modules=body.unlimited_modules,
+                actor=_actor(),
+            )
+
+        @router.get("/autobuild/status", response_model=AutoBuildStatus)
+        async def autobuild_status(project_id: str) -> AutoBuildStatus:
+            return ab_svc.get_autobuild_status(project_id)
+
+        @router.post("/autobuild/pause")
+        async def autobuild_pause(project_id: str) -> dict[str, object]:
+            res = ab_svc.pause(project_id, actor=_actor())
+            return {"ok": res.ok, "state": res.state.value, "message": res.message}
+
+        @router.post("/autobuild/resume")
+        async def autobuild_resume(project_id: str) -> dict[str, object]:
+            res = ab_svc.resume(project_id, actor=_actor())
+            return {"ok": res.ok, "state": res.state.value, "message": res.message}
+
+        @router.post("/autobuild/abort")
+        async def autobuild_abort(project_id: str) -> dict[str, object]:
+            res = ab_svc.abort(project_id, actor=_actor())
+            return {"ok": res.ok, "state": res.state.value, "message": res.message}
 
     return router

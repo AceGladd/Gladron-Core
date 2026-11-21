@@ -35,6 +35,7 @@ import {
 import {
   control as controlApi,
   harness as harnessApi,
+  llm as llmApi,
   planning as planningApi,
   workers as workersApi,
 } from "../../api/endpoints";
@@ -43,6 +44,7 @@ import type {
   ChatMessage,
   CliToolEntry,
   HarnessUpdateResponse,
+  ProjectEconomicsSummary,
   RouteEntry,
 } from "../../api/types";
 import { logUiEvent } from "../../api/uiLogger";
@@ -60,6 +62,7 @@ import {
   type StagedLifecycleStatus,
 } from "./HarnessStagedCard";
 import { TaskVerificationCard } from "./TaskVerificationCard";
+import { TokenEconomicsBar } from "./TokenEconomicsBar";
 
 export const MAX_MESSAGE_CHARS = 32_000;
 export const VIRTUALIZE_AFTER = 80;
@@ -456,9 +459,14 @@ export function ChatWorkspace({
 
   const [autoBuildStatus, setAutoBuildStatus] = useState<AutoBuildStatus | null>(null);
   const [autoBuildBusy, setAutoBuildBusy] = useState(false);
+  const [economics, setEconomics] = useState<ProjectEconomicsSummary | null>(null);
 
   useEffect(() => {
     void loadUnifiedProfile(projectId).catch(() => undefined);
+    void llmApi
+      .economicsSummary(projectId)
+      .then((econ) => setEconomics(econ))
+      .catch(() => undefined);
     void planningApi
       .getAutoBuildStatus(projectId)
       .then((st) => {
@@ -1271,6 +1279,7 @@ export function ChatWorkspace({
         className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
       >
         <div className="mx-auto flex w-full max-w-4xl flex-col">
+          {economics && <TokenEconomicsBar summary={economics} />}
           {hasMore && activeId !== null && (
             <div className="pb-2 text-center">
               <Button
@@ -1355,6 +1364,18 @@ export function ChatWorkspace({
                     · Quota pause until {autoBuildStatus.resume_at_utc}
                   </span>
                 )}
+                {autoBuildStatus.active_wave_modules &&
+                  autoBuildStatus.active_wave_modules.length > 1 && (
+                    <Badge tone="info" data-testid="autobuild-wave-badge">
+                      Parallel Wave: {autoBuildStatus.active_wave_modules.length}
+                    </Badge>
+                  )}
+                {autoBuildStatus.parked_modules &&
+                  autoBuildStatus.parked_modules.length > 0 && (
+                    <Badge tone="warning" data-testid="autobuild-parked-badge">
+                      Parked: {autoBuildStatus.parked_modules.length}
+                    </Badge>
+                  )}
               </div>
               <div className="flex items-center gap-1.5">
                 {autoBuildStatus.phase === "building" && (

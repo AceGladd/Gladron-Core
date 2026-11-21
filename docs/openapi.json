@@ -167,6 +167,11 @@
             "title": "Brain Ready",
             "type": "boolean"
           },
+          "co_change_edges": {
+            "default": 0,
+            "title": "Co Change Edges",
+            "type": "integer"
+          },
           "codemap_edges": {
             "default": 0,
             "title": "Codemap Edges",
@@ -176,6 +181,11 @@
             "default": 0,
             "title": "Codemap Nodes",
             "type": "integer"
+          },
+          "deepening_in_background": {
+            "default": false,
+            "title": "Deepening In Background",
+            "type": "boolean"
           },
           "error_code": {
             "anyOf": [
@@ -194,6 +204,11 @@
           "repomap_tokens": {
             "default": 0,
             "title": "Repomap Tokens",
+            "type": "integer"
+          },
+          "retrieval_indexed_files": {
+            "default": 0,
+            "title": "Retrieval Indexed Files",
             "type": "integer"
           },
           "status": {
@@ -4069,6 +4084,11 @@
             "title": "Brain Ready",
             "type": "boolean"
           },
+          "co_change_edges": {
+            "default": 0,
+            "title": "Co Change Edges",
+            "type": "integer"
+          },
           "codemap_edges": {
             "default": 0,
             "title": "Codemap Edges",
@@ -4078,6 +4098,11 @@
             "default": 0,
             "title": "Codemap Nodes",
             "type": "integer"
+          },
+          "deepening_in_background": {
+            "default": false,
+            "title": "Deepening In Background",
+            "type": "boolean"
           },
           "detail": {
             "anyOf": [
@@ -4112,6 +4137,11 @@
           "repomap_tokens": {
             "default": 0,
             "title": "Repomap Tokens",
+            "type": "integer"
+          },
+          "retrieval_indexed_files": {
+            "default": 0,
+            "title": "Retrieval Indexed Files",
             "type": "integer"
           },
           "stage": {
@@ -4206,6 +4236,78 @@
           }
         },
         "title": "PrivacyConfig",
+        "type": "object"
+      },
+      "ProjectEconomicsSummary": {
+        "additionalProperties": false,
+        "description": "Project-wide cost-per-verified-green-task and token efficiency summary.",
+        "properties": {
+          "avg_cost_per_green_task_usd": {
+            "default": 0.0,
+            "title": "Avg Cost Per Green Task Usd",
+            "type": "number"
+          },
+          "avg_tokens_per_green_task": {
+            "default": 0.0,
+            "title": "Avg Tokens Per Green Task",
+            "type": "number"
+          },
+          "gear1_share": {
+            "default": 0.0,
+            "title": "Gear1 Share",
+            "type": "number"
+          },
+          "gear2_share": {
+            "default": 0.0,
+            "title": "Gear2 Share",
+            "type": "number"
+          },
+          "green_rate": {
+            "default": 0.0,
+            "title": "Green Rate",
+            "type": "number"
+          },
+          "log_compression_pct": {
+            "default": 0.0,
+            "title": "Log Compression Pct",
+            "type": "number"
+          },
+          "overall_cache_hit_ratio": {
+            "default": 0.0,
+            "title": "Overall Cache Hit Ratio",
+            "type": "number"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tier0_zero_token_saves": {
+            "default": 0,
+            "title": "Tier0 Zero Token Saves",
+            "type": "integer"
+          },
+          "total_tasks": {
+            "default": 0,
+            "title": "Total Tasks",
+            "type": "integer"
+          },
+          "variant_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/VariantEconomicsBreakdown"
+            },
+            "title": "Variant Breakdown",
+            "type": "array"
+          },
+          "verified_green_tasks": {
+            "default": 0,
+            "title": "Verified Green Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "ProjectEconomicsSummary",
         "type": "object"
       },
       "ProjectItemResponse": {
@@ -6120,6 +6222,56 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VariantEconomicsBreakdown": {
+        "additionalProperties": false,
+        "description": "Aggregated economics metrics grouped by Zone A variant.",
+        "properties": {
+          "avg_cache_hit_ratio": {
+            "default": 0.0,
+            "title": "Avg Cache Hit Ratio",
+            "type": "number"
+          },
+          "avg_cost_per_green_usd": {
+            "default": 0.0,
+            "title": "Avg Cost Per Green Usd",
+            "type": "number"
+          },
+          "avg_tokens_per_green": {
+            "default": 0.0,
+            "title": "Avg Tokens Per Green",
+            "type": "number"
+          },
+          "green_rate": {
+            "default": 0.0,
+            "title": "Green Rate",
+            "type": "number"
+          },
+          "tasks": {
+            "default": 0,
+            "title": "Tasks",
+            "type": "integer"
+          },
+          "variant": {
+            "enum": [
+              "minimal",
+              "full",
+              "none"
+            ],
+            "title": "Variant",
+            "type": "string"
+          },
+          "verified_green": {
+            "default": 0,
+            "title": "Verified Green",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "variant"
+        ],
+        "title": "VariantEconomicsBreakdown",
         "type": "object"
       },
       "WhisperRequest": {
@@ -9755,6 +9907,49 @@
           }
         },
         "summary": "Decompose Plan"
+      }
+    },
+    "/api/projects/{project_id}/economics/summary": {
+      "get": {
+        "description": "Return measured cost-per-verified-green-task and token efficiency metrics.",
+        "operationId": "get_project_economics_summary_api_projects__project_id__economics_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectEconomicsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Economics Summary",
+        "tags": [
+          "llm"
+        ]
       }
     },
     "/api/projects/{project_id}/execution-mode": {

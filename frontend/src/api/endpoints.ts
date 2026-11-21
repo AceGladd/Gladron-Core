@@ -91,6 +91,7 @@ import {
   type PrivacyConfig,
   type ProbeResult,
   type ProjectCliWorkerConfig,
+  type ProjectEconomicsSummary,
   type ProjectExecutionModeResponse,
   type ProjectItemResponse,
   type ProjectUsageResponse,
@@ -1052,6 +1053,14 @@ export const llm = {
     return request<UnifiedModelProfile>(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/profile`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/economics/summary
+  async economicsSummary(projectId: string): Promise<ProjectEconomicsSummary> {
+    return request<ProjectEconomicsSummary>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/economics/summary`,
     );
   },
 

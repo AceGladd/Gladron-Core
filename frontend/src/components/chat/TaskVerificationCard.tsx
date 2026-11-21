@@ -57,6 +57,30 @@ export function TaskVerificationCard({
           <span className="font-mono text-[11px] text-muted">
             worker: {verification.worker_tool}
           </span>
+          {verification.gear_used && (
+            <span data-testid="verification-gear-badge">
+              <Badge tone="info">
+                {verification.gear_used === "tier0"
+                  ? "Tier-0 Auto-Fixed (0 tok)"
+                  : verification.gear_used === "gear1_direct"
+                    ? "Gear 1 Direct"
+                    : verification.gear_used === "gear2_cli"
+                      ? "Gear 2 CLI"
+                      : verification.gear_used}
+              </Badge>
+            </span>
+          )}
+          {typeof verification.diff_coverage_pct === "number" && (
+            <span className="text-[11px] text-emerald-300" data-testid="verification-diff-cov">
+              · Diff Cov: {Math.round(verification.diff_coverage_pct)}%
+            </span>
+          )}
+          {typeof verification.flakes_quarantined === "number" &&
+            verification.flakes_quarantined > 0 && (
+              <span className="text-[11px] text-amber-300" data-testid="verification-flakes">
+                · Flakes Quarantined: {verification.flakes_quarantined}
+              </span>
+            )}
           {verification.files_changed.length > 0 && (
             <span className="text-[11px] text-muted">
               · {verification.files_changed.length} file

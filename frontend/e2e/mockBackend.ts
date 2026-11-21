@@ -1391,6 +1391,27 @@ export async function setupMockBackend(
       return;
     }
 
+    if (pathname === `/api/projects/${state.projectId}/economics/summary`) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          project_id: state.projectId,
+          total_tasks: 5,
+          verified_green_tasks: 4,
+          green_rate: 0.8,
+          avg_tokens_per_green_task: 2800,
+          avg_cost_per_green_task_usd: 0.01,
+          overall_cache_hit_ratio: 0.84,
+          log_compression_pct: 93,
+          tier0_zero_token_saves: 4,
+          gear1_share: 0.6,
+          gear2_share: 0.4,
+        }),
+      });
+      return;
+    }
+
     if (pathname === `/api/projects/${state.projectId}/llm/privacy`) {
       await route.fulfill({
         status: 200,

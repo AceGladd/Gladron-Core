@@ -294,9 +294,23 @@ export function AnalysisApproval({
                   {typeof analysis.repomap_tokens === "number" && analysis.repomap_tokens > 0 && (
                     <span>· RepoMap: {analysis.repomap_tokens} tok</span>
                   )}
+                  {typeof analysis.retrieval_indexed_files === "number" &&
+                    analysis.retrieval_indexed_files > 0 && (
+                      <span data-testid="rrf-index-stats">
+                        · RRF: {analysis.retrieval_indexed_files} files
+                        {typeof analysis.co_change_edges === "number" && analysis.co_change_edges > 0
+                          ? ` / ${analysis.co_change_edges} co-change`
+                          : ""}
+                      </span>
+                    )}
                   {analysis.brain_ready && (
                     <Badge tone="success" data-testid="brain-ready-badge">
-                      Brain Ready ✓
+                      {analysis.deepening_in_background ? "Fast-Start Ready ✓" : "Brain Ready ✓"}
+                    </Badge>
+                  )}
+                  {analysis.deepening_in_background && (
+                    <Badge tone="info" data-testid="deepening-badge">
+                      Background deepening active…
                     </Badge>
                   )}
                 </div>

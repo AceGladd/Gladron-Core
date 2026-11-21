@@ -21,6 +21,7 @@ from app.core.ids import utcnow
 from app.core.redactor import get_redactor
 from app.db import models_core, models_ext
 from app.db.session import session_scope
+from app.memory.brain_hygiene import prune_brain_files
 from app.memory.brain_store import BrainStore
 from app.memory.context_builder import fence_untrusted
 from app.memory.llm_protocol import LLMClient, complete_with_timeout
@@ -353,6 +354,7 @@ class KnowledgeCompiler:
             ]
             index_content = "\n\n".join(sections) + "\n"
             brain.write_text("knowledge/index.md", index_content)
+            prune_brain_files(brain)
 
             brain.append_text("knowledge/log.md", f"- {today_str} compiled index ({total_files} files)\n")
             brain.write_text(last_compile_rel, today_str + "\n")

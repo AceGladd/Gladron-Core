@@ -35,6 +35,12 @@ from app.llm.execution_mode import (
     resolve_project_execution_mode,
 )
 from app.llm.factory import PROVIDER_BRANDS, VAULT_KEY_NAMES
+from app.llm.model_sync import (
+    UnifiedModelProfile,
+    apply_unified_selection,
+    provider_for_tool_id,
+    resolve_unified_profile,
+)
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route
 from app.llm.types import (
@@ -96,6 +102,17 @@ class BudgetUpdateRequest(FrozenModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     budget: float | None = Field(default=None, ge=0.0, le=100000.0)
     budget_usd: float | None = Field(default=None, ge=0.0, le=100000.0)
+
+
+class PutUnifiedProfileRequest(FrozenModel):
+    """Single-choice CLI tool + primary model profile selection payload."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    tool_id: str | None = None
+    provider: str = ""
+    model: str = Field(min_length=1, max_length=200)
+    execution_mode: ExecutionMode | None = None
+    preserve_custom_overrides: bool = False
 
 
 class CustomEndpointRequest(FrozenModel):
@@ -930,5 +947,70 @@ def build_llm_router(
             s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
         payload = await _project_execution_mode_payload(valid_id, s_json)
         return dict(payload["preflight"])
+
+    @api_router.get("/api/projects/{project_id}/profile", response_model=UnifiedModelProfile)
+    async def get_project_unified_profile(project_id: str) -> UnifiedModelProfile:
+        """Return single-source unified CLI tool + 2-tier model profile for a project."""
+        valid_id = validate_project_id(project_id)
+        with session_factory() as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+        global_mode = normalize_execution_mode(
+            getattr(settings_store(), "execution_mode", DEFAULT_EXECUTION_MODE)
+            if settings_store is not None
+            else DEFAULT_EXECUTION_MODE
+        )
+        return resolve_unified_profile(
+            s_json,
+            global_mode=global_mode,
+            vault=vault,
+            providers=providers,
+            catalog_models=registry.list(),
+        )
+
+    @api_router.put("/api/projects/{project_id}/profile", response_model=UnifiedModelProfile)
+    async def put_project_unified_profile(
+        project_id: str,
+        body: PutUnifiedProfileRequest,
+    ) -> UnifiedModelProfile:
+        """Atomically persist CLI tool + primary model and synchronize all 2-tier routes."""
+        valid_id = validate_project_id(project_id)
+        catalog = registry.list()
+        eff_provider = body.provider.strip() or provider_for_tool_id(body.tool_id)
+        with session_scope(session_factory) as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+            updated = apply_unified_selection(
+                s_json,
+                tool_id=body.tool_id,
+                provider_id=eff_provider,
+                primary_model_id=body.model,
+                catalog_models=catalog,
+                preserve_custom_overrides=body.preserve_custom_overrides,
+                execution_mode=body.execution_mode,
+            )
+            proj.settings_json = updated
+        global_mode = normalize_execution_mode(
+            getattr(settings_store(), "execution_mode", DEFAULT_EXECUTION_MODE)
+            if settings_store is not None
+            else DEFAULT_EXECUTION_MODE
+        )
+        return resolve_unified_profile(
+            updated,
+            global_mode=global_mode,
+            vault=vault,
+            providers=providers,
+            catalog_models=catalog,
+        )
 
     return api_router

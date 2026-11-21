@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Final
+from typing import Any, Final
 
 from app.core.ids import sha256_hex, to_iso_z
 from app.memory.actor import UserActor
@@ -17,22 +18,27 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "BRAIN_TOKEN_CAPS",
+    "GRADUATED_RULES_FILE",
     "LESSONS_FILE",
     "LESSON_COUNTS_FILE",
+    "GraduatedLinterRule",
+    "decay_stale_rules",
+    "graduate_rule_to_linter",
     "prune_brain_files",
     "record_verified_lesson",
 ]
 
 LESSONS_FILE: Final[str] = "Lessons.md"
 LESSON_COUNTS_FILE: Final[str] = ".lesson_counts.json"
+GRADUATED_RULES_FILE: Final[str] = "graduated_rules.json"
 
 BRAIN_TOKEN_CAPS: Final[dict[str, int]] = {
-    "Core.md": 800,
-    "Rules.md": 1_000,
-    "CONVENTIONS.md": 500,
-    "REPO_MAP.md": 2_000,
-    "Lessons.md": 600,
-    "Last-Session.md": 400,
+    "Core.md": 450,
+    "Rules.md": 900,
+    "CONVENTIONS.md": 400,
+    "REPO_MAP.md": 600,
+    "Lessons.md": 500,
+    "Last-Session.md": 350,
 }
 
 _PROTECTED_FILES: Final[frozenset[str]] = frozenset({"Core.md", "Rules.md"})
@@ -127,6 +133,111 @@ def prune_brain_files(brain: BrainStore) -> dict[str, int]:
     return counts
 
 
+@dataclass(frozen=True, slots=True)
+class GraduatedLinterRule:
+    """Syntactically detectable rule graduated out of Rules.md into deterministic checks."""
+
+    rule_id: str
+    pattern: str
+    message: str
+    tool: str
+    path_glob: str
+
+
+_SYNTACTIC_PATTERNS: Final[tuple[tuple[str, str, str, str], ...]] = (
+    ("encoding='utf-8'", "missing-utf8-encoding", r"\.(?:read_text|write_text)\([^)]*\)", "ruff"),
+    ("shell=True", "forbid-shell-true", r"shell\s*=\s*True", "ast-grep"),
+    ("utcnow", "forbid-datetime-utcnow", r"datetime\.utcnow\s*\(", "ast-grep"),
+    ("except:", "forbid-bare-except", r"^\s*except\s*:", "ruff"),
+    ("console.log", "forbid-console-log", r"console\.log\s*\(", "ast-grep"),
+)
+
+
+def graduate_rule_to_linter(
+    brain: BrainStore,
+    *,
+    gate: str,
+    error_summary: str,
+    path_glob: str = "**",
+) -> GraduatedLinterRule | None:
+    """Graduate syntactically detectable recurring errors into deterministic rules & prune prose."""
+    lowered = error_summary.lower()
+    matched: tuple[str, str, str, str] | None = None
+    for needle, rid, pat, tool in _SYNTACTIC_PATTERNS:
+        if needle.lower() in lowered:
+            matched = (needle, rid, pat, tool)
+            break
+    if matched is None:
+        return None
+
+    _needle, rid, pat, tool = matched
+    rule = GraduatedLinterRule(
+        rule_id=rid,
+        pattern=pat,
+        message=f"[{gate}] {error_summary[:140]}",
+        tool=tool,
+        path_glob=path_glob,
+    )
+
+    existing_rules: list[dict[str, str]] = []
+    if brain.exists(GRADUATED_RULES_FILE):
+        try:
+            loaded = json.loads(brain.read_text(GRADUATED_RULES_FILE))
+            if isinstance(loaded, list):
+                existing_rules = [x for x in loaded if isinstance(x, dict)]
+        except (json.JSONDecodeError, ValueError):
+            existing_rules = []
+
+    if not any(r.get("rule_id") == rid for r in existing_rules):
+        existing_rules.append(
+            {
+                "rule_id": rule.rule_id,
+                "pattern": rule.pattern,
+                "message": rule.message,
+                "tool": rule.tool,
+                "path_glob": rule.path_glob,
+            }
+        )
+        brain.write_text(GRADUATED_RULES_FILE, json.dumps(existing_rules, indent=2) + "\n")
+
+    return rule
+
+
+def decay_stale_rules(brain: BrainStore, *, max_idle_tasks: int = 25) -> int:
+    """Increment idle counters and evict auto-learned rules that have not triggered recently."""
+    if not brain.exists(LESSON_COUNTS_FILE):
+        return 0
+    try:
+        raw_map = json.loads(brain.read_text(LESSON_COUNTS_FILE))
+    except (json.JSONDecodeError, ValueError):
+        return 0
+    if not isinstance(raw_map, dict):
+        return 0
+
+    evicted_fps: set[str] = set()
+    updated_map: dict[str, Any] = {}
+    for fp, val in raw_map.items():
+        if isinstance(val, dict):
+            idle = int(val.get("tasks_since_seen", 0)) + 1
+            if idle > max_idle_tasks and int(val.get("hits_prevented", 0)) == 0:
+                evicted_fps.add(str(fp))
+                continue
+            entry = dict(val)
+            entry["tasks_since_seen"] = idle
+            updated_map[str(fp)] = entry
+        else:
+            updated_map[str(fp)] = val
+
+    brain.write_text(LESSON_COUNTS_FILE, json.dumps(updated_map, indent=2, sort_keys=True) + "\n")
+    if evicted_fps and brain.exists("Rules.md"):
+        actor = UserActor(name="brain-hygiene", channel="api")
+        lines = brain.read_text("Rules.md").splitlines()
+        kept = [ln for ln in lines if not any(f"fp:{fp}" in ln for fp in evicted_fps)]
+        if len(kept) != len(lines):
+            brain.write_protected("Rules.md", "\n".join(kept).rstrip() + "\n", actor=actor)
+    return len(evicted_fps)
+
+
 def record_verified_lesson(
     brain: BrainStore,
     *,
@@ -136,27 +247,50 @@ def record_verified_lesson(
     fix_summary: str,
     auto_promote_rule: bool = False,
     on_proposal: Callable[[str], None] | None = None,
+    module_key: str | None = None,
+    path_glob: str = "**",
+    require_cross_module: bool = False,
 ) -> tuple[bool, bool]:
-    """Record a verified fix lesson in Lessons.md; promote/propose rule on 2nd occurrence.
+    """Record a verified fix lesson in Lessons.md; promote/graduate on verified recurrence.
 
     Returns `(lesson_added_or_updated, promoted_or_proposed)`.
     """
     brain.scaffold()
     fp = failure_fingerprint.strip() or sha256_hex(f"{gate}|{error_summary}")[:16]
 
-    counts: dict[str, int] = {}
+    meta_map: dict[str, Any] = {}
     if brain.exists(LESSON_COUNTS_FILE):
         try:
             raw_map = json.loads(brain.read_text(LESSON_COUNTS_FILE))
             if isinstance(raw_map, dict):
-                counts = {str(k): int(v) for k, v in raw_map.items() if isinstance(v, int)}
+                meta_map = dict(raw_map)
         except (json.JSONDecodeError, ValueError):
-            counts = {}
+            meta_map = {}
 
-    prev_count = counts.get(fp, 0)
+    prev_raw = meta_map.get(fp)
+    if isinstance(prev_raw, dict):
+        prev_count = int(prev_raw.get("count", 0))
+        prev_mods = [str(m) for m in prev_raw.get("modules", []) if isinstance(m, str)]
+    elif isinstance(prev_raw, int):
+        prev_count = prev_raw
+        prev_mods = []
+    else:
+        prev_count = 0
+        prev_mods = []
+
     new_count = prev_count + 1
-    counts[fp] = new_count
-    brain.write_text(LESSON_COUNTS_FILE, json.dumps(counts, indent=2, sort_keys=True) + "\n")
+    if module_key and module_key not in prev_mods:
+        prev_mods.append(module_key)
+
+    meta_map[fp] = {
+        "count": new_count,
+        "modules": prev_mods,
+        "gate": gate,
+        "path_glob": path_glob,
+        "hits_prevented": int(prev_raw.get("hits_prevented", 0)) if isinstance(prev_raw, dict) else 0,
+        "tasks_since_seen": 0,
+    }
+    brain.write_text(LESSON_COUNTS_FILE, json.dumps(meta_map, indent=2, sort_keys=True) + "\n")
 
     clean_err = " ".join(error_summary.split())[:140]
     clean_fix = " ".join(fix_summary.split())[:140]
@@ -167,10 +301,20 @@ def record_verified_lesson(
         updated = existing.rstrip() + "\n" + lesson_line + "\n"
         brain.write_text(LESSONS_FILE, updated)
 
+    recurrence_met = (len(prev_mods) >= 2) if require_cross_module else (new_count >= 2)
     promoted = False
-    if new_count >= 2:
-        rule_text = f"[{gate}] {clean_fix} (learned from repeated failure: {clean_err})"
-        if auto_promote_rule:
+    if recurrence_met:
+        graduated = graduate_rule_to_linter(
+            brain, gate=gate, error_summary=clean_err, path_glob=path_glob
+        )
+        if graduated is not None:
+            meta_map[fp]["graduated_to_linter"] = True
+            brain.write_text(
+                LESSON_COUNTS_FILE, json.dumps(meta_map, indent=2, sort_keys=True) + "\n"
+            )
+            promoted = True
+        rule_text = f"[{gate}] [scope:{path_glob}] {clean_fix} (learned: {clean_err})"
+        if auto_promote_rule and graduated is None:
             actor = UserActor(name="brain-auto-learner", channel="api")
             rules_raw = brain.read_text("Rules.md") if brain.exists("Rules.md") else "# Rules\n"
             bullet = f"- {rule_text}"
@@ -178,11 +322,23 @@ def record_verified_lesson(
                 stamp = to_iso_z(datetime.now(UTC))
                 brain.write_protected(
                     "Rules.md",
-                    rules_raw.rstrip() + f"\n{bullet} <!-- learned:{stamp} -->\n",
+                    rules_raw.rstrip() + f"\n{bullet} <!-- learned:{stamp} fp:{fp} -->\n",
                     actor=actor,
                 )
             promoted = True
-        elif on_proposal is not None:
+        elif auto_promote_rule and graduated is not None:
+            # Also record concise reference in Rules.md only if not already enforced
+            actor = UserActor(name="brain-auto-learner", channel="api")
+            rules_raw = brain.read_text("Rules.md") if brain.exists("Rules.md") else "# Rules\n"
+            bullet = f"- [{graduated.tool}:{graduated.rule_id}] {clean_fix} ({clean_err})"
+            if bullet.lower() not in rules_raw.lower():
+                stamp = to_iso_z(datetime.now(UTC))
+                brain.write_protected(
+                    "Rules.md",
+                    rules_raw.rstrip() + f"\n{bullet} <!-- learned:{stamp} fp:{fp} -->\n",
+                    actor=actor,
+                )
+        elif on_proposal is not None and not promoted:
             on_proposal(rule_text)
             promoted = True
 

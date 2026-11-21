@@ -1184,6 +1184,9 @@ def build_runtime(
             session_factory=session_factory,
             map_manager=map_manager,
             brain_for=brain_for,
+            codemap_registry=codemap_registry,
+            llm_router=llm_router,
+            event_log=event_log,
         ),
         build_chats_router(
             token_auth=token_auth,

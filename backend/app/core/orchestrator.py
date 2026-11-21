@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from typing import ClassVar, Final, Literal, Protocol
 
 from sqlalchemy import func
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.enums import ModuleStatus, RunState
 from app.core.errors import ExecError, NotFoundError, PolicyViolation
@@ -42,6 +43,10 @@ __all__ = [
     "HaltReporter",
     "Orchestrator",
     "ProjectRunner",
+    "detect_contract_defect_rfc",
+    "park_module_and_continue",
+    "select_cross_family_quota_fallback",
+    "select_ready_wave",
 ]
 
 WAITING_STATES: Final[frozenset[RunState]] = frozenset({
@@ -1338,3 +1343,118 @@ class Orchestrator:
             wake=lambda pid: self.runner(pid).wake(),
             orchestrator=self,
         )
+
+
+def _paths_overlap(paths_a: Sequence[str], paths_b: Sequence[str]) -> bool:
+    """Return True if two allowed_paths lists could touch overlapping files or directories."""
+    if not paths_a or not paths_b:
+        return True
+    for a in paths_a:
+        na = a.strip().replace("\\", "/").rstrip("/*").lower()
+        for b in paths_b:
+            nb = b.strip().replace("\\", "/").rstrip("/*").lower()
+            if not na or not nb or na == nb or na.startswith(nb + "/") or nb.startswith(na + "/"):
+                return True
+    return False
+
+
+def select_ready_wave(
+    session_factory: sessionmaker[Session],
+    project_id: str,
+    *,
+    max_parallel: int = 2,
+) -> list[str]:
+    """Select up to max_parallel mutually independent READY modules (non-overlapping paths, deps PASSED)."""
+    from app.db.session import session_scope
+
+    limit = max(1, min(4, max_parallel))
+    with session_scope(session_factory) as db:
+        modules = (
+            db.query(models_core.Module)
+            .filter(models_core.Module.project_id == project_id)
+            .order_by(models_core.Module.order_index.asc())
+            .all()
+        )
+        passed_ids = {m.id for m in modules if m.status == ModuleStatus.PASSED}
+        dep_rows = db.query(models_core.ModuleDependency).all()
+        deps_by_mod: dict[str, list[str]] = {}
+        for d in dep_rows:
+            deps_by_mod.setdefault(d.module_id, []).append(d.depends_on_module_id)
+
+        selected_ids: list[str] = []
+        selected_paths: list[list[str]] = []
+
+        for mod in modules:
+            if mod.status != ModuleStatus.READY:
+                continue
+            deps = deps_by_mod.get(mod.id, [])
+            if any(dep not in passed_ids for dep in deps):
+                continue
+            mod_paths = [str(p) for p in (mod.allowed_paths or [])]
+            if any(_paths_overlap(mod_paths, existing) for existing in selected_paths):
+                continue
+            selected_ids.append(mod.id)
+            selected_paths.append(mod_paths)
+            if len(selected_ids) >= limit:
+                break
+
+        return selected_ids
+
+
+def park_module_and_continue(
+    session_factory: sessionmaker[Session],
+    project_id: str,
+    module_id: str,
+    *,
+    reason: str,
+) -> list[str]:
+    """Park a stubborn non-blocking module as HALTED and return remaining independent READY module IDs."""
+    from app.db.session import session_scope
+
+    with session_scope(session_factory) as db:
+        mod = (
+            db.query(models_core.Module)
+            .filter(models_core.Module.project_id == project_id, models_core.Module.id == module_id)
+            .first()
+        )
+        if mod is not None:
+            mod.status = ModuleStatus.HALTED
+            mod.updated_at = datetime.now(UTC)
+            logger.warning(
+                "Parked module %s in project %s (Park-Don't-Halt): %s",
+                module_id,
+                project_id,
+                reason[:200],
+            )
+            db.commit()
+
+    return select_ready_wave(session_factory, project_id, max_parallel=3)
+
+
+def detect_contract_defect_rfc(worker_output: str, failed_gates: Sequence[str]) -> str | None:
+    """Detect CONTRACT_DEFECT: <evidence> emitted on a contract gate failure for ArrService escalation."""
+    has_contract_gate = any("G4" in g.upper() or "CONTRACT" in g.upper() for g in failed_gates)
+    if not has_contract_gate:
+        return None
+    for line in worker_output.splitlines():
+        stripped = line.strip()
+        if stripped.upper().startswith("CONTRACT_DEFECT:"):
+            evidence = stripped.split(":", 1)[1].strip()
+            if evidence:
+                return evidence[:1_000]
+    return None
+
+
+def select_cross_family_quota_fallback(
+    current_provider: str,
+    current_model: str,
+    candidates: Sequence[tuple[str, str]],
+) -> tuple[str, str] | None:
+    """Select an alternate model family during quota pause before falling back to multi-hour sleep."""
+    from app.llm.types import infer_model_family
+
+    cur_family = infer_model_family(current_provider, current_model)
+    for prov, model in candidates:
+        if infer_model_family(prov, model) != cur_family:
+            return prov, model
+    return None

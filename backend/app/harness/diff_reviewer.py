@@ -332,25 +332,31 @@ def build_review_messages(
     task_criteria: str,
     unified_diff: str,
     affected_signatures: Sequence[str],
+    caller_signatures: Sequence[str] = (),
     max_diff_chars: int = 12_000,
 ) -> list[LLMMessage]:
-    """Construct an ultra-compact review prompt containing criteria, capped diff, and signatures."""
+    """Construct an ultra-compact review prompt containing criteria, capped diff, and caller signatures."""
     diff_fenced = fence_untrusted("unified_diff", unified_diff, max_chars=max_diff_chars)
     sig_text = "\n".join(s.strip() for s in affected_signatures if s.strip()) or "(none)"
     sig_fenced = fence_untrusted("affected_signatures", sig_text, max_chars=4_000)
     criteria_fenced = fence_untrusted("acceptance_criteria", task_criteria.strip(), max_chars=2_000)
 
-    user_body = "\n\n".join(
-        [
-            "Review this change strictly against the acceptance criteria.",
-            f"### Acceptance Criteria\n{criteria_fenced}",
-            f"### Affected Function Signatures\n{sig_fenced}",
-            f"### Unified Diff\n{diff_fenced}",
-        ]
-    )
+    sections = [
+        "Review this change strictly against the acceptance criteria. "
+        "Every blocking issue MUST cite an exact file and line number from the diff.",
+        f"### Acceptance Criteria\n{criteria_fenced}",
+        f"### Affected Function Signatures\n{sig_fenced}",
+    ]
+    if caller_signatures:
+        caller_text = "\n".join(c.strip() for c in caller_signatures if c.strip())
+        if caller_text:
+            caller_fenced = fence_untrusted("caller_signatures", caller_text, max_chars=2_500)
+            sections.append(f"### 1-Hop Caller Signatures\n{caller_fenced}")
+    sections.append(f"### Unified Diff\n{diff_fenced}")
+
     return [
         LLMMessage(role="system", content=_REVIEW_SYSTEM_PROMPT, cache_control="ephemeral"),
-        LLMMessage(role="user", content=user_body),
+        LLMMessage(role="user", content="\n\n".join(sections)),
     ]
 
 
@@ -376,6 +382,8 @@ class CrossModelDiffReviewer:
         author_model: str,
         available_models: Sequence[ReviewCandidateModel],
         policy: DiffReviewPolicy | None = None,
+        caller_signatures: Sequence[str] = (),
+        require_grounded_citations: bool = False,
     ) -> ReviewVerdict:
         """Assess diff risk (0 tokens) and invoke cross-family reviewer only when risk >= threshold."""
         active = policy if policy is not None else self._policy
@@ -405,6 +413,7 @@ class CrossModelDiffReviewer:
             task_criteria=task_criteria,
             unified_diff=unified_diff,
             affected_signatures=affected_signatures,
+            caller_signatures=caller_signatures,
             max_diff_chars=active.max_diff_chars,
         )
         response = await self._client.review(
@@ -419,8 +428,20 @@ class CrossModelDiffReviewer:
         except (json.JSONDecodeError, ValidationError) as exc:
             raise ValidationFailure(f"Diff reviewer returned invalid verdict JSON: {exc}") from exc
 
-        approved = parsed.approved and len(parsed.blocking_issues) == 0
         notes = list(parsed.non_blocking_notes)
+        blocking = list(parsed.blocking_issues)
+        if require_grounded_citations:
+            grounded: list[ReviewIssue] = []
+            for issue in blocking:
+                if issue.file and issue.file.strip():
+                    grounded.append(issue)
+                else:
+                    notes.append(f"Dropped ungrounded blocking note (missing file citation): {issue.message}")
+            blocking = grounded
+
+        approved = (parsed.approved and len(blocking) == 0) or (
+            require_grounded_citations and len(blocking) == 0
+        )
         if fallback_reason == "same_family_fallback":
             notes.append(
                 f"same_family_fallback: no alternate model family available for author "
@@ -429,7 +450,7 @@ class CrossModelDiffReviewer:
 
         return ReviewVerdict(
             approved=approved,
-            blocking_issues=parsed.blocking_issues,
+            blocking_issues=blocking,
             non_blocking_notes=notes,
             reviewer_model=f"{selected.provider}/{selected.model}",
             cross_family=is_cross_family,

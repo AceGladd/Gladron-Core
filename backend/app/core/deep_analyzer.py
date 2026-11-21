@@ -17,9 +17,15 @@ from pydantic import Field
 
 from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.freshness import MapResult, publish_worker_map, write_graph_ignore
+from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.provider import CodeGraph
 from app.codemap.registry import ProviderRegistry
-from app.codemap.repomap import DEFAULT_GLOBAL_MAP_BUDGET, build_repo_map
+from app.codemap.repomap import (
+    DEFAULT_GLOBAL_MAP_BUDGET,
+    DEFAULT_TOPOLOGY_MAP_BUDGET,
+    build_repo_map,
+    build_topology_repo_map,
+)
 from app.core.errors import GladronError
 from app.core.ids import to_iso_z
 from app.core.safe_exec import ExecResult, safe_run
@@ -42,6 +48,7 @@ __all__ = [
     "DeepAnalysisReport",
     "DeepAnalyzer",
     "DiscoveredVerifySuite",
+    "FastStartReport",
     "ToolCheckRecord",
     "discover_project_suites",
     "top_modules_from_graph",
@@ -129,6 +136,21 @@ class DeepAnalysisReport(FrozenModel):
     brain_llm_synthesized: bool = False
     self_check_passed: bool = False
     self_check_notes: list[str] = Field(default_factory=list)
+
+
+class FastStartReport(FrozenModel):
+    """Sub-10s zero-LLM Fast-Start analysis summary enabling immediate coding."""
+
+    project_id: str
+    analyzed_at: str
+    commit_sha: str
+    retrieval_indexed_files: int = 0
+    co_change_edges: int = 0
+    repomap_tokens: int = 0
+    repomap_files: int = 0
+    verify_suites: list[DiscoveredVerifySuite] = Field(default_factory=list)
+    duration_ms: int = 0
+    ready_for_coding: bool = True
 
 
 class BrainSynthesisPayload(FrozenModel):
@@ -1058,3 +1080,72 @@ class DeepAnalyzer:
             await asyncio.to_thread(store.write_text, ANALYSIS_REPORT_FILE, report_json)
 
         return report, map_result, code_graph, top_modules
+
+    async def fast_start_analyze(
+        self,
+        *,
+        project_id: str,
+        repo: Path,
+        commit_sha: str,
+        entry_points: Sequence[str] = (),
+        frameworks: Sequence[str] = (),
+        base_rules_bullets: Sequence[str] = (),
+    ) -> FastStartReport:
+        """Execute <10s zero-LLM Fast-Start Tier: suites + SQLite Hybrid RRF + <=600-tok topology map."""
+        t0 = time.monotonic()
+        now = datetime.now(UTC)
+        brain = self._brain_for(project_id)
+        repo_brain = BrainStore(repo / ".gladron_brain")
+        await asyncio.to_thread(brain.scaffold)
+        await asyncio.to_thread(repo_brain.scaffold)
+        await asyncio.to_thread(write_graph_ignore, repo)
+
+        suites = await asyncio.to_thread(discover_project_suites, repo)
+        suites_json = json.dumps([s.model_dump(mode="json") for s in suites], indent=2) + "\n"
+        verify_cmds = [
+            " ".join(cmd[:3])
+            for s in suites
+            for grp in (s.lint_cmds, s.type_cmds, s.test_cmds)
+            for cmd in grp[:1]
+        ]
+
+        retriever = HybridRetriever(brain.root / RETRIEVAL_INDEX_DB, repo)
+        delta = await asyncio.to_thread(retriever.sync_delta)
+
+        topo = await asyncio.to_thread(
+            build_topology_repo_map,
+            repo,
+            token_budget=DEFAULT_TOPOLOGY_MAP_BUDGET,
+            commit_sha=commit_sha,
+        )
+        repomap_text = topo.text.strip() or "# Repo Map\n\n_No source files indexed yet._"
+
+        actor = UserActor(name="deep-analyzer-fast", channel="api")
+        core_md = (
+            f"# Core Invariants — {repo.name}\n\n"
+            f"- Entry points: {', '.join(entry_points[:6]) or 'auto-discovered'}\n"
+            f"- Test frameworks: {', '.join(frameworks) or 'auto-discovered'}\n"
+            "- Keep edits surgical, strictly typed, tested, and free of stubs.\n"
+        )
+        for store in (brain, repo_brain):
+            await asyncio.to_thread(store.write_text, VERIFY_SUITES_FILE, suites_json)
+            await asyncio.to_thread(store.write_text, REPO_MAP_FILE, repomap_text + "\n")
+            existing_rules = store.read_text("Rules.md") if store.exists("Rules.md") else ""
+            merged = _merge_rules_preserving_user(existing_rules, base_rules_bullets, verify_cmds)
+            await asyncio.to_thread(store.write_protected, "Rules.md", merged, actor=actor)
+            if not store.exists("Core.md") or len(store.read_text("Core.md").strip()) <= 20:
+                await asyncio.to_thread(store.write_protected, "Core.md", core_md, actor=actor)
+
+        dur = int((time.monotonic() - t0) * 1000)
+        return FastStartReport(
+            project_id=project_id,
+            analyzed_at=to_iso_z(now),
+            commit_sha=commit_sha,
+            retrieval_indexed_files=delta.total_indexed_files,
+            co_change_edges=delta.co_change_edges,
+            repomap_tokens=topo.tokens,
+            repomap_files=len(topo.files_included),
+            verify_suites=suites,
+            duration_ms=dur,
+            ready_for_coding=True,
+        )

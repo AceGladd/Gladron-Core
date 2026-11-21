@@ -25,6 +25,8 @@ import {
   type ArrActionRequest,
   type ArrView,
   type AttemptView,
+  type AutoBuildStartRequest,
+  type AutoBuildStatus,
   type BrainFileResponse,
   type BrainTreeResponse,
   type BudgetStatus,
@@ -49,6 +51,7 @@ import {
   type CustomEndpointRegisterPayload,
   type CustomEndpointRegisterResponse,
   type DecomposeResponse,
+  type DeepAnalysisReport,
   type DoctorFixOutcome,
   type DoctorReportNormalized,
   type DoctorStatus,
@@ -119,6 +122,8 @@ import {
   type SliceProposeRequest,
   type StagedActionRequest,
   type StagedActionResponse,
+  type UnifiedModelProfile,
+  type UpdateUnifiedProfileRequest,
   type TestLLMRequest,
   type UpdateProjectExecutionModeRequest,
 } from "./types";
@@ -255,6 +260,13 @@ export const projects = {
       "PUT",
       `/api/projects/${encodeURIComponent(projectId)}/safety`,
       { body: payload },
+    );
+  },
+  // GET /api/projects/{project_id}/analysis/report
+  async analysisReport(projectId: string): Promise<DeepAnalysisReport> {
+    return request<DeepAnalysisReport>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/analysis/report`,
     );
   },
 };
@@ -606,6 +618,36 @@ export const planning = {
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/contract-tests/generate`,
       { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+  // POST /api/projects/{project_id}/autobuild/start
+  async startAutoBuild(
+    projectId: string,
+    body: AutoBuildStartRequest,
+  ): Promise<AutoBuildStatus> {
+    return request<AutoBuildStatus>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/autobuild/start`,
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+
+  // GET /api/projects/{project_id}/autobuild/status
+  async getAutoBuildStatus(projectId: string): Promise<AutoBuildStatus> {
+    return request<AutoBuildStatus>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/autobuild/status`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/autobuild/{action}
+  async controlAutoBuild(
+    projectId: string,
+    action: "pause" | "resume" | "abort",
+  ): Promise<{ ok: boolean; state: string; message: string }> {
+    return request<{ ok: boolean; state: string; message: string }>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/autobuild/${action}`,
     );
   },
 };
@@ -1003,6 +1045,26 @@ export const llm = {
     return request<CustomEndpointRegisterResponse>("POST", "/api/llm/endpoints", {
       body: payload,
     });
+  },
+
+  // GET /api/projects/{project_id}/profile
+  async getProfile(projectId: string): Promise<UnifiedModelProfile> {
+    return request<UnifiedModelProfile>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/profile`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/profile
+  async putProfile(
+    projectId: string,
+    body: UpdateUnifiedProfileRequest,
+  ): Promise<UnifiedModelProfile> {
+    return request<UnifiedModelProfile>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/profile`,
+      { body },
+    );
   },
 
   // GET /api/projects/{project_id}/llm/usage

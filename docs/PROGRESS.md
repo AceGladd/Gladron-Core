@@ -96,3 +96,15 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 - **Verification Summary**:
   - Green: `scripts/build_exe.ps1`, `scripts/check_stubs.py`, `scripts/check_config_integrity.py`, `scripts/audit_scans.py --only hygiene` (`unaccepted_count=0`, `249` accepted), backend `ruff check app tests` & `ruff check tests/conftest.py`, backend `mypy --strict app tests` (`353` files) & `mypy --strict tests/conftest.py`, backend `pytest` (`1948 passed, 3 skipped` (`needs --run-external`), `88%` total coverage), frontend `npm run typecheck`, `npm run lint`, `npx vitest run` (`23` files, `372` tests), and `npx playwright test e2e/m14.spec.ts` (`7` passed).
 
+## V6 — Autonomous Master Brain, Self-Verifying Deep Analysis, Unified 2-Choice Profile & Zero-Touch Greenfield Builder
+
+| Phase | Date | Commit | Status | Summary |
+|---|---|---|---|---|
+| V6-P1 | 2026-11-21 | 3f9a5fb | PASS | Wired real Brain LLM client, Webhook/CompletionDetector, G4 contract tests, ADR PolicyGate, harness diff reviewer, and built-in CLI adapters (`claude_code`, `gemini_cli`, `codex`, `opencode`, `aider`) |
+| V6-P2 | 2026-11-21 | 4dc42b1 | PASS | Built 5-stage self-verifying `DeepAnalyzer` (monorepo suite discovery, Graphify/AST self-heal, PageRank `REPO_MAP.md`, open-source tool audit, Brain synthesis & artifact self-check) + `/analysis/report` |
+| V6-P3 | 2026-11-21 | 8fc25e4 | PASS | Implemented `AutonomousTaskLoop` (3-zone cache-stable surgical prompt -> CLI/Harness dispatch -> independent git diff + syntax/stub/anti-cheat + lint/type/test verification -> sliced auto-retry -> Brain learning) |
+| V6-P4 | 2026-11-21 | 75dd836 | PASS | Added `RepoMapSectionProvider`, unlimited auto-pilot (`auto_pilot_max_modules=0`/`auto_pilot_unlimited`), quota-pause auto-resume, and `AutonomousBuildService` (`/autobuild/{start,status,pause,resume,abort}`) |
+| V6-P5 | 2026-11-21 | 6f04fb3 | PASS | Unified single-source `model_sync.py` (`/profile` GET/PUT deriving 2-tier + cross-family routes), `brain_hygiene.py` token ceilings & auto-learning lessons, and `KnowledgeCompiler` pruning |
+| V6-P6 | 2026-11-21 | pending | PASS | Zero-friction `[CLI Tool + Model]` selector, `TaskVerificationCard`, 5-stage `AnalysisApproval` tool matrix, `Auto-Build` live strip, full V6 Backend + Playwright E2E proof, OpenAPI sync, and `GladronCore.exe` release build |
+
+

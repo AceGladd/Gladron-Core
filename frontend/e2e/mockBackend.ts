@@ -884,7 +884,181 @@ export async function setupMockBackend(
       return;
     }
 
+    // 16b2. V6 Unified Profile, Deep Analysis Report & Auto-Build
+    const profileMatch = /^\/api\/projects\/([^/]+)\/profile$/.exec(pathname);
+    if (profileMatch !== null) {
+      const body = method === "PUT" ? ((req.postDataJSON() ?? {}) as Record<string, unknown>) : {};
+      const toolId = typeof body.tool_id === "string" && body.tool_id ? body.tool_id : "antigravity";
+      const modelId = typeof body.model === "string" && body.model ? body.model : "gemini-4-neon-high";
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          active_tool_id: toolId,
+          active_provider: "antigravity_cli",
+          primary_model: modelId,
+          fast_provider: "antigravity_cli",
+          fast_model: "gemini-3.8-flash-low",
+          reviewer_provider: "antigravity_cli",
+          reviewer_model: "claude-sonnet-5-5-high",
+          execution_mode: "cli",
+          ready: true,
+          summary: `${toolId} -> antigravity_cli/${modelId}`,
+        }),
+      });
+      return;
+    }
+
+    const analysisRepMatch = /^\/api\/projects\/([^/]+)\/analysis\/report$/.exec(pathname);
+    if (analysisRepMatch !== null) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          project_id: analysisRepMatch[1],
+          analyzed_at: "2026-11-21T20:00:00Z",
+          commit_sha: "0".repeat(40),
+          codemap_provider: "builtin_ast",
+          codemap_nodes: 24,
+          codemap_edges: 18,
+          repomap_tokens: 420,
+          repomap_files: 6,
+          verify_suites: [],
+          tool_checks: [
+            {
+              tool_id: "codemap:builtin_ast",
+              category: "codemap",
+              status: "passed",
+              summary: "24 nodes / 18 edges",
+              findings_count: 0,
+              duration_ms: 80,
+              repair_attempted: false,
+              repair_note: null,
+              command_preview: null,
+            },
+          ],
+          brain_artifacts_verified: { "Core.md": true, "Rules.md": true, "REPO_MAP.md": true },
+          brain_llm_synthesized: true,
+          self_check_passed: true,
+          self_check_notes: [],
+        }),
+      });
+      return;
+    }
+
+    const autobuildMatch = /^\/api\/projects\/([^/]+)\/autobuild\/(start|status|pause|resume|abort)$/.exec(pathname);
+    if (autobuildMatch !== null) {
+      const pid = autobuildMatch[1];
+      const action = autobuildMatch[2];
+      if (action === "pause" || action === "resume" || action === "abort") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, state: action.toUpperCase(), message: `${action} ok` }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          project_id: pid,
+          run_state: action === "start" ? "PREPARING" : "IDLE",
+          phase: action === "start" ? "building" : "idle",
+          autonomy_mode: "silent_autopilot",
+          unlimited_modules: true,
+          total_modules: action === "start" ? 3 : 0,
+          passed_modules: 0,
+          failed_or_halted_modules: 0,
+          current_module_id: action === "start" ? "m1" : null,
+          current_module_title: action === "start" ? "Frozen Types Contract" : null,
+          current_attempt: action === "start" ? 1 : 0,
+          resume_at_utc: null,
+          started_at_utc: action === "start" ? "2026-11-21T20:00:00Z" : null,
+          recent_milestones: action === "start" ? ["Approved 3-module plan"] : [],
+          token_totals: {},
+        }),
+      });
+      return;
+    }
+
     // 16c. Coding CLI Workers Catalog, Verify & Project Config
+    if (pathname === "/api/llm/execution-mode") {
+      if (method === "PUT") {
+        const rawBody = req.postDataJSON() as { mode?: string } | null;
+        const nextMode = rawBody?.mode ?? "cli";
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            mode: nextMode,
+            available_modes: ["cli", "direct_api", "hybrid"],
+            configured_api_providers: [],
+            available_cli_providers: ["antigravity"],
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          mode: "cli",
+          available_modes: ["cli", "direct_api", "hybrid"],
+          configured_api_providers: [],
+          available_cli_providers: ["antigravity"],
+        }),
+      });
+      return;
+    }
+
+    const projectModeMatch = /^\/api\/projects\/([^/]+)\/execution-mode(\/preflight)?$/.exec(pathname);
+    if (projectModeMatch !== null) {
+      const targetPid = decodeURIComponent(projectModeMatch[1] ?? "p1");
+      const isPreflightOnly = Boolean(projectModeMatch[2]);
+      const preflightPayload = {
+        mode: "cli",
+        global_mode: "cli",
+        source: "global",
+        ready: true,
+        status: "ready",
+        summary: "CLI Subscription mode ready via antigravity.",
+        missing_requirements: [],
+        configured_api_providers: [],
+        available_cli_providers: ["antigravity"],
+        available_worker_adapters: ["claude", "agy"],
+        active_cli_provider: "antigravity",
+        active_coder_tool: "claude",
+        active_reviewer_tool: null,
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          isPreflightOnly
+            ? preflightPayload
+            : {
+                project_id: targetPid,
+                mode: "cli",
+                global_mode: "cli",
+                source: "global",
+                cli_provider: "antigravity",
+                preflight: preflightPayload,
+              },
+        ),
+      });
+      return;
+    }
+
+    if (pathname === "/api/workers/custom-clis" && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], errors: [] }),
+      });
+      return;
+    }
+
     if (pathname === "/api/workers/catalog" && method === "GET") {
       await route.fulfill({
         status: 200,

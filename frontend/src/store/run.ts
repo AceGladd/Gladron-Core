@@ -13,7 +13,8 @@ import type {
   StreamEvent,
   VerificationFinishedPayload,
 } from "../api/events";
-import type { AttemptView, ModuleRow } from "../api/types";
+import type { AttemptView, ModuleRow, TaskStageEvent } from "../api/types";
+import { useChatsStore } from "./chats";
 
 export interface RunSnapshot {
   runState: string;
@@ -33,6 +34,7 @@ export interface RunState {
   error: string | null;
   loadState: (projectId: string) => Promise<void>;
   applyEvent: (event: StreamEvent) => void;
+  setAutoPilotOptimistic: (projectId: string, enabled: boolean) => void;
 }
 
 export function createEmptySnapshot(): RunSnapshot {
@@ -225,6 +227,24 @@ export const useRunStore = create<RunState>((set) => ({
           break;
         }
 
+        case "chat_task_stage": {
+          const p = event.payload as Record<string, unknown>;
+          const stageVal = typeof p.stage === "string" ? p.stage : "verifying";
+          const ev: TaskStageEvent = {
+            stage: stageVal as TaskStageEvent["stage"],
+            attempt: typeof p.attempt === "number" ? p.attempt : 1,
+            max_attempts: typeof p.max_attempts === "number" ? p.max_attempts : 3,
+            message: typeof p.message === "string" ? p.message : stageVal,
+            detail:
+              typeof p.detail === "object" && p.detail !== null
+                ? (p.detail as Record<string, unknown>)
+                : {},
+          };
+          useChatsStore.getState().setTaskStage(pid, stageVal === "completed" || stageVal === "halted" ? null : ev);
+          updated = { ...existing, lastEventSeq: event.event_seq };
+          break;
+        }
+
         default: {
           return state;
         }
@@ -235,6 +255,22 @@ export const useRunStore = create<RunState>((set) => ({
         byProject: {
           ...state.byProject,
           [pid]: updated,
+        },
+      };
+    });
+  },
+
+  setAutoPilotOptimistic: (projectId: string, enabled: boolean): void => {
+    set((state) => {
+      const existing = state.byProject[projectId] ?? createEmptySnapshot();
+      return {
+        ...state,
+        byProject: {
+          ...state.byProject,
+          [projectId]: {
+            ...existing,
+            autoPilot: enabled,
+          },
         },
       };
     });

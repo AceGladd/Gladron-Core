@@ -84,5 +84,12 @@ Decision: We record the verified official OpenAI-compatible API base URLs and do
 Alternatives: Separate custom HTTP adapters for each vendor (rejected: all five expose standard OpenAI `/models` and `/chat/completions` endpoints with Bearer authentication).
 Consequences: All 10 brands are registered in display order in `build_providers` with `confirmed_remote=True` for remote presets, automatic one-time vault migration from legacy `<id>` to `llm.<id>`, and live model filtering that keeps only chat/completion-capable models.
 
+## D-019 Built-in declarative CLI manifests for cataloged coding CLIs
+Context: `workers/cli_catalog.py` surfaces 6 coding CLIs (`antigravity`, `claude_code`, `gemini_cli`, `codex`, `opencode`, `aider`), but previously only `agy_headless` and user-authored custom TOML manifests were registered in `AdapterRegistry`.
+Decision: Register built-in declarative `CliManifest` defaults in `backend/app/workers/builtin_clis.py` for `claude_code`, `gemini_cli`, `codex`, `opencode`, and `aider` using standard non-interactive prompt flags and `model_flag` support (`--model` / `-m`). Any CLI flag not locally installed/verified on this host (`claude`, `codex`, `aider`) is marked overridable by placing a custom TOML manifest with the same `name` in `%LOCALAPPDATA%\Gladron\custom_clis\`, which always takes precedence over built-in defaults.
+Alternatives: Require every user to hand-author a TOML manifest for well-known coding CLIs (rejected: breaks zero-config onboarding).
+Consequences: Selecting any installed coding CLI in Settings immediately resolves to a real `WorkerAdapter` in `AdapterRegistry` without manual manifest authoring.
+
+
 
 

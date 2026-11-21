@@ -39,10 +39,11 @@ from app.api.verification import build_verification_router
 from app.api.workers import build_workers_router
 from app.api.workspace import build_workspace_router
 from app.codemap.builtin_python import BuiltinAstProvider
-from app.codemap.freshness import MapManager
+from app.codemap.fitness import ArchitectureRules, load_architecture
+from app.codemap.freshness import MapManager, trusted_map_dir
 from app.codemap.graphify_provider import GraphifyProvider, load_facts
 from app.codemap.pointer import CodeMapPointerProvider
-from app.codemap.provider import GraphSummary
+from app.codemap.provider import CodeGraph, GraphSummary
 from app.codemap.registry import ProviderRegistry
 from app.codemap.selection import InterfaceSkeletonProvider
 from app.codemap.service import CodeMapService
@@ -54,7 +55,7 @@ from app.core.config import (
     load_policy,
     save_settings,
 )
-from app.core.enums import GateId, RunState
+from app.core.enums import AdrStatus, GateId, RunState
 from app.core.errors import ConfigError, GladronError, NotFoundError, VaultUnavailableError
 from app.core.event_log import EventBus, EventLog, EventRecord
 from app.core.flight_log import NATIVE_DESKTOP_LOG_FILENAME, FlightRecorder
@@ -75,6 +76,7 @@ from app.core.wiring import (
     RealMemoryPort,
     RealPreflightPort,
     build_run_services,
+    create_wired_completion_port,
 )
 from app.core.workspace import WorkspaceRoots
 from app.db.migrate import run_migrations
@@ -94,13 +96,13 @@ from app.doctor.engine import (
     ToolRunner,
     default_tool_runner,
 )
-from app.git.completion import CompletionDetector
 from app.git.completion import drain_spool as git_drain_spool
 from app.git.push import GladronPusher
 from app.git.repo import GitRepo
 from app.git.webhook import GitEvent, ReplayCache, build_webhook_router
 from app.git.worktree import RepoOps
-from app.llm.contract_tests import ContractTestGenerator
+from app.harness.diff_reviewer import CrossModelDiffReviewer, ProviderMapReviewClient
+from app.llm.contract_tests import ContractTestGenerator, load_contract_tests
 from app.llm.contracts import ArrService
 from app.llm.decomposer import Decomposer
 from app.llm.factory import (
@@ -120,11 +122,12 @@ from app.llm.router import LLMRouter, RouterLLMClient
 from app.llm.slicer import Slicer
 from app.llm.types import ProviderClient
 from app.main import create_app
-from app.memory.adr import AdrService
+from app.memory.adr import AdrService, EnforceRules, merge_enforce
 from app.memory.brain_store import BrainStore, make_brain_for
 from app.memory.context_builder import ContextBuilder, ContextSectionProvider
 from app.memory.hook_engine import HookEngine
 from app.memory.jobs import DailyFlush, JobScheduler, KnowledgeCompiler
+from app.memory.llm_protocol import LLMClient
 from app.memory.mirror import MirrorWriter
 from app.memory.proposals import ProposalService
 from app.memory.providers import default_providers
@@ -144,6 +147,7 @@ from app.techintel.registries.base import RegistryClient
 from app.techintel.resolver import ResolveContext
 from app.techintel.tech_lock import TechLock, load_lock
 from app.workers.base import WorkerAdapter
+from app.workers.builtin_clis import register_builtin_cli_adapters
 from app.workers.custom_cli_store import load_custom_cli_manifests
 from app.workers.generic_cli import GenericCliAdapter
 from app.workers.registry import AdapterRegistry
@@ -190,6 +194,48 @@ class Runtime:
     settings: Settings
     doctor_runner: Callable[[bool, Sequence[str] | None], DoctorReport]
     job_scheduler: JobScheduler | None = None
+
+
+class _LateBoundBrainLLMClient(LLMClient):
+    """Late-bound LLMClient delegating Brain background jobs to the live LLMRouter."""
+
+    def __init__(self) -> None:
+        self._router: LLMRouter | None = None
+        self._session_factory: sessionmaker[Session] | None = None
+
+    def bind(self, router: LLMRouter, session_factory: sessionmaker[Session]) -> None:
+        self._router = router
+        self._session_factory = session_factory
+
+    def _resolve_project_id(self) -> str:
+        if self._session_factory is not None:
+            try:
+                with self._session_factory() as session:
+                    proj = session.query(Project).order_by(Project.created_at.desc()).first()
+                    if proj is not None:
+                        return proj.id
+            except Exception as exc:
+                logger.debug("Unable to resolve project for brain LLM client: %s", exc)
+        return "default"
+
+    async def complete(
+        self,
+        *,
+        purpose: str,
+        system: str,
+        user: str,
+        max_tokens: int = 1000,
+    ) -> str:
+        if self._router is None:
+            raise ConfigError("Brain LLM client is not bound to an LLMRouter")
+        client = RouterLLMClient(self._router, project_id=self._resolve_project_id())
+        target_purpose = "summarize" if purpose == "chat" else purpose
+        return await client.complete(
+            purpose=target_purpose,
+            system=system,
+            user=user,
+            max_tokens=max_tokens,
+        )
 
 
 class _DefaultHaltReporter(HaltReporter):
@@ -651,8 +697,19 @@ def build_runtime(
     proposal_service = ProposalService(session_factory=session_factory, brain_for=brain_for, clock=clock)
     adr_service = AdrService(session_factory=session_factory, brain_for=brain_for)
 
-    daily_flush = DailyFlush(session_factory=session_factory, brain_for=brain_for, clock=clock)
-    knowledge_compiler = KnowledgeCompiler(session_factory=session_factory, brain_for=brain_for, clock=clock)
+    brain_llm = _LateBoundBrainLLMClient()
+    daily_flush = DailyFlush(
+        session_factory=session_factory,
+        brain_for=brain_for,
+        llm=brain_llm,
+        clock=clock,
+    )
+    knowledge_compiler = KnowledgeCompiler(
+        session_factory=session_factory,
+        brain_for=brain_for,
+        llm=brain_llm,
+        clock=clock,
+    )
     job_scheduler = JobScheduler(flush=daily_flush, compiler=knowledge_compiler)
 
     hook_engine = HookEngine(
@@ -704,6 +761,18 @@ def build_runtime(
         registry=codemap_registry,
         limiter=RateLimiter(rate_per_s=10.0, burst=20),
     )
+
+    def _load_latest_graph(pid: str) -> CodeGraph | None:
+        try:
+            latest = map_manager.latest_ok(pid)
+            if latest is None:
+                return None
+            out_dir = trusted_map_dir(dirs, pid, latest.commit_sha)
+            provider = codemap_registry.get(latest.provider)
+            return provider.load(out_dir)
+        except Exception as exc:
+            logger.debug("Could not load latest CodeGraph for %s: %s", pid, exc)
+            return None
 
     # (5) Tech intelligence: TechRadar, DependencyFlow, MetadataSource
     metadata_source: MetadataSource = overrides.metadata_source or LiveMetadataSource(
@@ -806,7 +875,8 @@ def build_runtime(
         clock=clock,
         sleep=sleep,
     )
-    _ = RouterLLMClient(llm_router, project_id="default")
+    brain_llm.bind(llm_router, session_factory)
+    diff_reviewer = CrossModelDiffReviewer(ProviderMapReviewClient(llm_providers))
 
     # (7) Git layer, hooks, AdapterRegistry, MCP state
     adapter_aliases: Final[dict[str, str]] = {"antigravity": "agy_headless"}
@@ -852,6 +922,8 @@ def build_runtime(
             if manifest.name not in real_adapters:
                 real_adapters[manifest.name] = GenericCliAdapter(manifest)
 
+        register_builtin_cli_adapters(real_adapters)
+
         priority_list = [
             str(name) for name in settings.worker_priority if str(name) in real_adapters
         ]
@@ -865,14 +937,34 @@ def build_runtime(
         )
 
     # (8) Verification: gates in the spec §15 order with overrides.gate_overrides replacing by id, Verifier
+    def _load_adr_enforce_rules(pid: str) -> EnforceRules:
+        try:
+            accepted = adr_service.list(pid, status=AdrStatus.ACCEPTED)
+            if not accepted:
+                return EnforceRules()
+            return merge_enforce([doc.enforce for doc in accepted])
+        except Exception as exc:
+            logger.debug("Unable to load ADR enforce rules for %s: %s", pid, exc)
+            return EnforceRules()
+
+    def _load_architecture_rules() -> ArchitectureRules | None:
+        arch_path = repo_root / "architecture.toml"
+        if not arch_path.is_file():
+            return None
+        try:
+            return load_architecture(arch_path)
+        except Exception as exc:
+            logger.debug("Unable to load architecture.toml at %s: %s", arch_path, exc)
+            return None
+
     gate_deps = GateDeps(
         router=llm_router,
         session_factory=session_factory,
         contract_loader=lambda order: None,
         brain_factory=brain_for,
         parsers=None,
-        adr_rules_loader=None,
-        architecture_rules=None,
+        adr_rules_loader=_load_adr_enforce_rules,
+        architecture_rules=_load_architecture_rules(),
         dependency_checker=None,
         baseline_store=BaselineStore(BrainStore(dirs.projects / "default")),
         driver_factory=None,
@@ -891,14 +983,14 @@ def build_runtime(
         gates=canonical_gates,
         session_factory=session_factory,
         brain_for=brain_for,
-        contract_tests=lambda b, o: None,
+        contract_tests=load_contract_tests,
         map_manager=map_manager,
         env_preparer=EnvPreparer(
             cache_dir=dirs.cache / "envs",
             base_python=Path(sys.executable),
             runner=make_runner(cwd=dirs.cache, timeout_s=float(settings.verify_timeout_seconds)),
         ),
-        settings_for=lambda pid: settings,
+        settings_for=lambda pid: active_settings[0],
         policy_for=lambda pid: policy_cfg,
         tech_lock_for=_load_tech_lock_for,
         worktrees_root=dirs.worktrees,
@@ -974,15 +1066,19 @@ def build_runtime(
         save_settings(updated, dirs.root)
         active_settings[0] = updated
 
-    completion_detector = CompletionDetector(
-        on_signal=lambda s: None,
-        on_probe=lambda p, m: None,
-        on_stall=lambda p, m, a: None,
+    def _webhook_url_for(_pid: str) -> str:
+        cur = active_settings[0]
+        return f"http://{cur.api_host}:{cur.api_port}/api/webhooks/git-event"
+
+    _completion_detector, completion_port = create_wired_completion_port(
+        repo_for=lambda pid: GitRepo(_repo_for(pid)),
+        secret_for=_webhook_secret_for,
     )
     preflight_port = RealPreflightPort(
         session_factory=session_factory,
         repo_for=_repo_for,
         brain_for=brain_for,
+        graph_for=_load_latest_graph,
         tech_lock_for=_load_tech_lock_for,
         ambiguity_checker=AmbiguityChecker(
             router=llm_router,
@@ -992,7 +1088,9 @@ def build_runtime(
     git_port = RealGitPort(
         session_factory=session_factory,
         repo_for=lambda pid: GitRepo(_repo_for(pid)),
+        worktrees_dir_for=lambda pid: dirs.worktrees / pid,
         secret_for=_webhook_secret_for,
+        webhook_url_for=_webhook_url_for,
     )
     memory_port = RealMemoryPort(
         session_factory=session_factory,
@@ -1014,7 +1112,7 @@ def build_runtime(
         preflight=preflight_port,
         git=git_port,
         worker=adapter_registry,
-        completion=completion_detector,
+        completion=completion_port,
         verifier=verifier,
         maps=map_manager,
         memory=memory_port,
@@ -1028,6 +1126,7 @@ def build_runtime(
         tech_lock_for=_load_tech_lock_for,
         workflow_spec_for=lambda pid: None,
         base_branch_for=_base_branch_for,
+        graph_for=_load_latest_graph,
     )
 
     halt_reporter = _DefaultHaltReporter(brain_for)
@@ -1097,6 +1196,8 @@ def build_runtime(
             token_auth=token_auth,
             session_factory=session_factory,
             router=llm_router,
+            diff_reviewer=diff_reviewer,
+            graph_for=_load_latest_graph,
         ),
         build_codemap_router(
             token_auth=token_auth,
@@ -1158,7 +1259,7 @@ def build_runtime(
         ),
         build_webhook_router(
             secret_for=_webhook_secret_for,
-            on_event=lambda ev: None,
+            on_event=completion_port.feed_git_event,
         ),
         build_flight_log_router(
             token_auth=token_auth,
@@ -1192,6 +1293,7 @@ def build_runtime(
     app.state.flight_recorder = flight_recorder
     app.state.model_registry = llm_registry
     app.state.workspace_roots = workspace_roots
+    app.state.tech_radar = tech_radar
     install_flight_log_middleware(app, flight_recorder)
 
     return Runtime(
@@ -1354,6 +1456,10 @@ async def runtime_lifespan(runtime: Runtime) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        radar_obj = getattr(runtime.app.state, "tech_radar", None)
+        if isinstance(radar_obj, TechRadar):
+            radar_obj.request_cancel()
+
         sync_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await sync_task

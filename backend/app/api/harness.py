@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -10,6 +11,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.codemap.provider import CodeGraph
 from app.core.auth import TokenAuth
 from app.core.errors import NotFoundError, ValidationFailure
 from app.core.middleware import make_auth_dependency
@@ -17,6 +19,7 @@ from app.core.types import FrozenModel
 from app.db import models_core
 from app.db.models_ext import CostLedger
 from app.db.session import session_scope
+from app.harness.diff_reviewer import CrossModelDiffReviewer
 from app.harness.engine import ChangeResult, HarnessEngine, HarnessRouter
 from app.harness.update_mode import AskResponse, UpdateModeController, detect_update_intent
 from app.harness.verify_loop import StageCommand
@@ -132,10 +135,14 @@ def build_harness_router(
     session_factory: sessionmaker[Session],
     router: HarnessRouter,
     controller: UpdateModeController | None = None,
+    diff_reviewer: CrossModelDiffReviewer | None = None,
+    graph_for: Callable[[str], CodeGraph | None] | None = None,
 ) -> APIRouter:
     """Build the authenticated FastAPI router exposing V5 Harness UPDATE, Apply/Rollback, and Telemetry."""
     active_controller = (
-        controller if controller is not None else UpdateModeController(HarnessEngine(router=router))
+        controller
+        if controller is not None
+        else UpdateModeController(HarnessEngine(router=router, diff_reviewer=diff_reviewer))
     )
 
     api_router = APIRouter(
@@ -162,6 +169,7 @@ def build_harness_router(
             project = _require_project(session, project_id)
             repo_root = Path(project.target_repo_path)
 
+        resolved_graph = graph_for(project_id) if graph_for is not None else None
         resolved_mode = detect_update_intent(body.prompt, requested=body.mode)
         if resolved_mode == "ask":
             ask_res = await active_controller.run_ask(
@@ -170,6 +178,7 @@ def build_harness_router(
                 repo_root=repo_root,
                 prompt=body.prompt,
                 target_symbols=[(f, None) for f in body.target_files],
+                graph=resolved_graph,
             )
             return HarnessUpdateResponse(
                 resolved_mode="ask",
@@ -202,6 +211,7 @@ def build_harness_router(
             max_attempts=body.max_attempts,
             task_id=body.task_id,
             stage_in_worktree=body.stage_in_worktree,
+            graph=resolved_graph,
         )
         return HarnessUpdateResponse(
             resolved_mode="update",

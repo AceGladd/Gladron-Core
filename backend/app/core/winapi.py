@@ -7,6 +7,7 @@ import ctypes
 import re
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final, Protocol, cast
 
@@ -32,6 +33,7 @@ class _Kernel32(Protocol):
         cbJobObjectInformationLength: int,
     ) -> int: ...
     def OpenProcess(self, dwDesiredAccess: int, bInheritHandle: int, dwProcessId: int) -> int: ...
+    def GetExitCodeProcess(self, hProcess: int, lpExitCode: object) -> int: ...
     def AssignProcessToJobObject(self, hJob: int, hProcess: int) -> int: ...
     def TerminateJobObject(self, hJob: int, uExitCode: int) -> int: ...
     def CloseHandle(self, hObject: int) -> int: ...
@@ -39,7 +41,11 @@ class _Kernel32(Protocol):
     def CreateMutexW(
         self, lpMutexAttributes: object, bInitialOwner: int | bool, lpName: str | None
     ) -> int: ...
+    def OpenMutexW(
+        self, dwDesiredAccess: int, bInheritHandle: int | bool, lpName: str | None
+    ) -> int: ...
     def ReleaseMutex(self, hMutex: int) -> int: ...
+    def SetThreadExecutionState(self, esFlags: int) -> int: ...
 
 
 class _User32(Protocol):
@@ -147,6 +153,8 @@ def _kernel32() -> ctypes.WinDLL:
         dll.SetInformationJobObject.restype = wintypes.BOOL
         dll.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         dll.OpenProcess.restype = wintypes.HANDLE
+        dll.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        dll.GetExitCodeProcess.restype = wintypes.BOOL
         dll.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         dll.AssignProcessToJobObject.restype = wintypes.BOOL
         dll.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
@@ -157,6 +165,8 @@ def _kernel32() -> ctypes.WinDLL:
         dll.GetTickCount.restype = wintypes.DWORD
         dll.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
         dll.CreateMutexW.restype = wintypes.HANDLE
+        dll.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        dll.OpenMutexW.restype = wintypes.HANDLE
         dll.ReleaseMutex.argtypes = [wintypes.HANDLE]
         dll.ReleaseMutex.restype = wintypes.BOOL
         _KERNEL32_CACHE = dll
@@ -526,4 +536,65 @@ class NamedMutex:
     def __del__(self) -> None:
         with contextlib.suppress(Exception):
             self.release()
+
+
+_MUTEX_SYNCHRONIZE: Final[int] = 0x00100000
+_PROCESS_QUERY_LIMITED_INFORMATION: Final[int] = 0x1000
+_STILL_ACTIVE: Final[int] = 259
+
+
+def is_named_mutex_held(name: str) -> bool:
+    """Return True if a Windows named mutex currently exists / is held."""
+    if not _MUTEX_NAME_RE.match(name):
+        raise ValueError(f"Invalid mutex name: {name!r}")
+    if not is_windows():
+        return False
+    k32 = cast(_Kernel32, _kernel32())
+    handle = int(k32.OpenMutexW(_MUTEX_SYNCHRONIZE, False, name) or 0)
+    if not handle:
+        return False
+    with contextlib.suppress(Exception):
+        k32.CloseHandle(handle)
+    return True
+
+
+def is_process_running(pid: int) -> bool:
+    """Return True if a Windows process with the given PID is still alive."""
+    if pid <= 0 or not is_windows():
+        return False
+    k32 = cast(_Kernel32, _kernel32())
+    handle = int(k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) or 0)
+    if not handle:
+        return False
+    try:
+        exit_code = wintypes.DWORD(0)
+        ok = k32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+        if not ok:
+            return False
+        return int(exit_code.value) == _STILL_ACTIVE
+    finally:
+        with contextlib.suppress(Exception):
+            k32.CloseHandle(handle)
+
+
+_ES_CONTINUOUS: Final[int] = 0x80000000
+_ES_SYSTEM_REQUIRED: Final[int] = 0x00000001
+
+
+@contextlib.contextmanager
+def prevent_system_sleep() -> Iterator[bool]:
+    """Keep Windows awake during long autonomous builds; restores normal sleep on exit."""
+    if not is_windows():
+        yield False
+        return
+    k32 = cast(_Kernel32, _kernel32())
+    prev = 0
+    with contextlib.suppress(Exception):
+        prev = int(k32.SetThreadExecutionState(_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED) or 0)
+    try:
+        yield prev != 0
+    finally:
+        with contextlib.suppress(Exception):
+            k32.SetThreadExecutionState(_ES_CONTINUOUS)
+
 

@@ -21,6 +21,7 @@ else:
         from mcp.server.mcpserver import MCPServer as FastMCP
 
 from app.codemap.context_packer import pack_task_context
+from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.lsp_bridge import LspBridge
 from app.codemap.provider import CodeGraph
 from app.codemap.repomap import build_focus_repo_map, build_repo_map
@@ -28,6 +29,7 @@ from app.codemap.symbol_tools import extract_symbol_slice, search_text
 from app.core.auth import RateLimiter
 from app.core.errors import NotFoundError, PathEscapeError, ValidationFailure
 from app.core.paths import resolve_within
+from app.core.redactor import get_redactor
 from app.db.models_ext import CostLedger
 from app.db.session import session_scope
 from app.harness.diff_reviewer import (
@@ -597,3 +599,240 @@ def register_harness_tools(
             return f"error: cpac report failed: {exc}"
 
         return json.dumps(report, indent=2)
+
+    @server.tool()
+    async def gladron_find(
+        query: str,
+        top_k: int = 6,
+        project_id: str | None = None,
+    ) -> str:
+        """Zero-token Hybrid RRF search (SQLite FTS5 + Git Co-Change + Seeded PPR) in <300 tokens."""
+        err = _guard()
+        if err is not None:
+            return err
+
+        if not query.strip():
+            return "error: query must not be blank"
+        if len(query) > _MAX_QUERY_CHARS:
+            return f"error: query exceeds {_MAX_QUERY_CHARS} characters"
+        clamped_k = max(1, min(15, int(top_k)))
+        resolved_pid = (project_id or "").strip() or default_project_id
+
+        def _run_find() -> str:
+            db_path = resolved_root / ".gladron" / RETRIEVAL_INDEX_DB
+            retriever = HybridRetriever(db_path, resolved_root)
+            delta = retriever.sync_delta()
+            hits = retriever.retrieve(query, top_k=clamped_k, graph=_get_graph())
+            payload = {
+                "project_id": resolved_pid,
+                "indexed_files": delta.total_indexed_files,
+                "co_change_edges": delta.co_change_edges,
+                "results": [
+                    {
+                        "path": h.path,
+                        "rrf_score": round(h.rrf_score, 5),
+                        "symbols": list(h.matched_symbols[:6]),
+                        "ranks": {
+                            "bm25": h.bm25_rank,
+                            "co_change": h.co_change_rank,
+                            "ppr": h.ppr_rank,
+                        },
+                    }
+                    for h in hits
+                ],
+            }
+            return get_redactor().redact(json.dumps(payload, indent=2))
+
+        try:
+            return await asyncio.to_thread(_run_find)
+        except Exception as exc:
+            return f"error: gladron_find failed: {exc}"
+
+    @server.tool()
+    async def gladron_slice(
+        target: str,
+        max_tokens: int = 500,
+        project_id: str | None = None,
+    ) -> str:
+        """Return ONLY the exact AST symbol body + signature + 1-hop summary capped to max_tokens."""
+        err = _guard()
+        if err is not None:
+            return err
+
+        if not target.strip():
+            return "error: target must not be blank"
+        if len(target) > _MAX_QUERY_CHARS:
+            return f"error: target exceeds {_MAX_QUERY_CHARS} characters"
+        budget = max(_MIN_TOKEN_BUDGET, min(2_000, int(max_tokens)))
+        _ = project_id
+
+        graph = _get_graph()
+        try:
+            targets, label, _ = await asyncio.to_thread(
+                _build_symbol_context_sync,
+                resolved_root,
+                target,
+                budget,
+                graph,
+            )
+            if not targets:
+                return f"NO MATCHES FOUND for {label!r}"
+            packed = await asyncio.to_thread(
+                _pack_context_sync,
+                resolved_root,
+                targets[:2],
+                budget,
+                graph,
+                (),
+            )
+            return get_redactor().redact(packed)
+        except PathEscapeError as exc:
+            return f"error: path escape rejected: {exc}"
+        except (NotFoundError, ValidationFailure) as exc:
+            return f"error: gladron_slice failed: {exc}"
+        except Exception as exc:
+            return f"error: gladron_slice failed: {exc}"
+
+    @server.tool()
+    async def gladron_callers(
+        symbol: str,
+        depth: int = 1,
+        project_id: str | None = None,
+    ) -> str:
+        """Return incoming call sites and dependent files (file:line) without repo-wide grep."""
+        err = _guard()
+        if err is not None:
+            return err
+
+        clean_sym = symbol.strip()
+        if not clean_sym:
+            return "error: symbol must not be blank"
+        if len(clean_sym) > _MAX_QUERY_CHARS:
+            return f"error: symbol exceeds {_MAX_QUERY_CHARS} characters"
+        clamped_depth = max(1, min(2, int(depth)))
+        resolved_pid = (project_id or "").strip() or default_project_id
+
+        def _run_callers() -> str:
+            graph = _get_graph()
+            call_sites: list[dict[str, object]] = []
+            seen_sites: set[tuple[str, int]] = set()
+            dependent_files: list[str] = []
+
+            if graph is not None:
+                for gsym in graph.find(clean_sym):
+                    for dep in graph.dependents(gsym.file, depth=clamped_depth):
+                        if dep not in dependent_files:
+                            dependent_files.append(dep)
+
+            hits = search_text(resolved_root, clean_sym, max_hits=25)
+            for m in hits.matches:
+                key = (m.file, m.line)
+                if key in seen_sites:
+                    continue
+                seen_sites.add(key)
+                call_sites.append(
+                    {
+                        "file": m.file,
+                        "line": m.line,
+                        "snippet": m.text.strip()[:140],
+                    }
+                )
+                if len(call_sites) >= 15:
+                    break
+
+            payload = {
+                "project_id": resolved_pid,
+                "symbol": clean_sym,
+                "depth": clamped_depth,
+                "dependent_files": dependent_files[:12],
+                "call_sites": call_sites,
+            }
+            return get_redactor().redact(json.dumps(payload, indent=2))
+
+        try:
+            return await asyncio.to_thread(_run_callers)
+        except Exception as exc:
+            return f"error: gladron_callers failed: {exc}"
+
+    @server.tool()
+    async def gladron_verify(
+        files: list[str] | None = None,
+        project_id: str | None = None,
+    ) -> str:
+        """Run Stage 0/1/2 verification and return pre-sliced <700-token diagnostic JSON."""
+        err = _guard()
+        if err is not None:
+            return err
+
+        resolved_pid = (project_id or "").strip() or default_project_id
+        raw_files = list(files) if files is not None else []
+        if len(raw_files) > 100:
+            return "error: files exceeds 100 items"
+
+        try:
+            validated_files = [
+                _validate_rel_path(resolved_root, item, must_exist=False) for item in raw_files
+            ]
+        except PathEscapeError as exc:
+            return f"error: path escape rejected: {exc}"
+
+        stages: list[dict[str, object]] = []
+        passed_all = True
+
+        if validated_files:
+            s0: StageOutcome = await asyncio.to_thread(
+                run_builtin_stage0,
+                resolved_root,
+                validated_files,
+            )
+            sliced_s0 = (
+                ""
+                if s0.passed
+                else slice_verification_log(
+                    s0.raw_output,
+                    tool=s0.tool,
+                    max_tokens=min(700, max_sliced_tokens),
+                ).rendered
+            )
+            stages.append(
+                {
+                    "stage": s0.stage,
+                    "tool": s0.tool,
+                    "passed": s0.passed,
+                    "diagnostics": sliced_s0,
+                }
+            )
+            if not s0.passed:
+                passed_all = False
+
+        if passed_all:
+            for cmd in ordered_commands:
+                outcome = await runner(cmd, resolved_root)
+                sliced = (
+                    ""
+                    if outcome.passed
+                    else slice_verification_log(
+                        outcome.raw_output,
+                        tool=outcome.tool,
+                        max_tokens=min(700, max_sliced_tokens),
+                    ).rendered
+                )
+                stages.append(
+                    {
+                        "stage": outcome.stage,
+                        "tool": outcome.tool,
+                        "passed": outcome.passed,
+                        "diagnostics": sliced,
+                    }
+                )
+                if not outcome.passed:
+                    passed_all = False
+                    break
+
+        payload = {
+            "project_id": resolved_pid,
+            "passed": passed_all,
+            "files_checked": validated_files,
+            "stages": stages,
+        }
+        return get_redactor().redact(json.dumps(payload, indent=2))

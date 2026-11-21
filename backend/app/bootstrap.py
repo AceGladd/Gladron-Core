@@ -70,6 +70,7 @@ from app.core.recovery import (
 from app.core.redactor import Redactor
 from app.core.security import SecretVault
 from app.core.state_machine import is_terminal
+from app.core.task_loop import AutonomousTaskLoop
 from app.core.types import ProbeResult
 from app.core.wiring import (
     RealGitPort,
@@ -102,6 +103,7 @@ from app.git.repo import GitRepo
 from app.git.webhook import GitEvent, ReplayCache, build_webhook_router
 from app.git.worktree import RepoOps
 from app.harness.diff_reviewer import CrossModelDiffReviewer, ProviderMapReviewClient
+from app.harness.engine import HarnessEngine
 from app.llm.contract_tests import ContractTestGenerator, load_contract_tests
 from app.llm.contracts import ArrService
 from app.llm.decomposer import Decomposer
@@ -1171,6 +1173,27 @@ def build_runtime(
 
     static_dist = overrides.frontend_dist or (repo_root / "frontend" / "dist")
 
+    harness_engine = HarnessEngine(
+        router=llm_router,
+        diff_reviewer=diff_reviewer,
+    )
+    task_loop = AutonomousTaskLoop(
+        router=llm_router,
+        brain_for=brain_for,
+        session_factory=session_factory,
+        adapter_registry=adapter_registry,
+        map_manager=map_manager,
+        graph_for=_load_latest_graph,
+        diff_reviewer=diff_reviewer,
+        harness_engine=harness_engine,
+        protected_paths=(
+            "policy.toml",
+            ".gladron_brain/Core.md",
+            ".gladron_brain/Rules.md",
+        ),
+        max_attempts=3,
+    )
+
     routers = [
         build_control_router(
             token_auth=token_auth,
@@ -1194,6 +1217,8 @@ def build_runtime(
             router=llm_router,
             brain_for=brain_for,
             flight_recorder=flight_recorder,
+            task_loop=task_loop,
+            event_log=event_log,
         ),
         build_harness_router(
             token_auth=token_auth,

@@ -21,10 +21,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api.health import register_active_task_counter
 from app.core.auth import TokenAuth
 from app.core.errors import ConfigError, GladronError, NotFoundError, ValidationFailure
+from app.core.event_log import EventLog
 from app.core.flight_log import FlightRecorder
 from app.core.ids import to_iso_z
 from app.core.middleware import make_auth_dependency
 from app.core.redactor import get_redactor
+from app.core.task_loop import (
+    AutonomousTaskLoop,
+    GateCheckSummary,
+    TaskStageEvent,
+)
 from app.core.types import FrozenModel
 from app.db import models_core
 from app.db.models_chat import ChatMessage, ChatSession
@@ -217,13 +223,13 @@ def _unregister_chat_job(
                 _ACTIVE_CHAT_STARTED_AT.pop((project_id, chat_id), None)
 
 
-def cancel_chat_jobs(project_id: str, chat_id: str | None = None) -> int:
-    """Cancel active CLI subprocesses and background chat tasks for a project or chat."""
+def cancel_chat_jobs(project_id: str | None = None, chat_id: str | None = None) -> int:
+    """Cancel active CLI subprocesses and background chat tasks for a project, chat, or all."""
     cli_cancelled = cancel_cli_processes(project_id=project_id, chat_id=chat_id)
     with _ACTIVE_JOBS_LOCK:
         tasks: list[asyncio.Task[ChatExchangeResponse]] = []
         for (pid, cid), bucket in _ACTIVE_CHAT_JOBS.items():
-            if pid != project_id:
+            if project_id is not None and pid != project_id:
                 continue
             if chat_id is not None and cid != chat_id:
                 continue
@@ -311,6 +317,23 @@ class PostMessageRequest(FrozenModel):
     mode: Literal["agent", "ask"] = "agent"
 
 
+class TaskVerificationSummary(FrozenModel):
+    """Compact verification & token economy summary attached to verified chat turns."""
+
+    status: str
+    attempts: int
+    max_attempts: int
+    files_changed: list[str] = Field(default_factory=list)
+    unified_diff: str = ""
+    gate_results: list[GateCheckSummary] = Field(default_factory=list)
+    worker_tool: str = "antigravity_cli"
+    prompt_tokens_estimated: int = 0
+    raw_log_tokens: int = 0
+    sliced_log_tokens: int = 0
+    brain_updated: bool = False
+    halt_reason: str | None = None
+
+
 class ChatExchangeResponse(FrozenModel):
     user_message: MessageView
     assistant_message: MessageView | None = None
@@ -325,6 +348,7 @@ class ChatExchangeResponse(FrozenModel):
     session_cache_savings_usd: float = 0.0
     compaction_performed: bool = False
     zone_a_sha256: str | None = None
+    verification: TaskVerificationSummary | None = None
 
 
 class _MessageCacheMetrics(FrozenModel):
@@ -1000,6 +1024,8 @@ def build_chats_router(
     router: ChatCompleter,
     brain_for: Callable[[str], BrainStore],
     flight_recorder: FlightRecorder | None = None,
+    task_loop: AutonomousTaskLoop | None = None,
+    event_log: EventLog | None = None,
 ) -> APIRouter:
     """Build the authenticated project chat router."""
     brain_factory = brain_for
@@ -1231,18 +1257,103 @@ def build_chats_router(
         )
         req_timeout_s = DEFAULT_AGY_AGENT_TIMEOUT_S if body.mode == "agent" else 600.0
 
+        async def _emit_task_stage(ev: TaskStageEvent) -> None:
+            if event_log is None:
+                return
+            try:
+                with session_scope(session_factory) as session:
+                    rec = event_log.append(
+                        session,
+                        project_id=pid,
+                        type="chat_task_stage",
+                        payload={
+                            "chat_id": chat_id,
+                            "stage": ev.stage,
+                            "attempt": ev.attempt,
+                            "max_attempts": ev.max_attempts,
+                            "message": ev.message,
+                            "detail": dict(ev.detail),
+                        },
+                    )
+                event_log.publish(rec)
+            except Exception as exc:
+                logger.debug("Ignoring chat_task_stage emit error: %s", exc)
+
         async def _execute_chat_turn() -> ChatExchangeResponse:
             scope_token = set_cli_execution_scope(pid, chat_id)
+            verification_summary: TaskVerificationSummary | None = None
+            loop_compaction_performed = stable_prompt.compaction_performed
+            loop_zone_a_sha = stable_prompt.zone_a_sha256
             try:
-                response = await router.complete(
-                    pid,
-                    "chat",
-                    llm_messages,
-                    max_tokens=4000,
-                    timeout_s=req_timeout_s,
-                    cwd=repo_path,
-                    execution_mode=exec_mode,
-                )
+                if body.mode == "agent" and task_loop is not None:
+                    loop_res = await task_loop.execute(
+                        project_id=pid,
+                        repo_root=repo_path,
+                        user_prompt=content,
+                        history=prior_turns,
+                        compaction_state=prior_compaction,
+                        compaction_policy=DEFAULT_CHAT_COMPACTION_POLICY,
+                        on_stage=_emit_task_stage,
+                    )
+                    verification_summary = TaskVerificationSummary(
+                        status=loop_res.status,
+                        attempts=loop_res.attempts,
+                        max_attempts=loop_res.max_attempts,
+                        files_changed=loop_res.files_changed,
+                        unified_diff=loop_res.unified_diff,
+                        gate_results=loop_res.gate_results,
+                        worker_tool=loop_res.worker_tool,
+                        prompt_tokens_estimated=loop_res.prompt_tokens_estimated,
+                        raw_log_tokens=loop_res.raw_log_tokens,
+                        sliced_log_tokens=loop_res.sliced_log_tokens,
+                        brain_updated=loop_res.brain_updated,
+                        halt_reason=loop_res.halt_reason,
+                    )
+                    loop_compaction_performed = loop_res.compaction_performed
+                    loop_zone_a_sha = loop_res.zone_a_sha256 or loop_zone_a_sha
+                    if loop_res.compaction_performed:
+                        updated_comp = chat_cache_state.model_copy(
+                            update={
+                                "compacted_up_to_message_id": (
+                                    loop_res.next_compaction_state.compacted_up_to_message_id
+                                ),
+                                "compacted_summary": loop_res.next_compaction_state.compacted_summary,
+                            }
+                        )
+                        await asyncio.to_thread(_save_chat_cache_state, brain, chat_id, updated_comp)
+
+                    from app.llm.types import Usage
+
+                    reply_text = loop_res.assistant_summary.strip()
+                    if loop_res.halt_reason:
+                        reply_text = (
+                            f"{reply_text}\n\n---\n**Verification Halted ({loop_res.status})**: "
+                            f"{loop_res.halt_reason}"
+                        ).strip()
+                    response = CompletionResponse(
+                        text=reply_text or f"Task finished ({loop_res.status}).",
+                        usage=Usage(
+                            tokens_in=loop_res.total_tokens_in,
+                            tokens_out=loop_res.total_tokens_out,
+                            tokens_cache_read=loop_res.total_tokens_cache_read,
+                            tokens_cache_write=loop_res.total_tokens_cache_write,
+                        ),
+                        model=loop_res.worker_model,
+                        provider=loop_res.provider,
+                        finish_reason=loop_res.status,
+                        used_fallback=loop_res.used_fallback,
+                        cache_savings_usd=loop_res.cache_savings_usd,
+                    )
+                else:
+                    response = await router.complete(
+                        pid,
+                        "chat",
+                        llm_messages,
+                        max_tokens=4000,
+                        timeout_s=req_timeout_s,
+                        cwd=repo_path,
+                        execution_mode=exec_mode,
+                    )
             except (GladronError, asyncio.CancelledError) as exc:
                 if (
                     not isinstance(exc, (asyncio.CancelledError, TaskCancelledError))
@@ -1348,8 +1459,9 @@ def build_chats_router(
                 session_tokens_cache_write=updated_state.session_tokens_cache_write,
                 session_cache_hit_ratio=updated_state.session_cache_hit_ratio,
                 session_cache_savings_usd=updated_state.session_cache_savings_usd,
-                compaction_performed=stable_prompt.compaction_performed,
-                zone_a_sha256=stable_prompt.zone_a_sha256,
+                compaction_performed=loop_compaction_performed,
+                zone_a_sha256=loop_zone_a_sha,
+                verification=verification_summary,
             )
 
         task = asyncio.create_task(_execute_chat_turn())

@@ -27,6 +27,7 @@ from app.core.deep_analyzer import (
     DiscoveredVerifySuite,
     discover_project_suites,
 )
+from app.core.dual_gear import select_execution_gear
 from app.core.errors import GladronError
 from app.core.ids import sha256_hex, to_iso_z
 from app.core.redactor import get_redactor
@@ -36,6 +37,7 @@ from app.core.task_economics import (
     ZoneAVariant,
     record_task_economics,
 )
+from app.core.tier0_autofix import run_tier0_autofix
 from app.core.types import FrozenModel
 from app.db import models_core
 from app.harness.diff_reviewer import CrossModelDiffReviewer, ReviewCandidateModel
@@ -166,6 +168,57 @@ class TaskStageEvent(FrozenModel):
     max_attempts: int = Field(ge=1)
     message: str
     detail: dict[str, object] = Field(default_factory=dict)
+
+
+_NEED_CONTEXT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*NEED_CONTEXT:\s*([^\s\r\n]+)",
+    re.MULTILINE,
+)
+_REQUEST_SCOPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*REQUEST_SCOPE:\s*([^\s\r\n]+)",
+    re.MULTILINE,
+)
+
+
+def parse_need_context_request(reply_text: str) -> str | None:
+    """Extract a `NEED_CONTEXT: <symbol_or_path>` escape request from worker output."""
+    m = _NEED_CONTEXT_RE.search(reply_text)
+    return m.group(1).strip().strip("`\"'") if m else None
+
+
+def parse_scope_requests(reply_text: str) -> list[str]:
+    """Extract `REQUEST_SCOPE: <rel_path>` expansion requests from worker output."""
+    return [
+        m.group(1).strip().strip("`\"'").replace("\\", "/")
+        for m in _REQUEST_SCOPE_RE.finditer(reply_text)
+    ][:4]
+
+
+async def enforce_diff_scope_allowlist(
+    repo_root: Path,
+    changed_files: Sequence[str],
+    allowed_scope: set[str],
+) -> tuple[list[str], list[str]]:
+    """Revert tracked files edited outside allowed_scope; returns (kept, reverted)."""
+    if not allowed_scope:
+        return list(changed_files), []
+    kept: list[str] = []
+    reverted: list[str] = []
+    for rel in changed_files:
+        norm = rel.replace("\\", "/")
+        if norm in allowed_scope:
+            kept.append(norm)
+        else:
+            res = await safe_run_async(
+                ["git", "checkout", "--", norm],
+                cwd=repo_root,
+                timeout_s=15.0,
+            )
+            if res.returncode == 0:
+                reverted.append(norm)
+            else:
+                kept.append(norm)
+    return kept, reverted
 
 
 class GateCheckSummary(FrozenModel):
@@ -866,6 +919,14 @@ class AutonomousTaskLoop:
         current_messages = list(base_messages)
 
         for attempt in range(1, self._max_attempts + 1):
+            gear_decision = select_execution_gear(
+                prompt=user_prompt,
+                target_files=target_files,
+                attempt=attempt,
+                failed_gate=last_fail_gate or None,
+                has_direct_api=(self._harness_engine is not None and not use_external_cli),
+                user_forced_cli=use_external_cli,
+            )
             await self._emit(
                 on_stage,
                 TaskStageEvent(
@@ -881,7 +942,13 @@ class AutonomousTaskLoop:
                             "with sliced error feedback..."
                         )
                     ),
-                    detail={"target_files": target_files, "prompt_tokens": est_prompt_tokens},
+                    detail={
+                        "target_files": target_files,
+                        "prompt_tokens": est_prompt_tokens,
+                        "gear": gear_decision.gear,
+                        "reasoning_effort": gear_decision.reasoning_effort,
+                        "max_turns": gear_decision.max_turns,
+                    },
                 ),
             )
 
@@ -1005,6 +1072,21 @@ class AutonomousTaskLoop:
                     protected_paths=self._protected_paths,
                 )
             )
+            if not ok and not anti_hit and fail_gate.startswith("stage_1_lint"):
+                tier0 = await run_tier0_autofix(repo_root, last_changed, suites)
+                if tier0.applied:
+                    last_diff = await _git_diff_text(repo_root)
+                    ok, gate_results, fail_gate, fail_slice, r2, s2, anti_hit = (
+                        await verify_workspace_changes(
+                            repo_root=repo_root,
+                            changed_files=last_changed,
+                            unified_diff=last_diff,
+                            suites=suites,
+                            protected_paths=self._protected_paths,
+                        )
+                    )
+                    r_tok += r2
+                    s_tok += s2
             last_gates = gate_results
             raw_log_tok += r_tok
             sliced_log_tok += s_tok

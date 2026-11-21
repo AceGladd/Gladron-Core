@@ -22,7 +22,7 @@ from typing import Literal
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.codemap.freshness import MapManager, MapResult
+from app.codemap.freshness import MapManager, MapResult, publish_worker_map
 from app.codemap.provider import CodeGraph
 from app.core.config import Settings
 from app.core.enums import ArrStatus, ModuleStatus
@@ -55,13 +55,13 @@ from app.git.completion import CompletionDetector, CompletionSignal, drain_spool
 from app.git.hooks import hook_status, install_hooks
 from app.git.push import GladronPusher
 from app.git.repo import GitRepo
-from app.git.webhook import ReplayCache
+from app.git.webhook import GitEvent, ReplayCache
 from app.git.worktree import RepoOps
 from app.llm.contract_tests import ContractTestSet, load_contract_tests
 from app.llm.contracts import current_freeze, freeze_contract
 from app.llm.forensic import ForensicEngine, ForensicLite, VerifiedForensic
 from app.llm.plan import module_view_from
-from app.llm.preflight import PreflightReport, run_preflight
+from app.llm.preflight import AmbiguityChecker, PreflightReport, run_preflight
 from app.llm.prompts import CompiledPrompt, FixReport, Lesson, PromptCompiler
 from app.llm.slicer import SliceProposal, Slicer
 from app.memory.adr import AdrService, draft_from_facts
@@ -96,6 +96,7 @@ __all__ = [
     "RealVerifierPort",
     "RealWorkerPort",
     "build_run_services",
+    "create_wired_completion_port",
 ]
 
 
@@ -150,6 +151,7 @@ class RealPreflightPort(PreflightPort):
         graph_for: Callable[[str], CodeGraph | None] = lambda _: None,
         tech_lock_for: Callable[[str], TechLock | None] = lambda _: None,
         contract_loader: Callable[[BrainStore, int], ContractTestSet | None] = load_contract_tests,
+        ambiguity_checker: AmbiguityChecker | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._repo_for = repo_for
@@ -157,6 +159,7 @@ class RealPreflightPort(PreflightPort):
         self._graph_for = graph_for
         self._tech_lock_for = tech_lock_for
         self._contract_loader = contract_loader
+        self._ambiguity_checker = ambiguity_checker
 
     async def run(
         self,
@@ -209,7 +212,7 @@ class RealPreflightPort(PreflightPort):
             brain = self._brain_for(project_id)
             contract_tests = self._contract_loader(brain, mod_order)
 
-        return await asyncio.to_thread(
+        report = await asyncio.to_thread(
             run_preflight,
             module=mod_view,
             dependency_statuses=dependency_statuses,
@@ -222,6 +225,17 @@ class RealPreflightPort(PreflightPort):
             prompt_tokens=prompt_tokens,
             budget_tokens=max(30000, prompt_tokens),
         )
+        if self._ambiguity_checker is not None and self._ambiguity_checker.mode != "off":
+            summary_lines = [mod_view.title, mod_view.description, *mod_view.acceptance_criteria]
+            task_summary = "\n".join(line for line in summary_lines if line)
+            extra_notes = await self._ambiguity_checker.check(project_id, task_summary)
+            report = PreflightReport(
+                passed=report.passed,
+                findings=report.findings,
+                advisory_notes=(*report.advisory_notes, *extra_notes),
+                checks_run=(*report.checks_run, "ambiguity_checker"),
+            )
+        return report
 
 
 class RealGitPort(GitPort):
@@ -612,6 +626,52 @@ class RealCompletionPort(CompletionPort):
             if cancel_event is not None:
                 cancel_event.set()
 
+    def feed_git_event(self, event: GitEvent) -> None:
+        """Forward a verified Git post-commit webhook event into the CompletionDetector."""
+        self._detector.feed_git_event(event)
+
+
+def create_wired_completion_port(
+    *,
+    repo_for: Callable[[str], GitRepo],
+    secret_for: Callable[[str], str] = lambda _: "gladron_hook_secret_min_32_characters_long",
+    poll_interval_s: float = 1.0,
+    clock: Callable[[], float] = time.monotonic,
+    quiescence_s: float = 20.0,
+    stall_timeout_s: float = 2700.0,
+) -> tuple[CompletionDetector, RealCompletionPort]:
+    """Build a CompletionDetector and RealCompletionPort whose signal/stall callbacks are wired."""
+    port_holder: list[RealCompletionPort] = []
+
+    def _on_signal(signal: CompletionSignal) -> None:
+        if port_holder:
+            port_holder[0].record_signal(signal)
+
+    def _on_probe(_project_id: str, _module_order: int) -> None:
+        logger.debug("CompletionDetector quiescence probe for %s mod=%d", _project_id, _module_order)
+
+    def _on_stall(project_id: str, module_order: int, attempt: int) -> None:
+        if port_holder:
+            port_holder[0].record_stall(project_id, module_order, attempt)
+
+    detector = CompletionDetector(
+        on_signal=_on_signal,
+        on_probe=_on_probe,
+        on_stall=_on_stall,
+        clock=clock,
+        quiescence_s=quiescence_s,
+        stall_timeout_s=stall_timeout_s,
+    )
+    port = RealCompletionPort(
+        detector=detector,
+        repo_for=repo_for,
+        secret_for=secret_for,
+        poll_interval_s=poll_interval_s,
+        clock=clock,
+    )
+    port_holder.append(port)
+    return detector, port
+
 
 class RealVerifierPort(VerifierPort):
     """Adapter executing verification pipeline gates and full regression on milestone heads."""
@@ -733,6 +793,21 @@ class RealMapPort(MapPort):
     async def refresh_after_merge(self, project_id: str, *, new_head: str) -> None:
         repo = self._repo_for(project_id)
         await self._map_manager.ensure_fresh(project_id, repo=repo, checkout=repo, base_head=new_head)
+
+    async def publish_to_worktree(
+        self,
+        project_id: str,
+        *,
+        worktree: Path,
+        trusted_dir: Path,
+    ) -> Path | None:
+        """Publish cached trusted code map outputs into an isolated worker worktree."""
+        repo = self._repo_for(project_id)
+        if worktree == repo:
+            return None
+        if not (trusted_dir / "graph.json").is_file():
+            return None
+        return await asyncio.to_thread(publish_worker_map, trusted_dir, worktree)
 
 
 class RealMemoryPort(MemoryPort):
@@ -981,6 +1056,8 @@ def build_run_services(
         Callable[[str, str], Awaitable[Literal["success", "failure", "pending", "unknown"]]] | None
     ) = None,
     base_branch_for: Callable[[str], str] | None = None,
+    graph_for: Callable[[str], CodeGraph | None] | None = None,
+    contract_loader: Callable[[int], ContractTestSet | None] | None = None,
 ) -> RunServices:
     """Build and bundle RunServices with production adapters over real subsystems."""
     resolved_prompts: PromptPort = (
@@ -1010,7 +1087,8 @@ def build_run_services(
             verifier=verifier,
             session_factory=session_factory,
             repo_for=repo_for,
-            contract_loader=lambda order: None,
+            contract_loader=contract_loader if contract_loader is not None else (lambda order: None),
+            graph_for=graph_for if graph_for is not None else (lambda _: None),
         )
     else:
         resolved_verifier = verifier

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import shutil
 import threading
 import tomllib
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +34,19 @@ FORBIDDEN_SHELLS: Final[frozenset[str]] = frozenset(
 )
 
 
+def _assert_not_shell_executable(exe: str, *, field_name: str = "command[0]") -> str:
+    clean = exe.strip()
+    if not clean:
+        raise ValidationFailure(f"manifest {field_name} must be non-empty")
+    if "\x00" in clean or "\r" in clean or "\n" in clean:
+        raise ValidationFailure(f"manifest {field_name} contains invalid control characters")
+    exe_name = Path(clean).name.lower()
+    exe_stem = Path(clean).stem.lower()
+    if exe_name in FORBIDDEN_SHELLS or exe_stem in FORBIDDEN_SHELLS or clean.lower() in FORBIDDEN_SHELLS:
+        raise ValidationFailure(f"shell executable not permitted as {field_name}: {clean}")
+    return clean
+
+
 @dataclass(frozen=True, slots=True)
 class CliManifest:
     """Declarative CLI adapter configuration specification."""
@@ -44,25 +59,25 @@ class CliManifest:
     auth_patterns: tuple[str, ...]
     version_args: tuple[str, ...]
     timeout_s: float
+    display_name: str | None = None
+    default_model: str = ""
+    compatible_providers: tuple[str, ...] = ()
+    docs_url: str = ""
+    env_var_name: str = ""
+    requires_api_key: bool = False
+    auth_mode: str = "cli_manifest"
+    model_flag: str = ""
 
 
-def load_manifest(path: Path) -> CliManifest:
-    """Load and validate CLI manifest configuration from TOML file."""
-    if not path.is_file():
-        raise ValidationFailure(f"manifest file not found: {path}")
-
-    try:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
-    except Exception as exc:
-        raise ValidationFailure(f"failed to parse manifest TOML {path}: {exc}") from exc
+def parse_manifest_mapping(data: Mapping[str, object]) -> CliManifest:
+    """Validate and construct a CliManifest from a parsed dictionary mapping."""
 
     def _get(key: str, default: object = None) -> object:
         if key in data:
             return data[key]
         for section in ("manifest", "cli"):
             sub = data.get(section)
-            if isinstance(sub, dict) and key in sub:
+            if isinstance(sub, Mapping) and key in sub:
                 return sub[key]
         return default
 
@@ -77,12 +92,10 @@ def load_manifest(path: Path) -> CliManifest:
     command = tuple(str(x) for x in command_raw)
     if not command:
         raise ValidationFailure("manifest command cannot be empty")
-
-    cmd0 = command[0].strip()
-    cmd0_name = Path(cmd0).name.lower()
-    cmd0_stem = Path(cmd0).stem.lower()
-    if cmd0_name in FORBIDDEN_SHELLS or cmd0_stem in FORBIDDEN_SHELLS or cmd0.lower() in FORBIDDEN_SHELLS:
-        raise ValidationFailure(f"shell executable not permitted as command[0]: {cmd0}")
+    for idx, arg in enumerate(command):
+        if "\x00" in arg or "\r" in arg or "\n" in arg:
+            raise ValidationFailure(f"manifest command[{idx}] contains invalid control characters")
+    _assert_not_shell_executable(command[0], field_name="command[0]")
 
     prompt_via_raw = _get("prompt_via", "file")
     if prompt_via_raw not in ("arg", "stdin", "file"):
@@ -96,28 +109,68 @@ def load_manifest(path: Path) -> CliManifest:
 
     quota_raw = _get("quota_patterns", [])
     quota_patterns = (
-        tuple(str(x) for x in quota_raw) if isinstance(quota_raw, (list, tuple)) else ()
+        tuple(str(x) for x in quota_raw if str(x).strip())
+        if isinstance(quota_raw, (list, tuple))
+        else ()
     )
 
     auth_raw = _get("auth_patterns", [])
     auth_patterns = (
-        tuple(str(x) for x in auth_raw) if isinstance(auth_raw, (list, tuple)) else ()
+        tuple(str(x) for x in auth_raw if str(x).strip())
+        if isinstance(auth_raw, (list, tuple))
+        else ()
     )
 
     ver_raw = _get("version_args")
     if isinstance(ver_raw, (list, tuple)) and ver_raw:
         version_args = tuple(str(x) for x in ver_raw)
+        for idx, arg in enumerate(version_args):
+            if "\x00" in arg or "\r" in arg or "\n" in arg:
+                raise ValidationFailure(
+                    f"manifest version_args[{idx}] contains invalid control characters"
+                )
+        _assert_not_shell_executable(version_args[0], field_name="version_args[0]")
     else:
         version_args = (command[0], "--version")
 
     timeout_raw = _get("timeout_s", 60.0)
     try:
-        timeout_s = float(timeout_raw)  # type: ignore[arg-type]  # type check workaround
+        timeout_s = float(timeout_raw)  # type: ignore[arg-type]  # validated immediately below
     except (TypeError, ValueError) as exc:
         raise ValidationFailure(f"invalid timeout_s: {timeout_raw!r}") from exc
 
-    if timeout_s <= 0:
+    if not math.isfinite(timeout_s) or timeout_s <= 0 or timeout_s > 3600.0:
         raise ValidationFailure(f"timeout_s must be positive, got {timeout_s}")
+
+    display_raw = _get("display_name")
+    display_name = (
+        display_raw.strip() if isinstance(display_raw, str) and display_raw.strip() else None
+    )
+    default_model_raw = _get("default_model", "")
+    default_model = default_model_raw.strip() if isinstance(default_model_raw, str) else ""
+
+    compat_raw = _get("compatible_providers", [])
+    compatible_providers = (
+        tuple(str(x).strip() for x in compat_raw if str(x).strip())
+        if isinstance(compat_raw, (list, tuple))
+        else ()
+    )
+    docs_raw = _get("docs_url", "")
+    docs_url = docs_raw.strip() if isinstance(docs_raw, str) else ""
+    env_raw = _get("env_var_name", "")
+    env_var_name = env_raw.strip() if isinstance(env_raw, str) else ""
+    req_key_raw = _get("requires_api_key", False)
+    requires_api_key = bool(req_key_raw) if isinstance(req_key_raw, bool) else False
+    auth_mode_raw = _get("auth_mode", "api_key" if requires_api_key else "cli_manifest")
+    auth_mode = (
+        auth_mode_raw.strip()
+        if isinstance(auth_mode_raw, str) and auth_mode_raw.strip()
+        else "cli_manifest"
+    )
+    model_flag_raw = _get("model_flag", "")
+    model_flag = model_flag_raw.strip() if isinstance(model_flag_raw, str) else ""
+    if "\x00" in model_flag or "\r" in model_flag or "\n" in model_flag:
+        raise ValidationFailure("manifest model_flag contains invalid control characters")
 
     return CliManifest(
         name=name,
@@ -128,7 +181,45 @@ def load_manifest(path: Path) -> CliManifest:
         auth_patterns=auth_patterns,
         version_args=version_args,
         timeout_s=timeout_s,
+        display_name=display_name,
+        default_model=default_model,
+        compatible_providers=compatible_providers,
+        docs_url=docs_url,
+        env_var_name=env_var_name,
+        requires_api_key=requires_api_key,
+        auth_mode=auth_mode,
+        model_flag=model_flag,
     )
+
+
+def load_manifest(path: Path) -> CliManifest:
+    """Load and validate CLI manifest configuration from TOML file."""
+    if not path.is_file():
+        raise ValidationFailure(f"manifest file not found: {path}")
+
+    try:
+        with path.open("rb") as f:
+            data = tomllib.load(f)
+    except Exception as exc:
+        raise ValidationFailure(f"failed to parse manifest TOML {path}: {exc}") from exc
+
+    if not isinstance(data, Mapping):
+        raise ValidationFailure(f"manifest root must be a table: {path}")
+    return parse_manifest_mapping(data)
+
+
+def _resolve_cli_executable(executable: str) -> str:
+    """Resolve CLI executable safely on Windows, preferring .exe/.cmd over .ps1 shims."""
+    found = shutil.which(executable)
+    if found is None:
+        return executable
+    found_path = Path(found)
+    if found_path.suffix.lower() == ".ps1":
+        for ext in (".exe", ".cmd", ".bat"):
+            sibling = found_path.with_suffix(ext)
+            if sibling.is_file():
+                return str(sibling)
+    return str(found_path)
 
 
 class GenericCliAdapter(WorkerAdapter):
@@ -153,6 +244,7 @@ class GenericCliAdapter(WorkerAdapter):
         cmd = list(self._manifest.version_args)
         if not cmd:
             return ProbeResult(name=self.name, ok=False, detail="empty version_args")
+        cmd[0] = _resolve_cli_executable(cmd[0])
 
         try:
             res = safe_run(cmd, cwd=Path.cwd(), timeout_s=15.0, env_allowlist=self._env_allowlist)
@@ -184,14 +276,25 @@ class GenericCliAdapter(WorkerAdapter):
         instruction = f"Read the file {rel_prompt} and execute it exactly."
 
         has_prompt_file = any("{prompt_file}" in arg for arg in self._manifest.command)
-        has_instruction = any("{instruction}" in arg for arg in self._manifest.command)
+        has_instruction = any(
+            ("{instruction}" in arg or "{prompt}" in arg) for arg in self._manifest.command
+        )
+        has_model_placeholder = any("{model}" in arg for arg in self._manifest.command)
 
+        model_value = (task.model or self._manifest.default_model or "").strip()
         argv: list[str] = [
             arg.replace("{prompt_file}", rel_prompt)
             .replace("{instruction}", instruction)
+            .replace("{prompt}", instruction)
             .replace("{cwd}", str(task.cwd))
+            .replace("{model}", model_value)
             for arg in self._manifest.command
         ]
+        if argv:
+            argv[0] = _resolve_cli_executable(argv[0])
+
+        if self._manifest.model_flag and model_value and not has_model_placeholder:
+            argv.extend([self._manifest.model_flag, model_value])
 
         stdin_text: str | None = None
         if self._manifest.prompt_via == "stdin":
@@ -258,12 +361,13 @@ class GenericCliAdapter(WorkerAdapter):
 
         if (exit_code is not None and exit_code != 0) or fc is not None:
             failure_class = fc if fc is not None else FailureClass.INFRA
+            tail_text = (out_tail or err_tail)[-8000:]
             return WorkerPoll(
                 state=WorkerState.FAILED,
                 failure_class=failure_class,
                 detail=f"Process failed (exit {exit_code})",
                 exit_code=exit_code,
-                output_tail=out_tail or err_tail,
+                output_tail=tail_text,
             )
 
         return WorkerPoll(
@@ -271,7 +375,7 @@ class GenericCliAdapter(WorkerAdapter):
             failure_class=None,
             detail="process finished successfully",
             exit_code=0,
-            output_tail=out_tail,
+            output_tail=out_tail[-8000:],
         )
 
     async def cancel(self, handle: DispatchHandle) -> None:

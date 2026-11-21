@@ -35,9 +35,11 @@ import {
 import {
   control as controlApi,
   harness as harnessApi,
+  planning as planningApi,
   workers as workersApi,
 } from "../../api/endpoints";
 import type {
+  AutoBuildStatus,
   ChatMessage,
   CliToolEntry,
   HarnessUpdateResponse,
@@ -57,6 +59,7 @@ import {
   HarnessStagedCard,
   type StagedLifecycleStatus,
 } from "./HarnessStagedCard";
+import { TaskVerificationCard } from "./TaskVerificationCard";
 
 export const MAX_MESSAGE_CHARS = 32_000;
 export const VIRTUALIZE_AFTER = 80;
@@ -442,6 +445,52 @@ export function ChatWorkspace({
       ? Date.parse(activeSessionStartedIso)
       : null;
   const persistentStartedAt = storeStartedAt ?? parsedBackendStart;
+
+  const taskStage = useChatsStore((s) => s.taskStageByProject[projectId] ?? null);
+  const verificationByMessageId = useChatsStore((s) => s.verificationByMessageId);
+  const unifiedProfile = useSettingsStore(
+    (s) => s.unifiedProfileByProject[projectId] ?? null,
+  );
+  const saveUnifiedProfile = useSettingsStore((s) => s.saveUnifiedProfile);
+  const loadUnifiedProfile = useSettingsStore((s) => s.loadUnifiedProfile);
+
+  const [autoBuildStatus, setAutoBuildStatus] = useState<AutoBuildStatus | null>(null);
+  const [autoBuildBusy, setAutoBuildBusy] = useState(false);
+
+  useEffect(() => {
+    void loadUnifiedProfile(projectId).catch(() => undefined);
+    void planningApi
+      .getAutoBuildStatus(projectId)
+      .then((st) => {
+        if (st && st.phase !== "idle") {
+          setAutoBuildStatus(st);
+        }
+      })
+      .catch(() => undefined);
+  }, [projectId, loadUnifiedProfile]);
+
+  const handleStartAutoBuild = async (): Promise<void> => {
+    const spec = draft.trim();
+    if (!spec || autoBuildBusy) return;
+    setAutoBuildBusy(true);
+    setSendError(null);
+    try {
+      const st = await planningApi.startAutoBuild(projectId, {
+        spec,
+        autonomy_mode: "silent_autopilot",
+        unlimited_modules: true,
+      });
+      setAutoBuildStatus(st);
+      setDraft("");
+      setCommandToast("Autonomous build started");
+    } catch (err: unknown) {
+      setSendError(
+        err instanceof Error ? err.message : "Failed to start autonomous build",
+      );
+    } finally {
+      setAutoBuildBusy(false);
+    }
+  };
 
   const [draft, setDraft] = useState("");
   const [chatMode, setChatMode] = useState<"agent" | "ask" | "verified_update">(defaultMode);
@@ -836,6 +885,11 @@ export function ChatWorkspace({
       },
     }));
     await Promise.all([
+      saveUnifiedProfile(projectId, {
+        tool_id: unifiedProfile?.active_tool_id ?? null,
+        provider: normalizedProvider,
+        model: modelId,
+      }).catch(() => undefined),
       saveRoutes(projectId, nextRoutes).catch(() => undefined),
       useProjectsStore
         .getState()
@@ -1237,34 +1291,104 @@ export function ChatWorkspace({
             <div style={{ height: `${virtual.totalHeight}px`, position: "relative" }}>
               <div style={{ transform: `translateY(${virtual.offsetTop}px)` }}>
                 {renderedMessages.map((message) => (
-                  <MessageRow
-                    key={message.id}
-                    message={message}
-                    isCopied={copiedMessageId === message.id}
-                    onOpenSettings={onOpenSettings}
-                    onCopy={handleCopyMessage}
-                    onQuote={handleQuoteMessage}
-                    onReuse={handleReusePrompt}
-                    onShare={handleShareMessage}
-                    onContextMenu={handleMessageContextMenu}
-                  />
+                  <div key={message.id}>
+                    <MessageRow
+                      message={message}
+                      isCopied={copiedMessageId === message.id}
+                      onOpenSettings={onOpenSettings}
+                      onCopy={handleCopyMessage}
+                      onQuote={handleQuoteMessage}
+                      onReuse={handleReusePrompt}
+                      onShare={handleShareMessage}
+                      onContextMenu={handleMessageContextMenu}
+                    />
+                    {verificationByMessageId[message.id] && (
+                      <TaskVerificationCard
+                        verification={verificationByMessageId[message.id]!}
+                      />
+                    )}
+                  </div>
                 ))}
               </div>
             </div>
           ) : (
             renderedMessages.map((message) => (
-              <MessageRow
-                key={message.id}
-                message={message}
-                isCopied={copiedMessageId === message.id}
-                onOpenSettings={onOpenSettings}
-                onCopy={handleCopyMessage}
-                onQuote={handleQuoteMessage}
-                onReuse={handleReusePrompt}
-                onShare={handleShareMessage}
-                onContextMenu={handleMessageContextMenu}
-              />
+              <div key={message.id}>
+                <MessageRow
+                  message={message}
+                  isCopied={copiedMessageId === message.id}
+                  onOpenSettings={onOpenSettings}
+                  onCopy={handleCopyMessage}
+                  onQuote={handleQuoteMessage}
+                  onReuse={handleReusePrompt}
+                  onShare={handleShareMessage}
+                  onContextMenu={handleMessageContextMenu}
+                />
+                {verificationByMessageId[message.id] && (
+                  <TaskVerificationCard
+                    verification={verificationByMessageId[message.id]!}
+                  />
+                )}
+              </div>
             ))
+          )}
+
+          {autoBuildStatus && autoBuildStatus.phase !== "idle" && (
+            <div
+              data-testid="autobuild-progress-strip"
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-card/90 px-3.5 py-2 text-xs shadow-sm"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={autoBuildStatus.phase === "completed" ? "success" : autoBuildStatus.phase === "halted" ? "danger" : "info"}>
+                  Auto-Build: {autoBuildStatus.phase}
+                </Badge>
+                <span className="font-mono text-[11px] text-foreground">
+                  {autoBuildStatus.passed_modules}/{autoBuildStatus.total_modules} modules
+                </span>
+                {autoBuildStatus.current_module_title && (
+                  <span className="text-[11px] text-muted">
+                    · {autoBuildStatus.current_module_title} (att {autoBuildStatus.current_attempt})
+                  </span>
+                )}
+                {autoBuildStatus.resume_at_utc && (
+                  <span className="text-[11px] text-amber-300">
+                    · Quota pause until {autoBuildStatus.resume_at_utc}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {autoBuildStatus.phase === "building" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void planningApi
+                        .controlAutoBuild(projectId, "pause")
+                        .then(() => planningApi.getAutoBuildStatus(projectId))
+                        .then(setAutoBuildStatus)
+                        .catch(() => undefined)
+                    }
+                  >
+                    Pause
+                  </Button>
+                )}
+                {autoBuildStatus.phase === "quota_paused" && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      void planningApi
+                        .controlAutoBuild(projectId, "resume")
+                        .then(() => planningApi.getAutoBuildStatus(projectId))
+                        .then(setAutoBuildStatus)
+                        .catch(() => undefined)
+                    }
+                  >
+                    Resume
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
 
           {sending && (
@@ -1279,9 +1403,11 @@ export function ChatWorkspace({
                 className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-primary"
               />
               <span>
-                {chatMode === "agent"
-                  ? `Agent is working on your project… (${elapsedS}s)`
-                  : `Assistant is analyzing your project… (${elapsedS}s)`}
+                {taskStage
+                  ? `[${taskStage.stage} · ${taskStage.attempt}/${taskStage.max_attempts}] ${taskStage.message} (${elapsedS}s)`
+                  : chatMode === "agent"
+                    ? `Agent is working on your project… (${elapsedS}s)`
+                    : `Assistant is analyzing your project… (${elapsedS}s)`}
               </span>
             </div>
           )}
@@ -1580,6 +1706,56 @@ export function ChatWorkspace({
                   <Plus size={13} aria-hidden="true" />
                 </button>
               )}
+
+              {/* V6 Zero-Friction CLI Tool Selector */}
+              <div className="relative">
+                <select
+                  aria-label="CLI Tool"
+                  data-testid="composer-cli-tool-select"
+                  value={unifiedProfile?.active_tool_id ?? "antigravity"}
+                  onChange={(e) => {
+                    const toolId = e.target.value;
+                    const targetModel =
+                      activeModelId ??
+                      unifiedProfile?.primary_model ??
+                      "gemini-3.8-flash-high";
+                    void saveUnifiedProfile(projectId, {
+                      tool_id: toolId,
+                      model: targetModel,
+                    })
+                      .then(() => setCommandToast(`Switched CLI tool to ${toolId}`))
+                      .catch(() => undefined);
+                  }}
+                  className="cursor-pointer rounded-md border border-border bg-raised px-2 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:border-primary/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                >
+                  {(cliTools.filter((t) => t.installed).length > 0
+                    ? cliTools.filter((t) => t.installed)
+                    : [
+                        { tool_id: "antigravity", display_name: "Antigravity CLI" },
+                        { tool_id: "claude_code", display_name: "Claude Code" },
+                        { tool_id: "gemini_cli", display_name: "Gemini CLI" },
+                        { tool_id: "codex", display_name: "Codex CLI" },
+                        { tool_id: "opencode", display_name: "OpenCode" },
+                      ]
+                  ).map((tool) => (
+                    <option key={tool.tool_id} value={tool.tool_id}>
+                      {tool.display_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* V6 One-Click Auto-Build Trigger */}
+              <button
+                type="button"
+                data-testid="composer-autobuild-trigger"
+                disabled={autoBuildBusy || draft.trim().length < 10}
+                onClick={() => void handleStartAutoBuild()}
+                title="Start zero-touch autonomous greenfield build from your prompt"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-1 text-[0.6875rem] font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span>{autoBuildBusy ? "Starting…" : "Auto-Build"}</span>
+              </button>
 
               {/* Base Model Popover */}
               <div className="relative">

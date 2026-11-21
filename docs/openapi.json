@@ -162,6 +162,21 @@
       "AnalysisStatusResponse": {
         "additionalProperties": false,
         "properties": {
+          "brain_ready": {
+            "default": false,
+            "title": "Brain Ready",
+            "type": "boolean"
+          },
+          "codemap_edges": {
+            "default": 0,
+            "title": "Codemap Edges",
+            "type": "integer"
+          },
+          "codemap_nodes": {
+            "default": 0,
+            "title": "Codemap Nodes",
+            "type": "integer"
+          },
           "error_code": {
             "anyOf": [
               {
@@ -175,6 +190,11 @@
           },
           "inspection": {
             "$ref": "#/components/schemas/FolderInspectionResponse"
+          },
+          "repomap_tokens": {
+            "default": 0,
+            "title": "Repomap Tokens",
+            "type": "integer"
           },
           "status": {
             "title": "Status",
@@ -190,6 +210,13 @@
               }
             ],
             "title": "Summary Markdown"
+          },
+          "tool_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCheckRecord"
+            },
+            "title": "Tool Checks",
+            "type": "array"
           }
         },
         "required": [
@@ -858,6 +885,16 @@
           "user_message": {
             "$ref": "#/components/schemas/MessageView"
           },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskVerificationSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "zone_a_sha256": {
             "anyOf": [
               {
@@ -1522,6 +1559,104 @@
         "title": "DecomposeResponse",
         "type": "object"
       },
+      "DeepAnalysisReport": {
+        "additionalProperties": false,
+        "description": "Complete self-verified Deep Analysis report persisted in project Brain.",
+        "properties": {
+          "analyzed_at": {
+            "title": "Analyzed At",
+            "type": "string"
+          },
+          "brain_artifacts_verified": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Brain Artifacts Verified",
+            "type": "object"
+          },
+          "brain_llm_synthesized": {
+            "default": false,
+            "title": "Brain Llm Synthesized",
+            "type": "boolean"
+          },
+          "codemap_edges": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Codemap Edges",
+            "type": "integer"
+          },
+          "codemap_nodes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Codemap Nodes",
+            "type": "integer"
+          },
+          "codemap_provider": {
+            "default": "none",
+            "title": "Codemap Provider",
+            "type": "string"
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "repomap_files": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Repomap Files",
+            "type": "integer"
+          },
+          "repomap_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Repomap Tokens",
+            "type": "integer"
+          },
+          "self_check_notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Self Check Notes",
+            "type": "array"
+          },
+          "self_check_passed": {
+            "default": false,
+            "title": "Self Check Passed",
+            "type": "boolean"
+          },
+          "tool_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCheckRecord"
+            },
+            "title": "Tool Checks",
+            "type": "array"
+          },
+          "verify_suites": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredVerifySuite"
+            },
+            "title": "Verify Suites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "analyzed_at"
+        ],
+        "title": "DeepAnalysisReport",
+        "type": "object"
+      },
       "DeleteChatResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1553,6 +1688,76 @@
           "project_id"
         ],
         "title": "DeleteProjectResponse",
+        "type": "object"
+      },
+      "DiscoveredVerifySuite": {
+        "additionalProperties": false,
+        "description": "Zero-config verification command suite discovered for one repo or monorepo subproject.",
+        "properties": {
+          "build_cmds": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Build Cmds",
+            "type": "array"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "lint_cmds": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Lint Cmds",
+            "type": "array"
+          },
+          "security_cmds": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Security Cmds",
+            "type": "array"
+          },
+          "subproject_root": {
+            "title": "Subproject Root",
+            "type": "string"
+          },
+          "test_cmds": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Test Cmds",
+            "type": "array"
+          },
+          "type_cmds": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Type Cmds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subproject_root",
+          "language"
+        ],
+        "title": "DiscoveredVerifySuite",
         "type": "object"
       },
       "DoctorCheckResultView": {
@@ -2494,6 +2699,48 @@
           "blocking"
         ],
         "title": "Fork",
+        "type": "object"
+      },
+      "GateCheckSummary": {
+        "additionalProperties": false,
+        "description": "Single verification stage verdict returned to the UI and persisted in Brain.",
+        "properties": {
+          "duration_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error_excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Excerpt"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "tool",
+          "passed"
+        ],
+        "title": "GateCheckSummary",
         "type": "object"
       },
       "GateResultView": {
@@ -3817,6 +4064,21 @@
       "PrepareProjectStatusResponse": {
         "additionalProperties": false,
         "properties": {
+          "brain_ready": {
+            "default": false,
+            "title": "Brain Ready",
+            "type": "boolean"
+          },
+          "codemap_edges": {
+            "default": 0,
+            "title": "Codemap Edges",
+            "type": "integer"
+          },
+          "codemap_nodes": {
+            "default": 0,
+            "title": "Codemap Nodes",
+            "type": "integer"
+          },
           "detail": {
             "anyOf": [
               {
@@ -3847,6 +4109,11 @@
             "title": "Project Id",
             "type": "string"
           },
+          "repomap_tokens": {
+            "default": 0,
+            "title": "Repomap Tokens",
+            "type": "integer"
+          },
           "stage": {
             "title": "Stage",
             "type": "string"
@@ -3871,6 +4138,13 @@
               }
             ],
             "title": "Summary Markdown"
+          },
+          "tool_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCheckRecord"
+            },
+            "title": "Tool Checks",
+            "type": "array"
           }
         },
         "required": [
@@ -4378,6 +4652,60 @@
           "value"
         ],
         "title": "PutSecretRequest",
+        "type": "object"
+      },
+      "PutUnifiedProfileRequest": {
+        "additionalProperties": false,
+        "description": "Single-choice CLI tool + primary model profile selection payload.",
+        "properties": {
+          "execution_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cli",
+                  "direct_api",
+                  "hybrid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Mode"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "preserve_custom_overrides": {
+            "default": false,
+            "title": "Preserve Custom Overrides",
+            "type": "boolean"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Id"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "PutUnifiedProfileRequest",
         "type": "object"
       },
       "PutWorkerConfigRequest": {
@@ -5258,6 +5586,86 @@
         "title": "StagedActionResponse",
         "type": "object"
       },
+      "TaskVerificationSummary": {
+        "additionalProperties": false,
+        "description": "Compact verification & token economy summary attached to verified chat turns.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "brain_updated": {
+            "default": false,
+            "title": "Brain Updated",
+            "type": "boolean"
+          },
+          "files_changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files Changed",
+            "type": "array"
+          },
+          "gate_results": {
+            "items": {
+              "$ref": "#/components/schemas/GateCheckSummary"
+            },
+            "title": "Gate Results",
+            "type": "array"
+          },
+          "halt_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halt Reason"
+          },
+          "max_attempts": {
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "prompt_tokens_estimated": {
+            "default": 0,
+            "title": "Prompt Tokens Estimated",
+            "type": "integer"
+          },
+          "raw_log_tokens": {
+            "default": 0,
+            "title": "Raw Log Tokens",
+            "type": "integer"
+          },
+          "sliced_log_tokens": {
+            "default": 0,
+            "title": "Sliced Log Tokens",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unified_diff": {
+            "default": "",
+            "title": "Unified Diff",
+            "type": "string"
+          },
+          "worker_tool": {
+            "default": "antigravity_cli",
+            "title": "Worker Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "attempts",
+          "max_attempts"
+        ],
+        "title": "TaskVerificationSummary",
+        "type": "object"
+      },
       "TelemetrySummaryResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5427,6 +5835,91 @@
         "title": "TokenBreakdown",
         "type": "object"
       },
+      "ToolCheckRecord": {
+        "additionalProperties": false,
+        "description": "Structured audit record of one open-source tool run during Deep Analysis.",
+        "properties": {
+          "category": {
+            "enum": [
+              "codemap",
+              "lint",
+              "typecheck",
+              "test",
+              "security",
+              "deps"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "command_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command Preview"
+          },
+          "duration_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "findings_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "repair_attempted": {
+            "default": false,
+            "title": "Repair Attempted",
+            "type": "boolean"
+          },
+          "repair_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Note"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "repaired",
+              "warnings",
+              "degraded",
+              "not_installed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "category",
+          "status",
+          "summary"
+        ],
+        "title": "ToolCheckRecord",
+        "type": "object"
+      },
       "UiLogBatchInput": {
         "additionalProperties": false,
         "description": "Batch wrapper payload accepted by POST /api/logs/ui.",
@@ -5522,6 +6015,71 @@
           "seq"
         ],
         "title": "UiLogIngestResponse",
+        "type": "object"
+      },
+      "UnifiedModelProfile": {
+        "additionalProperties": false,
+        "description": "Canonical single-source view of a project's CLI tool + 2-tier model profile.",
+        "properties": {
+          "active_provider": {
+            "title": "Active Provider",
+            "type": "string"
+          },
+          "active_tool_id": {
+            "title": "Active Tool Id",
+            "type": "string"
+          },
+          "execution_mode": {
+            "enum": [
+              "cli",
+              "direct_api",
+              "hybrid"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "fast_model": {
+            "title": "Fast Model",
+            "type": "string"
+          },
+          "fast_provider": {
+            "title": "Fast Provider",
+            "type": "string"
+          },
+          "primary_model": {
+            "title": "Primary Model",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reviewer_model": {
+            "title": "Reviewer Model",
+            "type": "string"
+          },
+          "reviewer_provider": {
+            "title": "Reviewer Provider",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active_tool_id",
+          "active_provider",
+          "primary_model",
+          "fast_provider",
+          "fast_model",
+          "reviewer_provider",
+          "reviewer_model",
+          "execution_mode",
+          "ready",
+          "summary"
+        ],
+        "title": "UnifiedModelProfile",
         "type": "object"
       },
       "ValidationError": {
@@ -6744,6 +7302,48 @@
           }
         },
         "summary": "Approve Analysis",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/projects/{pid}/analysis/report": {
+      "get": {
+        "operationId": "get_analysis_report_api_projects__pid__analysis_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepAnalysisReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Analysis Report",
         "tags": [
           "workspace"
         ]
@@ -10559,6 +11159,100 @@
           }
         },
         "summary": "Put Plan Module"
+      }
+    },
+    "/api/projects/{project_id}/profile": {
+      "get": {
+        "description": "Return single-source unified CLI tool + 2-tier model profile for a project.",
+        "operationId": "get_project_unified_profile_api_projects__project_id__profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedModelProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Unified Profile",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Atomically persist CLI tool + primary model and synchronize all 2-tier routes.",
+        "operationId": "put_project_unified_profile_api_projects__project_id__profile_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutUnifiedProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedModelProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Unified Profile",
+        "tags": [
+          "llm"
+        ]
       }
     },
     "/api/projects/{project_id}/proposals": {

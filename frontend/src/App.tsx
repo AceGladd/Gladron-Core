@@ -1558,7 +1558,7 @@ export function App(): ReactElement {
     (activeProjectId
       ? fileCache[brainCacheKey(activeProjectId, ".gladron_brain/Rules.md")]?.content
       : undefined) ??
-    (rules.length > 0
+    (Array.isArray(rules) && rules.length > 0
       ? rules.map((r) => `- [${r.rule_id}] (${r.scope ?? "global"}) ${r.text}`).join("\n")
       : "# .gladron_brain/Rules.md\nNo persisted rules recorded for this project yet.");
 

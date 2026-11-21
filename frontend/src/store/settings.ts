@@ -14,11 +14,59 @@ import {
 import type {
   BudgetStatus,
   CatalogResponse,
+  CreateCustomCliRequest,
+  CreateCustomCliResponse,
+  CustomCliItem,
+  CustomCliTestResult,
+  DoctorFixOutcome,
+  DoctorReportNormalized,
+  ExecutionMode,
+  GlobalExecutionModeResponse,
   PrivacyConfig,
   ProbeResult,
+  ProjectExecutionModeResponse,
   ProjectUsageResponse,
   RouteEntry,
+  UnifiedModelProfile,
+  UpdateProjectExecutionModeRequest,
+  UpdateUnifiedProfileRequest,
 } from "../api/types";
+
+export type UiMode = "focus" | "pro";
+export type ThemePreference = "dark" | "midnight" | "light";
+export type DefaultExecutionPolicy = "turbo" | "manual";
+
+export function applyDocumentTheme(theme: ThemePreference): void {
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.dataset.theme = theme;
+  }
+}
+
+export function readInitialTheme(): ThemePreference {
+  if (typeof document !== "undefined" && document.documentElement) {
+    const current = document.documentElement.dataset.theme;
+    if (current === "dark" || current === "midnight" || current === "light") {
+      return current;
+    }
+  }
+  return "dark";
+}
+
+export function readInitialExecutionPolicy(): DefaultExecutionPolicy {
+  return "manual";
+}
+
+export function readInitialUiMode(): UiMode {
+  try {
+    if (typeof window === "undefined") {
+      return "pro";
+    }
+    const param = new URLSearchParams(window.location.search).get("ui");
+    return param === "focus" ? "focus" : "pro";
+  } catch {
+    return "pro";
+  }
+}
 
 export type SettingsSlice =
   | "vault"
@@ -29,6 +77,19 @@ export type SettingsSlice =
   | "workers"
   | "hooks"
   | "doctor";
+
+export function normalizeWorkerPriority(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is string => typeof item === "string");
+  }
+  if (raw !== null && typeof raw === "object" && "priority" in raw) {
+    const nested = (raw as { priority?: unknown }).priority;
+    if (Array.isArray(nested)) {
+      return nested.filter((item): item is string => typeof item === "string");
+    }
+  }
+  return [];
+}
 
 export interface VaultKeyEntry {
   name: string;
@@ -41,15 +102,44 @@ export interface SettingsState {
   catalog: CatalogResponse | null;
   routes: Record<string, RouteEntry>;
   routesByProject: Record<string, Record<string, RouteEntry>>;
+  unifiedProfileByProject: Record<string, UnifiedModelProfile>;
   usageByProject: Record<string, ProjectUsageResponse>;
   privacy: PrivacyConfig | null;
   budget: BudgetStatus | null;
   workersProbe: Record<string, ProbeResult> | null;
   workersPriority: string[];
   hooksStatus: Record<string, unknown> | null;
-  doctorResults: { ok: boolean; checks: unknown[] } | null;
+  doctorResults: DoctorReportNormalized | null;
+  doctorFixing: boolean;
+  doctorFixOutcomes: DoctorFixOutcome[];
+  uiMode: UiMode;
+  theme: ThemePreference;
+  defaultExecutionPolicy: DefaultExecutionPolicy;
+  executionMode: GlobalExecutionModeResponse | null;
+  projectExecutionModes: Record<string, ProjectExecutionModeResponse>;
+  executionModeLoading: boolean;
+  executionModeError: string | null;
+  customClis: CustomCliItem[];
+  customCliErrors: string[];
+  customClisLoading: boolean;
+  customCliError: string | null;
   loading: Record<SettingsSlice, boolean>;
   error: Record<SettingsSlice, string | null>;
+
+  setUiMode: (mode: UiMode) => void;
+  setTheme: (theme: ThemePreference) => void;
+  setDefaultExecutionPolicy: (policy: DefaultExecutionPolicy) => void;
+  loadGlobalExecutionMode: () => Promise<void>;
+  setGlobalExecutionMode: (mode: ExecutionMode) => Promise<void>;
+  loadProjectExecutionMode: (projectId: string) => Promise<void>;
+  setProjectExecutionMode: (
+    projectId: string,
+    body: UpdateProjectExecutionModeRequest,
+  ) => Promise<void>;
+  loadCustomClis: () => Promise<void>;
+  createCustomCli: (body: CreateCustomCliRequest) => Promise<CreateCustomCliResponse>;
+  deleteCustomCli: (toolId: string) => Promise<void>;
+  testCustomCli: (toolId: string) => Promise<CustomCliTestResult>;
 
   loadVault: () => Promise<void>;
   putKey: (provider: string, value: string) => Promise<void>;
@@ -58,6 +148,11 @@ export interface SettingsState {
   syncModels: (provider?: string) => Promise<void>;
   loadModels: (provider?: string, tag?: string) => Promise<void>;
   loadRoutes: (projectId: string) => Promise<void>;
+  loadUnifiedProfile: (projectId: string) => Promise<UnifiedModelProfile | null>;
+  saveUnifiedProfile: (
+    projectId: string,
+    body: UpdateUnifiedProfileRequest,
+  ) => Promise<UnifiedModelProfile>;
   saveRoutes: (
     projectId: string,
     routes: Record<string, RouteEntry>,
@@ -73,6 +168,7 @@ export interface SettingsState {
   installHooks: (projectId: string) => Promise<void>;
   uninstallHooks: (projectId: string) => Promise<void>;
   runDoctor: () => Promise<void>;
+  fixDoctor: () => Promise<void>;
 }
 
 const initialLoading: Record<SettingsSlice, boolean> = {
@@ -97,12 +193,13 @@ const initialError: Record<SettingsSlice, string | null> = {
   doctor: null,
 };
 
-export const useSettingsStore = create<SettingsState>((set) => ({
+export const useSettingsStore = create<SettingsState>((set, get) => ({
   vaultKeys: [],
   models: [],
   catalog: null,
   routes: {},
   routesByProject: {},
+  unifiedProfileByProject: {},
   usageByProject: {},
   privacy: null,
   budget: null,
@@ -110,8 +207,34 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   workersPriority: [],
   hooksStatus: null,
   doctorResults: null,
+  doctorFixing: false,
+  doctorFixOutcomes: [],
+  uiMode: readInitialUiMode(),
+  theme: readInitialTheme(),
+  defaultExecutionPolicy: readInitialExecutionPolicy(),
+  executionMode: null,
+  projectExecutionModes: {},
+  executionModeLoading: false,
+  executionModeError: null,
+  customClis: [],
+  customCliErrors: [],
+  customClisLoading: false,
+  customCliError: null,
   loading: initialLoading,
   error: initialError,
+
+  setUiMode: (mode: UiMode): void => {
+    set({ uiMode: mode });
+  },
+
+  setTheme: (theme: ThemePreference): void => {
+    applyDocumentTheme(theme);
+    set({ theme });
+  },
+
+  setDefaultExecutionPolicy: (policy: DefaultExecutionPolicy): void => {
+    set({ defaultExecutionPolicy: policy });
+  },
 
   loadVault: async (): Promise<void> => {
     set((state) => ({
@@ -170,15 +293,35 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     }
   },
 
-  deleteKey: async (name: string): Promise<void> => {
+  deleteKey: async (providerOrName: string): Promise<void> => {
+    const currentKeys = get().vaultKeys;
+    const canonical = providerOrName.includes(".")
+      ? providerOrName
+      : vaultKeyFor(providerOrName);
+    const matchingNames = Array.from(
+      new Set(
+        currentKeys
+          .filter(
+            (k) =>
+              k.name === providerOrName ||
+              k.name === canonical ||
+              (!providerOrName.includes(".") && k.name.endsWith(`.${providerOrName}`)),
+          )
+          .map((k) => k.name),
+      ),
+    );
+    const targetNames = matchingNames.length > 0 ? matchingNames : [canonical];
     set((state) => ({
       loading: { ...state.loading, vault: true },
       error: { ...state.error, vault: null },
     }));
     try {
-      await vaultApi.delete(name);
+      for (const keyName of targetNames) {
+        await vaultApi.delete(keyName);
+      }
+      const removed = new Set(targetNames);
       set((state) => ({
-        vaultKeys: state.vaultKeys.filter((k) => k.name !== name),
+        vaultKeys: state.vaultKeys.filter((k) => !removed.has(k.name)),
         loading: { ...state.loading, vault: false },
       }));
     } catch (err: unknown) {
@@ -293,6 +436,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   saveRoutes: async (projectId, routes): Promise<void> => {
     set((state) => ({
+      routes,
+      routesByProject: { ...state.routesByProject, [projectId]: routes },
       loading: { ...state.loading, routes: true },
       error: { ...state.error, routes: null },
     }));
@@ -434,9 +579,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       error: { ...state.error, workers: null },
     }));
     try {
-      const priority = await workersApi.priority();
+      const raw = await workersApi.priority();
+      const normalized = normalizeWorkerPriority(raw);
       set((state) => ({
-        workersPriority: priority,
+        workersPriority: normalized,
         loading: { ...state.loading, workers: false },
       }));
     } catch (err: unknown) {
@@ -454,14 +600,15 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   saveWorkersPriority: async (priority): Promise<void> => {
+    const normalized = normalizeWorkerPriority(priority);
     set((state) => ({
       loading: { ...state.loading, workers: true },
       error: { ...state.error, workers: null },
     }));
     try {
-      await workersApi.putPriority({ priority });
+      await workersApi.putPriority({ priority: normalized });
       set((state) => ({
-        workersPriority: priority,
+        workersPriority: normalized,
         loading: { ...state.loading, workers: false },
       }));
     } catch (err: unknown) {
@@ -558,6 +705,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       const res = await doctorApi.diagnose();
       set((state) => ({
         doctorResults: res,
+        doctorFixOutcomes: Array.isArray(res.outcomes) ? res.outcomes : [],
         loading: { ...state.loading, doctor: false },
       }));
     } catch (err: unknown) {
@@ -570,6 +718,200 @@ export const useSettingsStore = create<SettingsState>((set) => ({
         },
       }));
     }
+  },
+
+  fixDoctor: async (): Promise<void> => {
+    set((state) => ({
+      doctorFixing: true,
+      loading: { ...state.loading, doctor: true },
+      error: { ...state.error, doctor: null },
+    }));
+    try {
+      const res = await doctorApi.fixSafe();
+      set((state) => ({
+        doctorResults: res,
+        doctorFixing: false,
+        doctorFixOutcomes: Array.isArray(res.outcomes) ? res.outcomes : [],
+        loading: { ...state.loading, doctor: false },
+      }));
+    } catch (err: unknown) {
+      set((state) => ({
+        doctorFixing: false,
+        loading: { ...state.loading, doctor: false },
+        error: {
+          ...state.error,
+          doctor:
+            err instanceof Error ? err.message : "Failed to apply safe doctor fixes",
+        },
+      }));
+    }
+  },
+
+  loadGlobalExecutionMode: async (): Promise<void> => {
+    set({ executionModeLoading: true, executionModeError: null });
+    try {
+      const res = await llmApi.globalExecutionMode();
+      set({ executionMode: res, executionModeLoading: false });
+    } catch (err: unknown) {
+      set({
+        executionModeLoading: false,
+        executionModeError:
+          err instanceof Error ? err.message : "Failed to load global execution mode",
+      });
+    }
+  },
+
+  setGlobalExecutionMode: async (mode: ExecutionMode): Promise<void> => {
+    set({ executionModeLoading: true, executionModeError: null });
+    try {
+      const res = await llmApi.setGlobalExecutionMode(mode);
+      set({ executionMode: res, executionModeLoading: false });
+    } catch (err: unknown) {
+      set({
+        executionModeLoading: false,
+        executionModeError:
+          err instanceof Error ? err.message : "Failed to save global execution mode",
+      });
+    }
+  },
+
+  loadProjectExecutionMode: async (projectId: string): Promise<void> => {
+    set({ executionModeLoading: true, executionModeError: null });
+    try {
+      const res = await llmApi.projectExecutionMode(projectId);
+      set((state) => ({
+        executionModeLoading: false,
+        projectExecutionModes: {
+          ...state.projectExecutionModes,
+          [projectId]: res,
+        },
+      }));
+    } catch (err: unknown) {
+      set({
+        executionModeLoading: false,
+        executionModeError:
+          err instanceof Error ? err.message : "Failed to load project execution mode",
+      });
+    }
+  },
+
+  setProjectExecutionMode: async (
+    projectId: string,
+    body: UpdateProjectExecutionModeRequest,
+  ): Promise<void> => {
+    set({ executionModeLoading: true, executionModeError: null });
+    try {
+      const res = await llmApi.setProjectExecutionMode(projectId, body);
+      set((state) => ({
+        executionModeLoading: false,
+        projectExecutionModes: {
+          ...state.projectExecutionModes,
+          [projectId]: res,
+        },
+      }));
+    } catch (err: unknown) {
+      set({
+        executionModeLoading: false,
+        executionModeError:
+          err instanceof Error ? err.message : "Failed to update project execution mode",
+      });
+    }
+  },
+
+  loadCustomClis: async (): Promise<void> => {
+    set({ customClisLoading: true, customCliError: null });
+    try {
+      const res = await workersApi.customClis.list();
+      set({
+        customClis: Array.isArray(res.items) ? res.items : [],
+        customCliErrors: Array.isArray(res.errors) ? res.errors : [],
+        customClisLoading: false,
+      });
+    } catch (err: unknown) {
+      set({
+        customClisLoading: false,
+        customCliError:
+          err instanceof Error ? err.message : "Failed to load custom CLIs",
+      });
+    }
+  },
+
+  createCustomCli: async (
+    body: CreateCustomCliRequest,
+  ): Promise<CreateCustomCliResponse> => {
+    set({ customClisLoading: true, customCliError: null });
+    try {
+      const created = await workersApi.customClis.create(body);
+      const list = await workersApi.customClis.list();
+      set({
+        customClis: Array.isArray(list.items) ? list.items : [created.item],
+        customCliErrors: Array.isArray(list.errors) ? list.errors : [],
+        customClisLoading: false,
+      });
+      return created;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to save custom CLI";
+      set({ customClisLoading: false, customCliError: msg });
+      throw err;
+    }
+  },
+
+  deleteCustomCli: async (toolId: string): Promise<void> => {
+    set({ customClisLoading: true, customCliError: null });
+    try {
+      await workersApi.customClis.remove(toolId);
+      set((state) => ({
+        customClis: state.customClis.filter((item) => item.tool_id !== toolId),
+        customClisLoading: false,
+      }));
+    } catch (err: unknown) {
+      set({
+        customClisLoading: false,
+        customCliError:
+          err instanceof Error ? err.message : "Failed to delete custom CLI",
+      });
+    }
+  },
+
+  testCustomCli: async (toolId: string): Promise<CustomCliTestResult> => {
+    return workersApi.customClis.test(toolId);
+  },
+
+  loadUnifiedProfile: async (
+    projectId: string,
+  ): Promise<UnifiedModelProfile | null> => {
+    try {
+      const profile = await llmApi.getProfile(projectId);
+      set((state) => ({
+        unifiedProfileByProject: {
+          ...state.unifiedProfileByProject,
+          [projectId]: profile,
+        },
+      }));
+      return profile;
+    } catch {
+      return null;
+    }
+  },
+
+  saveUnifiedProfile: async (
+    projectId: string,
+    body: UpdateUnifiedProfileRequest,
+  ): Promise<UnifiedModelProfile> => {
+    const profile = await llmApi.putProfile(projectId, body);
+    set((state) => ({
+      unifiedProfileByProject: {
+        ...state.unifiedProfileByProject,
+        [projectId]: profile,
+      },
+    }));
+    // Refresh routes so legacy route views stay in sync with the single source of truth
+    try {
+      await get().loadRoutes(projectId);
+    } catch {
+      // Non-fatal if routes endpoint is mocked out in isolated tests
+    }
+    return profile;
   },
 }));
 

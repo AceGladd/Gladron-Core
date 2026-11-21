@@ -460,6 +460,11 @@ export interface AnalysisState {
   inspection: FolderInspection;
   summary_markdown: string | null;
   error_code: string | null;
+  tool_checks?: ToolCheckRecord[];
+  brain_ready?: boolean;
+  repomap_tokens?: number;
+  codemap_nodes?: number;
+  codemap_edges?: number;
 }
 
 export interface ChatSession {
@@ -491,6 +496,7 @@ export interface SendMessageResponse {
   user_message: ChatMessage;
   assistant_message: ChatMessage | null;
   system_message: ChatMessage | null;
+  verification?: TaskLoopSummary | null;
 }
 
 export interface CreateChatRequest {
@@ -975,6 +981,11 @@ export interface PrepareProjectStatusResponse {
   detail: string;
   error_code: string | null;
   summary_markdown: string | null;
+  tool_checks?: ToolCheckRecord[];
+  brain_ready?: boolean;
+  repomap_tokens?: number;
+  codemap_nodes?: number;
+  codemap_edges?: number;
 }
 
 export interface SelfUpdateTriggerRequest {
@@ -1134,4 +1145,147 @@ export interface StagedActionResponse {
   stage_id: string;
   status: "staged" | "applied" | "rolled_back";
   files_touched: string[];
+}
+
+// ============================================================================
+// V6 Autonomous Brain: Deep Analysis, Unified Profile, Task Loop & Auto-Build
+// ============================================================================
+
+export type ToolCheckStatus =
+  | "passed"
+  | "repaired"
+  | "warnings"
+  | "degraded"
+  | "not_installed";
+
+export interface ToolCheckRecord {
+  tool_id: string;
+  category: "codemap" | "lint" | "typecheck" | "security" | "brain";
+  status: ToolCheckStatus;
+  summary: string;
+  findings_count: number;
+  duration_ms: number;
+  repair_attempted: boolean;
+  repair_note: string | null;
+  command_preview: string | null;
+}
+
+export interface DiscoveredVerifySuite {
+  subproject_root: string;
+  language: string;
+  lint_cmds: string[][];
+  type_cmds: string[][];
+  test_cmds: string[][];
+  build_cmds: string[][];
+}
+
+export interface DeepAnalysisReport {
+  project_id: string;
+  analyzed_at: string;
+  commit_sha: string;
+  codemap_provider: string;
+  codemap_nodes: number;
+  codemap_edges: number;
+  repomap_tokens: number;
+  repomap_files: number;
+  verify_suites: DiscoveredVerifySuite[];
+  tool_checks: ToolCheckRecord[];
+  brain_artifacts_verified: Record<string, boolean>;
+  brain_llm_synthesized: boolean;
+  self_check_passed: boolean;
+  self_check_notes: string[];
+}
+
+export interface GateCheckSummary {
+  stage: string;
+  tool: string;
+  passed: boolean;
+  duration_ms: number;
+  error_excerpt: string | null;
+}
+
+export interface TaskStageEvent {
+  stage:
+    | "discovering"
+    | "compiling_prompt"
+    | "dispatching_worker"
+    | "verifying"
+    | "retrying_fix"
+    | "updating_brain"
+    | "completed"
+    | "halted";
+  attempt: number;
+  max_attempts: number;
+  message: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface TaskLoopSummary {
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  files_changed: string[];
+  unified_diff: string;
+  gate_results: GateCheckSummary[];
+  worker_tool: string;
+  prompt_tokens_estimated: number;
+  raw_log_tokens: number;
+  sliced_log_tokens: number;
+  brain_updated: boolean;
+  halt_reason: string | null;
+}
+
+export interface UnifiedModelProfile {
+  active_tool_id: string;
+  active_provider: string;
+  primary_model: string;
+  fast_provider: string;
+  fast_model: string;
+  reviewer_provider: string;
+  reviewer_model: string;
+  execution_mode: ExecutionMode;
+  ready: boolean;
+  summary: string;
+}
+
+export interface UpdateUnifiedProfileRequest {
+  tool_id?: string | null;
+  provider?: string;
+  model: string;
+  execution_mode?: ExecutionMode | null;
+  preserve_custom_overrides?: boolean;
+}
+
+export interface AutoBuildStartRequest {
+  spec: string;
+  autonomy_mode?: "silent_autopilot" | "collaborative_partner";
+  unlimited_modules?: boolean;
+}
+
+export type AutoBuildPhase =
+  | "idle"
+  | "inception"
+  | "decomposing"
+  | "building"
+  | "quota_paused"
+  | "awaiting_decision"
+  | "completed"
+  | "halted";
+
+export interface AutoBuildStatus {
+  project_id: string;
+  run_state: string;
+  phase: AutoBuildPhase;
+  autonomy_mode: string;
+  unlimited_modules: boolean;
+  total_modules: number;
+  passed_modules: number;
+  failed_or_halted_modules: number;
+  current_module_id: string | null;
+  current_module_title: string | null;
+  current_attempt: number;
+  resume_at_utc: string | null;
+  started_at_utc: string | null;
+  recent_milestones: string[];
+  token_totals: Record<string, number>;
 }

@@ -28,6 +28,7 @@ export const EVENT_TYPES = [
   "project_updated",
   "slice_applied",
   "telemetry_updated",
+  "chat_task_stage",
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];
@@ -427,6 +428,11 @@ export const PAYLOAD_GUARDS: Record<EventType, (v: unknown) => boolean> = {
       typeof v["tokens_in"] === "number" &&
       typeof v["tokens_out"] === "number"
     );
+  },
+
+  chat_task_stage: (v: unknown): boolean => {
+    if (!isRecord(v)) return false;
+    return typeof v["stage"] === "string" && typeof v["message"] === "string";
   },
 };
 

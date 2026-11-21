@@ -10,9 +10,12 @@ import type {
   ChatSession,
   CreateChatRequest,
   DeleteChatResponse,
+  TaskLoopSummary,
+  TaskStageEvent,
 } from "../api/types";
 
 const PAGE_LIMIT = 50;
+export const CHAT_POLL_INTERVAL_MS = 2_500;
 let optimisticCounter = 0;
 
 export interface ChatProjectState {
@@ -21,18 +24,53 @@ export interface ChatProjectState {
   messages: Record<string, ChatMessage[]>;
   hasMore: Record<string, boolean>;
   sending: boolean;
+  sendStartedAtByChatId: Record<string, number>;
   error: string | null;
 }
 
 export interface ChatsState {
   byProject: Record<string, ChatProjectState>;
+  taskStageByProject: Record<string, TaskStageEvent | null>;
+  verificationByMessageId: Record<string, TaskLoopSummary>;
+  setTaskStage: (pid: string, stage: TaskStageEvent | null) => void;
   load: (pid: string) => Promise<void>;
   create: (pid: string, body?: CreateChatRequest) => Promise<ChatSession>;
   rename: (pid: string, chatId: string, title: string) => Promise<void>;
   remove: (pid: string, chatId: string) => Promise<DeleteChatResponse>;
   select: (pid: string, chatId: string) => Promise<void>;
   loadMore: (pid: string, chatId: string) => Promise<void>;
-  send: (pid: string, chatId: string, text: string) => Promise<void>;
+  send: (
+    pid: string,
+    chatId: string,
+    text: string,
+    mode?: "agent" | "ask",
+  ) => Promise<void>;
+  cancelActive: (pid: string, chatId?: string) => Promise<void>;
+}
+
+const activePollTimers = new Map<string, ReturnType<typeof setInterval>>();
+const inFlightPollKeys = new Set<string>();
+
+function pollKey(pid: string, chatId: string): string {
+  return `${pid}::${chatId}`;
+}
+
+export function stopChatPolling(pid: string, chatId: string): void {
+  const key = pollKey(pid, chatId);
+  const timer = activePollTimers.get(key);
+  if (timer !== undefined) {
+    clearInterval(timer);
+    activePollTimers.delete(key);
+  }
+  inFlightPollKeys.delete(key);
+}
+
+export function clearChatPolling(): void {
+  for (const timer of activePollTimers.values()) {
+    clearInterval(timer);
+  }
+  activePollTimers.clear();
+  inFlightPollKeys.clear();
 }
 
 export function emptyChatProjectState(): ChatProjectState {
@@ -42,8 +80,31 @@ export function emptyChatProjectState(): ChatProjectState {
     messages: {},
     hasMore: {},
     sending: false,
+    sendStartedAtByChatId: {},
     error: null,
   };
+}
+
+function resolveStartedAtMs(iso: string | null | undefined): number {
+  if (iso) {
+    const parsed = Date.parse(iso);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return Date.now();
+}
+
+function omitChatTimestamp(
+  map: Record<string, number>,
+  chatId: string,
+): Record<string, number> {
+  if (!(chatId in map)) {
+    return map;
+  }
+  const next = { ...map };
+  delete next[chatId];
+  return next;
 }
 
 function optimisticMessage(text: string): ChatMessage {
@@ -77,8 +138,115 @@ export const useChatsStore = create<ChatsState>((set, get) => {
     }));
   };
 
+  const startJobPolling = (
+    pid: string,
+    chatId: string,
+    priorIds: Set<string>,
+    pendingId?: string,
+  ): void => {
+    const key = pollKey(pid, chatId);
+    if (activePollTimers.has(key)) {
+      return;
+    }
+
+    const pollTick = async (): Promise<void> => {
+      if (inFlightPollKeys.has(key)) {
+        return;
+      }
+      inFlightPollKeys.add(key);
+      try {
+        const [latestMessages, latestSessions] = await Promise.all([
+          chatsApi.messages(pid, chatId, { limit: PAGE_LIMIT }).catch(() => null),
+          typeof chatsApi.list === "function"
+            ? chatsApi.list(pid).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        const sessionsArr = Array.isArray(latestSessions)
+          ? latestSessions
+          : null;
+        const targetSession = sessionsArr?.find((s) => s.id === chatId);
+        const stillRunning = targetSession?.active_job === true;
+        const finishedOnBackend = targetSession?.active_job === false;
+
+        let newReplyArrived = false;
+        if (Array.isArray(latestMessages)) {
+          const newItems = latestMessages.filter((message) => !priorIds.has(message.id));
+          newReplyArrived = newItems.some((message) => message.role !== "user");
+          updateBucket(pid, (previous) => {
+            const currentMsgs = previous.messages[chatId] ?? [];
+            const pendingItem = pendingId
+              ? currentMsgs.find((m) => m.id === pendingId)
+              : undefined;
+            const hasUserInLatest = pendingItem
+              ? latestMessages.some(
+                  (m) => m.role === "user" && m.content === pendingItem.content,
+                )
+              : true;
+            const merged =
+              pendingItem && !hasUserInLatest
+                ? [...latestMessages, pendingItem]
+                : latestMessages;
+            return {
+              ...previous,
+              sessions: sessionsArr ?? previous.sessions,
+              sendStartedAtByChatId: stillRunning
+                ? {
+                    ...previous.sendStartedAtByChatId,
+                    [chatId]:
+                      previous.sendStartedAtByChatId[chatId] ??
+                      resolveStartedAtMs(targetSession?.active_job_started_at),
+                  }
+                : previous.sendStartedAtByChatId,
+              messages: { ...previous.messages, [chatId]: merged },
+              hasMore: {
+                ...previous.hasMore,
+                [chatId]: latestMessages.length >= PAGE_LIMIT,
+              },
+            };
+          });
+        } else if (sessionsArr !== null) {
+          updateBucket(pid, (previous) => ({
+            ...previous,
+            sessions: sessionsArr,
+          }));
+        }
+
+        if (!stillRunning && (finishedOnBackend || newReplyArrived)) {
+          stopChatPolling(pid, chatId);
+          updateBucket(pid, (previous) => ({
+            ...previous,
+            sending: false,
+            sendStartedAtByChatId: omitChatTimestamp(
+              previous.sendStartedAtByChatId,
+              chatId,
+            ),
+            error: null,
+          }));
+        }
+      } finally {
+        inFlightPollKeys.delete(key);
+      }
+    };
+
+    const timer = setInterval(() => {
+      void pollTick();
+    }, CHAT_POLL_INTERVAL_MS);
+    activePollTimers.set(key, timer);
+  };
+
   return {
     byProject: {},
+    taskStageByProject: {},
+    verificationByMessageId: {},
+    setTaskStage: (pid: string, stage: TaskStageEvent | null) => {
+      set((state) => ({
+        taskStageByProject: {
+          ...state.taskStageByProject,
+          [pid]: stage,
+        },
+      }));
+    },
 
     load: async (pid: string): Promise<void> => {
       let response: unknown;
@@ -101,13 +269,31 @@ export const useChatsStore = create<ChatsState>((set, get) => {
         current.activeId !== null &&
         sessions.some((session) => session.id === current.activeId);
       const activeId = preserved ? current.activeId : (sessions[0]?.id ?? null);
+      const activeJobSessions = sessions.filter((session) => session.active_job === true);
 
-      updateBucket(pid, (previous) => ({
-        ...previous,
-        sessions,
-        activeId,
-        error: malformed ? "Invalid chat list response" : null,
-      }));
+      updateBucket(pid, (previous) => {
+        const nextStartedAt: Record<string, number> = {};
+        for (const activeSession of activeJobSessions) {
+          nextStartedAt[activeSession.id] =
+            previous.sendStartedAtByChatId[activeSession.id] ??
+            resolveStartedAtMs(activeSession.active_job_started_at);
+        }
+        return {
+          ...previous,
+          sessions,
+          activeId,
+          sending: activeJobSessions.length > 0,
+          sendStartedAtByChatId: nextStartedAt,
+          error: malformed ? "Invalid chat list response" : null,
+        };
+      });
+
+      for (const activeSession of activeJobSessions) {
+        const knownIds = new Set(
+          (bucket(pid).messages[activeSession.id] ?? []).map((message) => message.id),
+        );
+        startJobPolling(pid, activeSession.id, knownIds);
+      }
 
       if (activeId !== null) {
         await get().select(pid, activeId);
@@ -140,6 +326,7 @@ export const useChatsStore = create<ChatsState>((set, get) => {
     },
 
     remove: async (pid: string, chatId: string): Promise<DeleteChatResponse> => {
+      stopChatPolling(pid, chatId);
       const result = await chatsApi.remove(pid, chatId);
       updateBucket(pid, (previous) => {
         const sessions = previous.sessions.filter(
@@ -203,19 +390,57 @@ export const useChatsStore = create<ChatsState>((set, get) => {
       }));
     },
 
-    send: async (pid: string, chatId: string, text: string): Promise<void> => {
+    send: async (
+      pid: string,
+      chatId: string,
+      text: string,
+      mode: "agent" | "ask" = "agent",
+    ): Promise<void> => {
       const pending = optimisticMessage(text);
+      const priorMessages = bucket(pid).messages[chatId] ?? [];
+      const priorIds = new Set(priorMessages.map((message) => message.id));
+      const priorCount = priorMessages.length;
+
       updateBucket(pid, (previous) => ({
         ...previous,
         sending: true,
+        sendStartedAtByChatId: {
+          ...previous.sendStartedAtByChatId,
+          [chatId]: Date.now(),
+        },
+        error: null,
         messages: {
           ...previous.messages,
           [chatId]: [...(previous.messages[chatId] ?? []), pending],
         },
       }));
 
+      startJobPolling(pid, chatId, priorIds, pending.id);
+
       try {
-        const response = await chatsApi.send(pid, chatId, text);
+        const response = await chatsApi.send(pid, chatId, text, mode);
+        stopChatPolling(pid, chatId);
+        if (response.verification && response.assistant_message) {
+          const assistantId = response.assistant_message.id;
+          const verif = response.verification;
+          set((state) => ({
+            verificationByMessageId: {
+              ...state.verificationByMessageId,
+              [assistantId]: verif,
+            },
+            taskStageByProject: {
+              ...state.taskStageByProject,
+              [pid]: null,
+            },
+          }));
+        } else {
+          set((state) => ({
+            taskStageByProject: {
+              ...state.taskStageByProject,
+              [pid]: null,
+            },
+          }));
+        }
         updateBucket(pid, (previous) => {
           const messages = (previous.messages[chatId] ?? []).map((message) =>
             message.id === pending.id ? response.user_message : message,
@@ -229,21 +454,143 @@ export const useChatsStore = create<ChatsState>((set, get) => {
           return {
             ...previous,
             sending: false,
+            sendStartedAtByChatId: omitChatTimestamp(
+              previous.sendStartedAtByChatId,
+              chatId,
+            ),
+            error: null,
+            sessions: previous.sessions.map((s) =>
+              s.id === chatId ? { ...s, active_job: false } : s,
+            ),
             messages: { ...previous.messages, [chatId]: messages },
           };
         });
       } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : "Failed to send message";
+        let persistedUserOnly = false;
+        try {
+          const [latest, sessionsResp] = await Promise.all([
+            chatsApi.messages(pid, chatId, { limit: PAGE_LIMIT }),
+            typeof chatsApi.list === "function"
+              ? chatsApi.list(pid).catch(() => null)
+              : Promise.resolve(null),
+          ]);
+          const sessionsArr = Array.isArray(sessionsResp)
+            ? sessionsResp
+            : null;
+          const targetSession = sessionsArr?.find((s) => s.id === chatId);
+          const newItems = latest.filter((message) => !priorIds.has(message.id));
+          const hasUserMsg = newItems.some(
+            (message) => message.role === "user" && message.content === text,
+          );
+          const hasReply = newItems.some((message) => message.role !== "user");
+          if (latest.length > priorCount && hasUserMsg && hasReply) {
+            stopChatPolling(pid, chatId);
+            updateBucket(pid, (previous) => ({
+              ...previous,
+              sending: false,
+              sendStartedAtByChatId: omitChatTimestamp(
+                previous.sendStartedAtByChatId,
+                chatId,
+              ),
+              error: null,
+              sessions: sessionsArr ?? previous.sessions,
+              messages: { ...previous.messages, [chatId]: latest },
+              hasMore: {
+                ...previous.hasMore,
+                [chatId]: latest.length >= PAGE_LIMIT,
+              },
+            }));
+            return;
+          }
+          if (targetSession?.active_job === true) {
+            updateBucket(pid, (previous) => ({
+              ...previous,
+              sending: true,
+              sendStartedAtByChatId: {
+                ...previous.sendStartedAtByChatId,
+                [chatId]:
+                  previous.sendStartedAtByChatId[chatId] ??
+                  resolveStartedAtMs(targetSession.active_job_started_at),
+              },
+              error: null,
+              sessions: sessionsArr ?? previous.sessions,
+              messages: {
+                ...previous.messages,
+                [chatId]: hasUserMsg ? latest : [...latest, pending],
+              },
+            }));
+            startJobPolling(pid, chatId, priorIds, hasUserMsg ? undefined : pending.id);
+            return;
+          }
+          if (latest.length > priorCount && hasUserMsg) {
+            persistedUserOnly = true;
+            stopChatPolling(pid, chatId);
+            updateBucket(pid, (previous) => ({
+              ...previous,
+              sending: false,
+              sendStartedAtByChatId: omitChatTimestamp(
+                previous.sendStartedAtByChatId,
+                chatId,
+              ),
+              error: errMsg,
+              messages: { ...previous.messages, [chatId]: latest },
+            }));
+          }
+        } catch {
+          // Reload request itself failed; handle fallback state cleanly below.
+        }
+
+        stopChatPolling(pid, chatId);
+        if (!persistedUserOnly) {
+          updateBucket(pid, (previous) => ({
+            ...previous,
+            sending: false,
+            sendStartedAtByChatId: omitChatTimestamp(
+              previous.sendStartedAtByChatId,
+              chatId,
+            ),
+            error: errMsg,
+            messages: {
+              ...previous.messages,
+              [chatId]: (previous.messages[chatId] ?? []).filter(
+                (message) => message.id !== pending.id,
+              ),
+            },
+          }));
+        }
+        throw err;
+      }
+    },
+
+    cancelActive: async (pid: string, chatId?: string): Promise<void> => {
+      const targetId = chatId ?? bucket(pid).activeId;
+      if (!targetId) {
+        return;
+      }
+      stopChatPolling(pid, targetId);
+      try {
+        if (typeof chatsApi.cancel === "function") {
+          await chatsApi.cancel(pid, targetId);
+        }
+      } finally {
+        const latest = await chatsApi
+          .messages(pid, targetId, { limit: PAGE_LIMIT })
+          .catch(() => null);
         updateBucket(pid, (previous) => ({
           ...previous,
           sending: false,
-          messages: {
-            ...previous.messages,
-            [chatId]: (previous.messages[chatId] ?? []).filter(
-              (message) => message.id !== pending.id,
-            ),
-          },
+          sendStartedAtByChatId: omitChatTimestamp(
+            previous.sendStartedAtByChatId,
+            targetId,
+          ),
+          sessions: previous.sessions.map((s) =>
+            s.id === targetId ? { ...s, active_job: false } : s,
+          ),
+          messages: Array.isArray(latest)
+            ? { ...previous.messages, [targetId]: latest }
+            : previous.messages,
         }));
-        throw err;
       }
     },
   };

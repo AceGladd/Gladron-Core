@@ -70,6 +70,20 @@ DEFAULT_PROCESS_POLL_S: Final[float] = 0.1
 DEFAULT_PROCESS_MAX_OUTPUT_BYTES: Final[int] = 1_000_000
 
 
+class _DeniedActionEmptyResponseError(Exception):
+    """Internal signal when headless agy auto-denied a tool and produced an empty response."""
+
+    def __init__(self, denied_names: list[str]) -> None:
+        self.denied_names = denied_names
+        super().__init__(f"denied_actions={denied_names}")
+
+
+_ASK_READONLY_GUARDRAIL: Final[str] = (
+    "[READ-ONLY ASK MODE: Answer directly using only the provided context and read-only "
+    "file/search tools. Do NOT run Bash/shell commands or modify any files.]\n\n"
+)
+
+
 class TaskCancelledError(GladronError):
     """Raised when an active CLI execution is cancelled by user pause/stop."""
 
@@ -706,6 +720,12 @@ class AntigravityCliProvider(ProviderClient):
             cwd=str(request.cwd) if request.cwd is not None else None,
         )
         total_slept = 0.0
+        denied_recovery_used = False
+        active_prompt = (
+            f"{_ASK_READONLY_GUARDRAIL}{prompt}"
+            if effective_mode == "plan" and request.json_schema is None
+            else prompt
+        )
         try:
             for attempt in range(self._max_transient_retries + 1):
                 if entry.cancel_event.is_set():
@@ -715,10 +735,44 @@ class AntigravityCliProvider(ProviderClient):
                         request=request,
                         binary=binary,
                         effective_mode=effective_mode,
-                        prompt=prompt,
+                        prompt=active_prompt,
                         timeout_s=timeout_s,
                         entry=entry,
                     )
+                except _DeniedActionEmptyResponseError as exc:
+                    if denied_recovery_used:
+                        tools_label = ", ".join(exc.denied_names) or "restricted tool"
+                        raise LLMBadRequest(
+                            f"empty completion (headless CLI denied {tools_label})"
+                        ) from exc
+                    denied_recovery_used = True
+                    tools_label = ", ".join(exc.denied_names) or "Bash/command"
+                    logger.warning(
+                        "Antigravity CLI returned empty response after denied_actions=%s; "
+                        "retrying once with explicit no-shell recovery instruction.",
+                        exc.denied_names,
+                    )
+                    recovery_note = (
+                        f"[HEADLESS RECOVERY: Your previous attempt tried to invoke {tools_label}, "
+                        "which is auto-denied in headless read-only mode. Do NOT invoke any "
+                        "shell, terminal, bash, or write tools. Answer the user's question "
+                        "directly in plain text using only the provided context.]\n\n"
+                    )
+                    try:
+                        return await self._complete_once(
+                            request=request,
+                            binary=binary,
+                            effective_mode="plan",
+                            prompt=f"{recovery_note}{prompt}",
+                            timeout_s=timeout_s,
+                            entry=entry,
+                            force_isolated_cwd=True,
+                        )
+                    except _DeniedActionEmptyResponseError as retry_exc:
+                        retry_label = ", ".join(retry_exc.denied_names) or tools_label
+                        raise LLMBadRequest(
+                            f"empty completion (headless CLI denied {retry_label})"
+                        ) from retry_exc
                 except (
                     LLMAuthError,
                     LLMQuotaExhausted,
@@ -763,8 +817,13 @@ class AntigravityCliProvider(ProviderClient):
         prompt: str,
         timeout_s: float,
         entry: _ActiveCliEntry,
+        force_isolated_cwd: bool = False,
     ) -> CompletionResponse:
-        use_repo_cwd = request.cwd is not None and request.cwd.is_dir()
+        use_repo_cwd = (
+            not force_isolated_cwd
+            and request.cwd is not None
+            and request.cwd.is_dir()
+        )
 
         with tempfile.TemporaryDirectory(
             prefix="gladron_agy_llm_",
@@ -785,12 +844,23 @@ class AntigravityCliProvider(ProviderClient):
                     "--print-timeout",
                     f"{max(1, int(timeout_s))}s",
                 ]
-            else:
+            elif request.json_schema is not None:
                 argv = [
                     binary,
                     "--output-format",
                     "json",
                     "--disable-slash-commands",
+                    "--mode",
+                    "plan",
+                    "--print-timeout",
+                    f"{max(1, int(timeout_s))}s",
+                ]
+            else:
+                # Interactive Ask / Plan mode: omit --disable-slash-commands so --mode plan takes effect!
+                argv = [
+                    binary,
+                    "--output-format",
+                    "json",
                     "--mode",
                     "plan",
                     "--print-timeout",
@@ -871,6 +941,16 @@ class AntigravityCliProvider(ProviderClient):
                 text_out = raw_resp.strip()
 
         if not text_out.strip():
+            denied_raw = payload.get("denied_actions")
+            denied_names: list[str] = []
+            if isinstance(denied_raw, list):
+                for item in denied_raw:
+                    if isinstance(item, Mapping):
+                        name = str(item.get("display_name") or item.get("action") or "").strip()
+                        if name:
+                            denied_names.append(name)
+            if denied_names or "auto-denied" in res.stderr.lower():
+                raise _DeniedActionEmptyResponseError(denied_names or ["command"])
             raise LLMBadRequest("empty completion")
 
         usage_raw = payload.get("usage")
@@ -885,7 +965,8 @@ class AntigravityCliProvider(ProviderClient):
             if tokens_out == 0 and thinking_tokens > 0:
                 tokens_out = thinking_tokens
             tokens_cache_read = (
-                _to_int(usage_raw.get("cache_read_input_tokens"))
+                _to_int(usage_raw.get("cache_read_tokens"))
+                or _to_int(usage_raw.get("cache_read_input_tokens"))
                 or _to_int(usage_raw.get("cached_tokens"))
                 or _to_int(usage_raw.get("tokens_cache_read"))
             )

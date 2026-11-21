@@ -191,6 +191,9 @@ class AnalysisStatusResponse(FrozenModel):
     repomap_tokens: int = 0
     codemap_nodes: int = 0
     codemap_edges: int = 0
+    deepening_in_background: bool = False
+    retrieval_indexed_files: int = 0
+    co_change_edges: int = 0
 
 
 class PrepareProjectRequest(FrozenModel):
@@ -212,6 +215,9 @@ class PrepareProjectStatusResponse(FrozenModel):
     repomap_tokens: int = 0
     codemap_nodes: int = 0
     codemap_edges: int = 0
+    deepening_in_background: bool = False
+    retrieval_indexed_files: int = 0
+    co_change_edges: int = 0
 
 
 _SNAPSHOT_COMMIT_SHA: Final[str] = "0" * 40

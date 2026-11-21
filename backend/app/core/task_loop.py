@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.codemap.context_packer import pack_task_context
 from app.codemap.freshness import MapManager, publish_worker_map
+from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.provider import CodeGraph
 from app.codemap.repomap import DEFAULT_GLOBAL_MAP_BUDGET, build_focus_repo_map, build_repo_map
 from app.codemap.symbol_tools import search_text
@@ -284,6 +285,8 @@ def _discover_targets_zero_token(
     repo_root: Path,
     prompt: str,
     graph: CodeGraph | None,
+    *,
+    brain: BrainStore | None = None,
 ) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
@@ -293,6 +296,20 @@ def _discover_targets_zero_token(
         if (repo_root / rel).is_file() and rel not in seen:
             seen.add(rel)
             found.append(rel)
+
+    # V7 Hybrid RRF Retriever (SQLite FTS5 + Git Co-Change + Seeded PPR, 0 LLM tokens)
+    if brain is not None:
+        try:
+            retriever = HybridRetriever(brain.root / RETRIEVAL_INDEX_DB, repo_root)
+            retriever.sync_delta()
+            for hit in retriever.retrieve(prompt, top_k=8, graph=graph):
+                if hit.path not in seen and (repo_root / hit.path).is_file():
+                    seen.add(hit.path)
+                    found.append(hit.path)
+                if len(found) >= 8:
+                    break
+        except Exception as exc:
+            logger.debug("Hybrid RRF retrieval fallback to lexical search: %s", exc)
 
     for term in _extract_terms(prompt):
         hits = search_text(repo_root, term, max_hits=15)
@@ -388,7 +405,7 @@ def compile_surgical_task_prompt(
     if zone_a_text:
         assert_no_volatile_tokens(zone_a_text)
 
-    target_files = _discover_targets_zero_token(repo_root, user_prompt, graph)
+    target_files = _discover_targets_zero_token(repo_root, user_prompt, graph, brain=brain)
     tail_parts: list[str] = [f"### Task\n{user_prompt.strip()}"]
     if target_files:
         tail_parts.append("### Target Files\n" + "\n".join(f"- `{f}`" for f in target_files))

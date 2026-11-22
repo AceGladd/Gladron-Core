@@ -465,6 +465,33 @@ def build_repo_map(
     )
 
 
+def _compact_topology_line(
+    rel: str,
+    source: str,
+    parsers_map: Mapping[str, tree_sitter.Parser],
+) -> str:
+    """Render a 1-line ~12-token topology summary (`path: sym1, sym2, sym3, sym4`)."""
+    raw_skel = _render_file_skeleton(rel, source, parsers_map)
+    names: list[str] = []
+    for line in raw_skel.splitlines()[1:]:
+        cleaned = line.strip()
+        if not cleaned or cleaned.startswith(("#", "//", "/*", "*")):
+            continue
+        m = re.search(
+            r"\b(?:def|async\s+def|class|function|interface|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)",
+            cleaned,
+        )
+        if m is not None:
+            sym = m.group(1)
+            if sym not in names and not sym.startswith("_"):
+                names.append(sym)
+        if len(names) >= 4:
+            break
+    if names:
+        return f"- `{rel}`: {', '.join(names)}"
+    return f"- `{rel}`"
+
+
 def build_topology_repo_map(
     repo_root: Path,
     *,
@@ -472,12 +499,54 @@ def build_topology_repo_map(
     token_budget: int = DEFAULT_TOPOLOGY_MAP_BUDGET,
     commit_sha: str | None = None,
 ) -> RepoMapResult:
-    """Build a compact <=600-token package topology & entry-point map for slim Zone A."""
-    return build_repo_map(
-        repo_root,
-        graph=graph,
-        token_budget=min(max(200, token_budget), DEFAULT_TOPOLOGY_MAP_BUDGET),
+    """Build a compact <=600-token multi-file topology map (40-55 key files, 1 line each)."""
+    resolved_root = repo_root.resolve()
+    budget = min(max(200, token_budget), DEFAULT_TOPOLOGY_MAP_BUDGET)
+    files = _discover_source_files(resolved_root)
+    if not files:
+        return RepoMapResult(
+            text="",
+            tokens=0,
+            files_included=[],
+            total_repo_files=0,
+            map_sha256=sha256_hex(""),
+            commit_sha=commit_sha,
+            ranked_scores=[],
+        )
+
+    sources: dict[str, str] = {}
+    for rel in files:
+        try:
+            sources[rel] = (resolved_root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            sources[rel] = ""
+
+    edges, _ = _build_reference_graph(resolved_root, files, sources, graph)
+    scores = compute_pagerank(files, edges, personalization=None)
+    ranked_files = sorted(files, key=lambda f: (-scores.get(f, 0.0), f))
+    parsers_map = load_parsers()
+
+    lines: list[str] = ["# Repository Topology (Top Modules)"]
+    included: list[str] = []
+    used = estimate_tokens(lines[0])
+    for rel in ranked_files:
+        line = _compact_topology_line(rel, sources.get(rel, ""), parsers_map)
+        line_tok = estimate_tokens(line) + 1
+        if used + line_tok > budget:
+            break
+        lines.append(line)
+        included.append(rel)
+        used += line_tok
+
+    packed_text = "\n".join(lines)
+    return RepoMapResult(
+        text=packed_text,
+        tokens=estimate_tokens(packed_text),
+        files_included=included,
+        total_repo_files=len(files),
+        map_sha256=sha256_hex(packed_text),
         commit_sha=commit_sha,
+        ranked_scores=[(f, scores.get(f, 0.0)) for f in ranked_files],
     )
 
 
@@ -491,13 +560,53 @@ def build_focus_repo_map(
     token_budget: int = DEFAULT_FOCUS_MAP_BUDGET,
     parsers: Mapping[str, tree_sitter.Parser] | None = None,
 ) -> RepoMapResult:
-    """Build a compact Zone C task-focused neighborhood RepoMap without mutating Zone A."""
-    return build_repo_map(
-        repo_root,
-        graph=graph,
+    """Build a compact Zone C task-focused neighborhood RepoMap with focus_files guaranteed first."""
+    resolved_root = repo_root.resolve()
+    files = _discover_source_files(resolved_root)
+    norm_focus = [
+        f.replace("\\", "/").lstrip("./")
+        for f in focus_files
+        if f.replace("\\", "/").lstrip("./") in set(files)
+    ]
+    if not norm_focus:
+        return build_repo_map(
+            repo_root,
+            graph=graph,
+            commit_sha=commit_sha,
+            token_budget=token_budget,
+            focus_files=focus_files,
+            focus_symbols=focus_symbols,
+            parsers=parsers,
+        )
+
+    parsers_map = parsers if parsers is not None else load_parsers()
+    per_file_chars = max(320, min(720, (token_budget * 4) // max(1, len(norm_focus))))
+    blocks: list[str] = []
+    included: list[str] = []
+    used = 0
+    for rel in norm_focus[:8]:
+        try:
+            src = (resolved_root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        skel = _render_file_skeleton(rel, src, parsers_map)
+        if not skel:
+            continue
+        trimmed = skel[:per_file_chars].rstrip()
+        tok = estimate_tokens(trimmed)
+        if used + tok > token_budget and blocks:
+            break
+        blocks.append(trimmed)
+        included.append(rel)
+        used += tok
+
+    packed_text = "\n\n".join(blocks)
+    return RepoMapResult(
+        text=packed_text,
+        tokens=estimate_tokens(packed_text),
+        files_included=included,
+        total_repo_files=len(files),
+        map_sha256=sha256_hex(packed_text),
         commit_sha=commit_sha,
-        token_budget=token_budget,
-        focus_files=focus_files,
-        focus_symbols=focus_symbols,
-        parsers=parsers,
+        ranked_scores=[(f, 1.0) for f in included],
     )

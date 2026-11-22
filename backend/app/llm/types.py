@@ -81,6 +81,7 @@ class CompletionRequest(FrozenModel):
     execution_mode: Literal["plan", "accept-edits"] = "plan"
     cache_key: str | None = None
     gemini_cached_content: str | None = None
+    conversation_id: str | None = None
 
 
 class Usage(FrozenModel):

@@ -242,7 +242,31 @@ def pack_task_context(
             key = (norm_rel, "<file>")
             if key not in seen_keys:
                 seen_keys.add(key)
-                content = f"# Target file: {norm_rel}\n{source.strip()}"
+                per_file_cap = max(250, min(600, token_budget // max(1, len(targets))))
+                raw_content = f"# Target file: {norm_rel}\n{source.strip()}"
+                if estimate_tokens(raw_content) > per_file_cap:
+                    if is_py:
+                        skel = skeletonize_python(source).strip()
+                    elif norm_rel.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")):
+                        lang = "typescript" if norm_rel.endswith((".ts", ".tsx")) else "javascript"
+                        skel = skeletonize_ts(source, parsers_map, language=lang).strip()
+                    else:
+                        skel = ""
+                    if skel:
+                        char_cap = per_file_cap * 4
+                        trimmed_skel = skel[:char_cap].rstrip()
+                        if len(skel) > char_cap:
+                            trimmed_skel += "\n# ... (use read_file or gladron_slice for full body)"
+                        content = f"# Target file skeleton: {norm_rel}\n{trimmed_skel}"
+                    else:
+                        char_cap = per_file_cap * 4
+                        content = (
+                            f"# Target file excerpt: {norm_rel}\n"
+                            f"{source.strip()[:char_cap].rstrip()}\n"
+                            "# ... (use read_file or gladron_slice for full body)"
+                        )
+                else:
+                    content = raw_content
                 priority_slices.append(
                     (
                         0,
@@ -384,8 +408,8 @@ def pack_task_context(
     truncated = 0
 
     for prio, slc, dep_label in priority_slices:
-        # Always include priority 0 targets; gate optional expansions by token_budget
-        if prio > 0 and used + slc.tokens > token_budget:
+        # Enforce token_budget strictly (always allow first priority-0 slice even if tiny budget)
+        if used + slc.tokens > token_budget and (prio > 0 or len(included) > 0):
             truncated += 1
             continue
         included.append(slc)

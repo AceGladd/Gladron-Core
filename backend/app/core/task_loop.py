@@ -483,11 +483,16 @@ async def _snapshot_dirty_files(repo_root: Path) -> dict[str, tuple[int, int]]:
     return snap
 
 
-async def _git_diff_text(repo_root: Path) -> str:
+async def _git_diff_text(repo_root: Path, paths: Sequence[str] | None = None) -> str:
     if not (repo_root / ".git").exists():
         return ""
+    argv = ["git", "diff", "HEAD"]
+    if paths:
+        clean_paths = [p.replace("\\", "/") for p in paths if p.strip()]
+        if clean_paths:
+            argv.extend(["--", *clean_paths])
     res = await safe_run_async(
-        ["git", "diff", "HEAD"],
+        argv,
         cwd=repo_root,
         timeout_s=25.0,
         env_allowlist=_GIT_ENV_ALLOWLIST,
@@ -1042,7 +1047,7 @@ class AutonomousTaskLoop:
             last_changed = sorted(
                 path for path, sig in post_snap.items() if pre_snap.get(path) != sig
             )
-            last_diff = await _git_diff_text(repo_root)
+            last_diff = await _git_diff_text(repo_root, paths=last_changed) if last_changed else ""
 
             if not last_changed:
                 # Worker answered without editing files — treat as completed Q&A/reply
@@ -1108,7 +1113,7 @@ class AutonomousTaskLoop:
             if not ok and not anti_hit and fail_gate.startswith("stage_1_lint"):
                 tier0 = await run_tier0_autofix(repo_root, last_changed, suites)
                 if tier0.applied:
-                    last_diff = await _git_diff_text(repo_root)
+                    last_diff = await _git_diff_text(repo_root, paths=last_changed)
                     ok, gate_results, fail_gate, fail_slice, r2, s2, anti_hit = (
                         await verify_workspace_changes(
                             repo_root=repo_root,
@@ -1136,6 +1141,7 @@ class AutonomousTaskLoop:
                         available_models=[
                             ReviewCandidateModel(provider=last_provider, model=last_model)
                         ],
+                        require_grounded_citations=True,
                     )
                     if not verdict.skipped:
                         last_gates.append(

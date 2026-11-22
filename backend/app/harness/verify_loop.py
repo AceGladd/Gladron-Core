@@ -218,8 +218,54 @@ def _check_python_stubs_fast(rel_path: str, content: str) -> list[str]:
     return violations
 
 
+_BINARY_SUFFIXES: Final[frozenset[str]] = frozenset(
+    {
+        ".exe",
+        ".dll",
+        ".pyd",
+        ".so",
+        ".dylib",
+        ".ico",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".pdf",
+        ".zip",
+        ".gz",
+        ".tar",
+        ".7z",
+        ".ttf",
+        ".otf",
+        ".woff",
+        ".woff2",
+        ".db",
+        ".sqlite",
+        ".sqlite3",
+        ".pyc",
+        ".pyo",
+        ".class",
+        ".bin",
+        ".wasm",
+    }
+)
+
+
+def _is_binary_file(path: Path) -> bool:
+    if path.suffix.lower() in _BINARY_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as fh:
+            chunk = fh.read(4096)
+        return b"\x00" in chunk
+    except OSError:
+        return False
+
+
 def run_builtin_stage0(repo_root: Path, changed_files: Sequence[str]) -> StageOutcome:
-    """Millisecond Stage 0: syntax validation + stub check across changed files."""
+    """Millisecond Stage 0: syntax validation + stub check across changed text files."""
     resolved_root = repo_root.resolve()
     errors: list[str] = []
     for rel in sorted(set(changed_files)):
@@ -228,10 +274,12 @@ def run_builtin_stage0(repo_root: Path, changed_files: Sequence[str]) -> StageOu
         except GladronError as exc:
             errors.append(f"{rel}:1: error: {exc.message} [PATH_ERROR]")
             continue
-        if not target.is_file():
+        if not target.is_file() or _is_binary_file(target):
             continue
         try:
             content = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
         except OSError as exc:
             errors.append(f"{rel}:1: error: Failed to read file: {exc} [IO_ERROR]")
             continue

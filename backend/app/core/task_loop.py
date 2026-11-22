@@ -469,6 +469,20 @@ async def _git_dirty_files(repo_root: Path) -> set[str]:
     return files
 
 
+async def _snapshot_dirty_files(repo_root: Path) -> dict[str, tuple[int, int]]:
+    """Snapshot `(mtime_ns, size_bytes)` for every dirty/untracked file in the repo."""
+    dirty = await _git_dirty_files(repo_root)
+    snap: dict[str, tuple[int, int]] = {}
+    for rel in dirty:
+        fp = repo_root / rel
+        try:
+            st = fp.stat()
+            snap[rel] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            snap[rel] = (0, -1)
+    return snap
+
+
 async def _git_diff_text(repo_root: Path) -> str:
     if not (repo_root / ".git").exists():
         return ""
@@ -907,7 +921,7 @@ class AutonomousTaskLoop:
                 brain_updated=False,
             )
 
-        pre_dirty = await _git_dirty_files(repo_root)
+        pre_snap = await _snapshot_dirty_files(repo_root)
         tok_in = 0
         tok_out = 0
         tok_cache_r = 0
@@ -1024,8 +1038,10 @@ class AutonomousTaskLoop:
                 ),
             )
 
-            post_dirty = await _git_dirty_files(repo_root)
-            last_changed = sorted(post_dirty - pre_dirty) if post_dirty - pre_dirty else sorted(post_dirty)
+            post_snap = await _snapshot_dirty_files(repo_root)
+            last_changed = sorted(
+                path for path, sig in post_snap.items() if pre_snap.get(path) != sig
+            )
             last_diff = await _git_diff_text(repo_root)
 
             if not last_changed:

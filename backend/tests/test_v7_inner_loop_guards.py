@@ -88,3 +88,15 @@ def test_output_proxy_compresses_noisy_test_output_and_hardens_env(tmp_path: Pat
 def test_prevent_system_sleep_context_manager_executes_cleanly() -> None:
     with prevent_system_sleep() as active:
         assert isinstance(active, bool)
+
+
+def test_stage0_skips_binary_exe_without_unicode_decode_error(tmp_path: Path) -> None:
+    from app.harness.verify_loop import run_builtin_stage0
+
+    # Windows PE binary header (MZ\x90\x00) + valid Python file
+    (tmp_path / "GladronCore.exe").write_bytes(b"MZ\x90\x00\x03\x00\x00\x00")
+    (tmp_path / "weird.dat").write_bytes(b"\xff\xfe\x90\x81")
+    (tmp_path / "ok.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+
+    outcome = run_builtin_stage0(tmp_path, ["GladronCore.exe", "weird.dat", "ok.py"])
+    assert outcome.passed is True

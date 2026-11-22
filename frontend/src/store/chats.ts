@@ -235,10 +235,46 @@ export const useChatsStore = create<ChatsState>((set, get) => {
     activePollTimers.set(key, timer);
   };
 
+const VERIFICATION_STORAGE_KEY = "gladron.chat.verifications.v1";
+const MAX_PERSISTED_VERIFICATIONS = 60;
+
+function loadPersistedVerifications(): Record<string, TaskLoopSummary> {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(VERIFICATION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, TaskLoopSummary>;
+  } catch {
+    return {};
+  }
+}
+
+function savePersistedVerifications(map: Record<string, TaskLoopSummary>): void {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+  try {
+    const entries = Object.entries(map);
+    const trimmed =
+      entries.length > MAX_PERSISTED_VERIFICATIONS
+        ? Object.fromEntries(entries.slice(-MAX_PERSISTED_VERIFICATIONS))
+        : map;
+    window.localStorage.setItem(VERIFICATION_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
   return {
     byProject: {},
     taskStageByProject: {},
-    verificationByMessageId: {},
+    verificationByMessageId: loadPersistedVerifications(),
     setTaskStage: (pid: string, stage: TaskStageEvent | null) => {
       set((state) => ({
         taskStageByProject: {
@@ -423,16 +459,20 @@ export const useChatsStore = create<ChatsState>((set, get) => {
         if (response.verification && response.assistant_message) {
           const assistantId = response.assistant_message.id;
           const verif = response.verification;
-          set((state) => ({
-            verificationByMessageId: {
+          set((state) => {
+            const nextMap = {
               ...state.verificationByMessageId,
               [assistantId]: verif,
-            },
-            taskStageByProject: {
-              ...state.taskStageByProject,
-              [pid]: null,
-            },
-          }));
+            };
+            savePersistedVerifications(nextMap);
+            return {
+              verificationByMessageId: nextMap,
+              taskStageByProject: {
+                ...state.taskStageByProject,
+                [pid]: null,
+              },
+            };
+          });
         } else {
           set((state) => ({
             taskStageByProject: {

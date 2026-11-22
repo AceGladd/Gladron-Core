@@ -868,6 +868,8 @@ class AntigravityCliProvider(ProviderClient):
                 ]
             if request.model and request.model.strip():
                 argv.extend(["--model", request.model.strip()])
+            if request.conversation_id and request.conversation_id.strip():
+                argv.extend(["--conversation", request.conversation_id.strip()])
 
             if request.json_schema is not None:
                 schema_path = temp_dir / "schema.json"

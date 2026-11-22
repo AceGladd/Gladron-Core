@@ -379,6 +379,26 @@ function savePersistedVerifications(map: Record<string, TaskLoopSummary>): void 
         return { ...previous, sessions, messages, hasMore, activeId };
       });
 
+      const deletedMsgIds = new Set(
+        (bucket(pid).messages[chatId] ?? []).map((m) => m.id),
+      );
+      if (deletedMsgIds.size > 0) {
+        set((state) => {
+          const nextMap: Record<string, TaskLoopSummary> = {};
+          let changed = false;
+          for (const [mid, summary] of Object.entries(state.verificationByMessageId)) {
+            if (deletedMsgIds.has(mid)) {
+              changed = true;
+            } else {
+              nextMap[mid] = summary;
+            }
+          }
+          if (!changed) return {};
+          savePersistedVerifications(nextMap);
+          return { verificationByMessageId: nextMap };
+        });
+      }
+
       if (bucket(pid).sessions.length === 0) {
         await get().load(pid);
       }

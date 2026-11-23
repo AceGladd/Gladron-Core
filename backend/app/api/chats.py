@@ -25,11 +25,15 @@ from app.core.event_log import EventLog
 from app.core.flight_log import FlightRecorder
 from app.core.ids import to_iso_z
 from app.core.middleware import make_auth_dependency
+from app.core.preflight import PreflightBlockedError, run_preflight_check
 from app.core.redactor import get_redactor
 from app.core.task_loop import (
     AutonomousTaskLoop,
     GateCheckSummary,
+    PendingRetryTicket,
     TaskStageEvent,
+    load_retry_ticket,
+    save_retry_ticket,
 )
 from app.core.types import FrozenModel
 from app.db import models_core
@@ -57,7 +61,9 @@ from app.memory.context_builder import (
     HistoryTurn,
     compile_cache_stable_prompt,
     estimate_tokens,
+    mask_turn_observations,
 )
+from app.memory.global_rules import merge_global_and_project_rules, read_rules_file
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +74,10 @@ __all__ = [
     "CreateChatRequest",
     "DeleteChatResponse",
     "MessageView",
+    "PendingRetryTicket",
     "PostMessageRequest",
     "RenameChatRequest",
+    "RetryApprovalRequest",
     "active_chat_job_count",
     "build_chats_router",
     "cancel_chat_jobs",
@@ -250,6 +258,8 @@ def cancel_chat_jobs(project_id: str | None = None, chat_id: str | None = None) 
 def _format_halted_system_message(exc: BaseException) -> str:
     """Format an unrecoverable error into a deterministic diagnostic chat notice."""
     redactor = get_redactor()
+    if isinstance(exc, PreflightBlockedError):
+        return redactor.redact(exc.message).strip()
     if isinstance(exc, asyncio.CancelledError):
         return (
             "[AUTOMATION HALTED — ERROR_CODE: TASK_CANCELLED] "
@@ -297,6 +307,11 @@ class MessageView(FrozenModel):
     tokens_cache_write: int = 0
     cache_hit_ratio: float = 0.0
     cache_savings_usd: float = 0.0
+    active_tier: str | None = None
+    tiers_used: list[str] = Field(default_factory=list)
+    runner_kind: str | None = None
+    quota_5h_used_pct: float | None = None
+    quota_7d_used_pct: float | None = None
     created_at: str
 
 
@@ -317,6 +332,14 @@ class PostMessageRequest(FrozenModel):
     mode: Literal["agent", "ask"] = "agent"
 
 
+class RetryApprovalRequest(FrozenModel):
+    """Explicit human confirmation to retry a halted task once or abort permanently."""
+
+    ticket_id: str = Field(min_length=1, max_length=64)
+    decision: Literal["retry", "abort"]
+    additional_guidance: str | None = Field(default=None, max_length=2_000)
+
+
 class TaskVerificationSummary(FrozenModel):
     """Compact verification & token economy summary attached to verified chat turns."""
 
@@ -327,11 +350,21 @@ class TaskVerificationSummary(FrozenModel):
     unified_diff: str = ""
     gate_results: list[GateCheckSummary] = Field(default_factory=list)
     worker_tool: str = "antigravity_cli"
+    model_tier: Literal["primary", "small_fast"] = "primary"
+    active_tier: str = "tier2_coder"
+    tiers_used: list[str] = Field(default_factory=list)
+    runner_kind: str = "CLI"
+    gear_used: str = "gear2_cli"
+    tier0_autofix_saves: int = 0
+    need_context_count: int = 0
+    diff_coverage_pct: float | None = None
+    estimated_cost_usd: float = 0.0
     prompt_tokens_estimated: int = 0
     raw_log_tokens: int = 0
     sliced_log_tokens: int = 0
     brain_updated: bool = False
     halt_reason: str | None = None
+    retry_ticket: PendingRetryTicket | None = None
 
 
 class ChatExchangeResponse(FrozenModel):
@@ -356,6 +389,11 @@ class _MessageCacheMetrics(FrozenModel):
     tokens_cache_write: int = 0
     cache_hit_ratio: float = 0.0
     cache_savings_usd: float = 0.0
+    active_tier: str | None = None
+    tiers_used: list[str] = Field(default_factory=list)
+    runner_kind: str | None = None
+    quota_5h_used_pct: float | None = None
+    quota_7d_used_pct: float | None = None
 
 
 class _ChatCacheState(FrozenModel):
@@ -460,6 +498,11 @@ def _message_view(
         tokens_cache_write=metrics.tokens_cache_write,
         cache_hit_ratio=metrics.cache_hit_ratio,
         cache_savings_usd=metrics.cache_savings_usd,
+        active_tier=metrics.active_tier,
+        tiers_used=list(metrics.tiers_used),
+        runner_kind=metrics.runner_kind,
+        quota_5h_used_pct=metrics.quota_5h_used_pct,
+        quota_7d_used_pct=metrics.quota_7d_used_pct,
         created_at=to_iso_z(message.created_at),
     )
 
@@ -488,10 +531,13 @@ def _mode_preamble(repo_path: Path, mode: Literal["agent", "ask"]) -> str:
             f"You are Gladron's project agent running directly inside the repository at {repo_path}. "
             "You can inspect, search, edit, create, and delete files in this repository as requested "
             "and answer the user directly. Do not claim you cannot modify files. "
-            "Use the project context below when helpful."
+            "Strictly obey EVERY rule in Active Rules without skipping any (including output "
+            "language, format, and character limits). Use the project context below when helpful."
         )
     return (
         f"You are Gladron's project assistant running in read-only Ask mode inside {repo_path}. "
+        "Strictly obey EVERY rule in Active Rules without skipping any (including output "
+        "language, format, and character limits). "
         f"{_PREAMBLE}"
     )
 
@@ -833,6 +879,7 @@ def _build_context(
     *,
     mode: Literal["agent", "ask"] = "agent",
     live_codemap_summary: str | None = None,
+    global_rules_path: Path | None = None,
 ) -> str:
     """Compose a token-optimized context (<= 3,500 tokens) with map summary, rules & conventions."""
     sections: list[str] = [_mode_preamble(repo_path, mode)]
@@ -841,10 +888,12 @@ def _build_context(
     except GladronError:
         internal_rules = ""
     repo_rules = _read_optional_text(repo_path / ANALYSIS_DIR / "Rules.md")
-    merged_rules = _merge_rules_markdown(internal_rules, repo_rules)
+    project_rules = _merge_rules_markdown(internal_rules, repo_rules)
+    global_rules = read_rules_file(global_rules_path)
+    merged_rules = merge_global_and_project_rules(global_rules, project_rules)
     compact_rules = _compact_rules(merged_rules, repo_path) if merged_rules else ""
     if compact_rules:
-        sections.append("## Project rules\n" + _cap_tokens(compact_rules, CONTEXT_SOURCE_TOKEN_CAP))
+        sections.append("## Active rules\n" + _cap_tokens(compact_rules, CONTEXT_SOURCE_TOKEN_CAP))
 
     analysis = _read_optional_text(repo_path / ANALYSIS_DIR / ANALYSIS_REL)
 
@@ -919,21 +968,12 @@ def _auto_title(content: str) -> str:
 
 
 def _compact_older_history_message(content: str) -> str:
-    """Compact an older conversation turn while keeping its core text and decisions."""
+    """Compact an older conversation turn with zero-token observation masking."""
     normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not normalized:
         return ""
 
-    def _collapse_code_block(match: re.Match[str]) -> str:
-        lang = match.group(1).strip().split()[0] if match.group(1).strip() else ""
-        body = match.group(2)
-        line_count = len(body.splitlines()) if body else 0
-        if line_count <= 4 and len(body) <= 200:
-            return match.group(0)
-        label = f" ({lang})" if lang else ""
-        return f"[code block{label}: {line_count} lines omitted]"
-
-    compacted = _FENCED_CODE_BLOCK_RE.sub(_collapse_code_block, normalized)
+    compacted = mask_turn_observations(normalized)
 
     cleaned_lines: list[str] = []
     blank_run = 0
@@ -1026,6 +1066,8 @@ def build_chats_router(
     flight_recorder: FlightRecorder | None = None,
     task_loop: AutonomousTaskLoop | None = None,
     event_log: EventLog | None = None,
+    global_rules_path: Path | None = None,
+    quota_status_fn: Callable[[], tuple[float | None, float | None]] | None = None,
 ) -> APIRouter:
     """Build the authenticated project chat router."""
     brain_factory = brain_for
@@ -1211,6 +1253,9 @@ def build_chats_router(
             )
             user_view = _message_view(user_message)
             repo_path = Path(project.target_repo_path)
+            project_settings: dict[str, object] = (
+                dict(project.settings_json) if isinstance(project.settings_json, dict) else {}
+            )
             latest_map = session.scalars(
                 select(CodeMapState)
                 .where(CodeMapState.project_id == pid)
@@ -1226,6 +1271,7 @@ def build_chats_router(
             brain,
             mode=body.mode,
             live_codemap_summary=live_codemap_summary,
+            global_rules_path=global_rules_path,
         )
 
         chat_cache_state = await asyncio.to_thread(_load_chat_cache_state, brain, chat_id)
@@ -1279,12 +1325,58 @@ def build_chats_router(
             except Exception as exc:
                 logger.debug("Ignoring chat_task_stage emit error: %s", exc)
 
+        def _build_quota_snapshot() -> dict[str, object] | None:
+            if quota_status_fn is None:
+                return None
+            try:
+                q5, q7 = quota_status_fn()
+            except Exception:
+                return {"status": "unknown"}
+            windows: dict[str, dict[str, object]] = {}
+            exhausted = False
+            any_pos = False
+            if isinstance(q5, (int, float)):
+                windows["5h"] = {"used_pct": float(q5)}
+                if float(q5) >= 100.0:
+                    exhausted = True
+                if float(q5) > 0.0:
+                    any_pos = True
+            if isinstance(q7, (int, float)):
+                windows["7d"] = {"used_pct": float(q7)}
+                if float(q7) >= 100.0:
+                    exhausted = True
+                if float(q7) > 0.0:
+                    any_pos = True
+            if exhausted:
+                return {"status": "exhausted", "windows": windows}
+            if not any_pos:
+                return {"status": "unknown", "windows": windows}
+            return {"status": "ok", "windows": windows}
+
         async def _execute_chat_turn() -> ChatExchangeResponse:
             scope_token = set_cli_execution_scope(pid, chat_id)
             verification_summary: TaskVerificationSummary | None = None
             loop_compaction_performed = stable_prompt.compaction_performed
             loop_zone_a_sha = stable_prompt.zone_a_sha256
             try:
+                quota_snapshot = _build_quota_snapshot()
+                # Fail-Closed Zero-Token Pre-Flight Gate for BOTH agent and ask modes!
+                preflight = await asyncio.to_thread(
+                    run_preflight_check,
+                    repo_root=repo_path,
+                    project_id=pid,
+                    project_settings=project_settings,
+                    brain=brain,
+                    global_rules_path=global_rules_path,
+                    router=router,
+                    require_repo_writable=(body.mode == "agent"),
+                    quota_status=quota_snapshot,
+                    session_factory=session_factory,
+                    task_loop=task_loop if body.mode == "agent" else None,
+                )
+                if not preflight.ok:
+                    raise PreflightBlockedError(preflight)
+
                 if body.mode == "agent" and task_loop is not None:
                     loop_res = await task_loop.execute(
                         project_id=pid,
@@ -1294,6 +1386,8 @@ def build_chats_router(
                         compaction_state=prior_compaction,
                         compaction_policy=DEFAULT_CHAT_COMPACTION_POLICY,
                         on_stage=_emit_task_stage,
+                        chat_id=chat_id,
+                        quota_status=quota_snapshot,
                     )
                     verification_summary = TaskVerificationSummary(
                         status=loop_res.status,
@@ -1303,11 +1397,21 @@ def build_chats_router(
                         unified_diff=loop_res.unified_diff,
                         gate_results=loop_res.gate_results,
                         worker_tool=loop_res.worker_tool,
+                        model_tier=loop_res.model_tier,
+                        active_tier=loop_res.active_tier,
+                        tiers_used=list(loop_res.tiers_used),
+                        runner_kind=loop_res.runner_kind,
+                        gear_used=loop_res.gear_used,
+                        tier0_autofix_saves=loop_res.tier0_autofix_saves,
+                        need_context_count=loop_res.need_context_count,
+                        diff_coverage_pct=loop_res.diff_coverage_pct,
+                        estimated_cost_usd=loop_res.estimated_cost_usd,
                         prompt_tokens_estimated=loop_res.prompt_tokens_estimated,
                         raw_log_tokens=loop_res.raw_log_tokens,
                         sliced_log_tokens=loop_res.sliced_log_tokens,
                         brain_updated=loop_res.brain_updated,
                         halt_reason=loop_res.halt_reason,
+                        retry_ticket=loop_res.retry_ticket,
                     )
                     loop_compaction_performed = loop_res.compaction_performed
                     loop_zone_a_sha = loop_res.zone_a_sha256 or loop_zone_a_sha
@@ -1401,11 +1505,50 @@ def build_chats_router(
             finally:
                 reset_cli_execution_scope(scope_token)
 
+            q5h: float | None = None
+            q7d: float | None = None
+            if quota_status_fn is not None:
+                try:
+                    q5h, q7d = quota_status_fn()
+                except Exception as q_exc:
+                    logger.debug("Quota telemetry unavailable for chat footer: %s", q_exc)
+
+            prov_clean = (response.provider or "").strip()
+            default_runner = (
+                "CLI"
+                if (
+                    not prov_clean
+                    or prov_clean in ("antigravity_cli", "antigravity")
+                    or prov_clean.endswith("_cli")
+                )
+                else "Direct API"
+            )
+            eff_active_tier = (
+                verification_summary.active_tier
+                if verification_summary is not None
+                else ("tier4_fast" if body.mode == "ask" else "tier2_coder")
+            )
+            eff_tiers_used = (
+                list(verification_summary.tiers_used)
+                if verification_summary is not None and verification_summary.tiers_used
+                else [eff_active_tier]
+            )
+            eff_runner_kind = (
+                verification_summary.runner_kind
+                if verification_summary is not None
+                else default_runner
+            )
+
             msg_metrics = _MessageCacheMetrics(
                 tokens_cache_read=response.usage.tokens_cache_read,
                 tokens_cache_write=response.usage.tokens_cache_write,
                 cache_hit_ratio=response.usage.cache_hit_ratio,
                 cache_savings_usd=response.cache_savings_usd,
+                active_tier=eff_active_tier,
+                tiers_used=eff_tiers_used,
+                runner_kind=eff_runner_kind,
+                quota_5h_used_pct=q5h,
+                quota_7d_used_pct=q7d,
             )
 
             with session_scope(session_factory) as session:
@@ -1471,6 +1614,214 @@ def build_chats_router(
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             raise
+
+    @api_router.post("/{chat_id}/retry-approval", response_model=ChatExchangeResponse)
+    async def retry_approval(
+        pid: str,
+        chat_id: str,
+        body: RetryApprovalRequest,
+    ) -> ChatExchangeResponse:
+        with session_scope(session_factory) as session:
+            project = _require_project(session, pid)
+            _require_chat(session, pid, chat_id)
+            repo_path = Path(project.target_repo_path)
+            project_settings: dict[str, object] = (
+                dict(project.settings_json) if isinstance(project.settings_json, dict) else {}
+            )
+            prior_turns = _prior_history_turns(session, chat_id, exclude_message_id="")
+
+        brain = brain_factory(pid)
+        ticket = await asyncio.to_thread(load_retry_ticket, brain, body.ticket_id)
+        if ticket is None or ticket.project_id != pid or (ticket.chat_id and ticket.chat_id != chat_id):
+            raise NotFoundError(f"Retry ticket not found: {body.ticket_id}")
+        if ticket.status != "pending":
+            raise ValidationFailure(
+                f"Retry ticket '{body.ticket_id}' is already resolved ({ticket.status})."
+            )
+
+        action_label = (
+            "[Retry Approved — 1 attempt]"
+            if body.decision == "retry"
+            else "[Retry Aborted by User]"
+        )
+        if body.additional_guidance and body.additional_guidance.strip():
+            action_label = f"{action_label} {body.additional_guidance.strip()}"
+
+        with session_scope(session_factory) as session:
+            _require_chat(session, pid, chat_id)
+            user_message = ChatMessage(
+                session_id=chat_id,
+                project_id=pid,
+                role="user",
+                content=action_label,
+            )
+            session.add(user_message)
+            session.flush()
+            user_view = _message_view(user_message)
+
+        if body.decision == "abort":
+            aborted = ticket.model_copy(update={"status": "aborted"})
+            await asyncio.to_thread(save_retry_ticket, brain, aborted)
+            return _store_system_reply(
+                pid,
+                chat_id,
+                user_view,
+                "Execution aborted by user. No additional tokens spent.",
+            )
+
+        # decision == "retry": fail-closed pre-flight check BEFORE spending any tokens
+        preflight = await asyncio.to_thread(
+            run_preflight_check,
+            repo_root=repo_path,
+            project_id=pid,
+            project_settings=project_settings,
+            brain=brain,
+            global_rules_path=global_rules_path,
+            router=router,
+            require_repo_writable=True,
+            session_factory=session_factory,
+            task_loop=task_loop,
+        )
+        if not preflight.ok:
+            pf_exc = PreflightBlockedError(preflight)
+            if isinstance(flight_recorder, FlightRecorder):
+                flight_recorder.record_error_event(
+                    source="backend",
+                    level="ERROR",
+                    category="chat.retry_approval",
+                    component="chats_router",
+                    message=pf_exc.message,
+                    error_code=pf_exc.code,
+                    detail=pf_exc.to_payload(),
+                )
+            return _store_system_reply(
+                pid,
+                chat_id,
+                user_view,
+                _format_halted_system_message(pf_exc),
+            )
+
+        if task_loop is None:
+            raise ConfigError("AutonomousTaskLoop is not configured for retry execution")
+
+        retried_ticket = ticket.model_copy(update={"status": "approved_retried"})
+        await asyncio.to_thread(save_retry_ticket, brain, retried_ticket)
+
+        chat_cache_state = await asyncio.to_thread(_load_chat_cache_state, brain, chat_id)
+        prior_compaction = CompactionState(
+            compacted_up_to_message_id=chat_cache_state.compacted_up_to_message_id,
+            compacted_summary=chat_cache_state.compacted_summary,
+        )
+
+        async def _emit_retry_stage(ev: TaskStageEvent) -> None:
+            if event_log is None:
+                return
+            try:
+                with session_scope(session_factory) as session:
+                    rec = event_log.append(
+                        session,
+                        project_id=pid,
+                        type="chat_task_stage",
+                        payload={
+                            "chat_id": chat_id,
+                            "stage": ev.stage,
+                            "attempt": ev.attempt,
+                            "max_attempts": ev.max_attempts,
+                            "message": ev.message,
+                            "detail": dict(ev.detail),
+                        },
+                    )
+                event_log.publish(rec)
+            except Exception as exc:
+                logger.debug("Ignoring retry chat_task_stage emit error: %s", exc)
+
+        scope_token = set_cli_execution_scope(pid, chat_id)
+        try:
+            loop_res = await task_loop.execute(
+                project_id=pid,
+                repo_root=repo_path,
+                user_prompt=ticket.user_prompt,
+                history=prior_turns,
+                compaction_state=prior_compaction,
+                compaction_policy=DEFAULT_CHAT_COMPACTION_POLICY,
+                on_stage=_emit_retry_stage,
+                chat_id=chat_id,
+                require_retry_approval=True,
+                allow_single_approved_retry=True,
+                prior_error_context=ticket.error_output,
+                additional_guidance=body.additional_guidance,
+            )
+        except (GladronError, asyncio.CancelledError) as exc:
+            return _store_system_reply(
+                pid,
+                chat_id,
+                user_view,
+                _format_halted_system_message(exc),
+            )
+        finally:
+            reset_cli_execution_scope(scope_token)
+
+        verification_summary = TaskVerificationSummary(
+            status=loop_res.status,
+            attempts=loop_res.attempts,
+            max_attempts=loop_res.max_attempts,
+            files_changed=loop_res.files_changed,
+            unified_diff=loop_res.unified_diff,
+            gate_results=loop_res.gate_results,
+            worker_tool=loop_res.worker_tool,
+            model_tier=loop_res.model_tier,
+            active_tier=loop_res.active_tier,
+            tiers_used=list(loop_res.tiers_used),
+            runner_kind=loop_res.runner_kind,
+            gear_used=loop_res.gear_used,
+            tier0_autofix_saves=loop_res.tier0_autofix_saves,
+            need_context_count=loop_res.need_context_count,
+            diff_coverage_pct=loop_res.diff_coverage_pct,
+            estimated_cost_usd=loop_res.estimated_cost_usd,
+            prompt_tokens_estimated=loop_res.prompt_tokens_estimated,
+            raw_log_tokens=loop_res.raw_log_tokens,
+            sliced_log_tokens=loop_res.sliced_log_tokens,
+            brain_updated=loop_res.brain_updated,
+            halt_reason=loop_res.halt_reason,
+            retry_ticket=loop_res.retry_ticket,
+        )
+        reply_text = loop_res.assistant_summary.strip()
+        if loop_res.halt_reason:
+            reply_text = (
+                f"{reply_text}\n\n---\n**Verification Halted ({loop_res.status})**: "
+                f"{loop_res.halt_reason}"
+            ).strip()
+
+        with session_scope(session_factory) as session:
+            chat = _require_chat(session, pid, chat_id)
+            assistant = ChatMessage(
+                session_id=chat_id,
+                project_id=pid,
+                role="assistant",
+                content=reply_text or f"Retry finished ({loop_res.status}).",
+                provider=loop_res.provider,
+                model=loop_res.worker_model,
+                used_fallback=loop_res.used_fallback,
+                tokens_in=loop_res.total_tokens_in,
+                tokens_out=loop_res.total_tokens_out,
+            )
+            session.add(assistant)
+            chat.provider = loop_res.provider
+            chat.model = loop_res.worker_model
+            session.flush()
+            assistant_view = _message_view(assistant)
+
+        return ChatExchangeResponse(
+            user_message=user_view,
+            assistant_message=assistant_view,
+            tokens_cache_read=loop_res.total_tokens_cache_read,
+            tokens_cache_write=loop_res.total_tokens_cache_write,
+            cache_hit_ratio=loop_res.cache_hit_ratio,
+            cache_savings_usd=loop_res.cache_savings_usd,
+            compaction_performed=loop_res.compaction_performed,
+            zone_a_sha256=loop_res.zone_a_sha256,
+            verification=verification_summary,
+        )
 
     def _store_system_reply(
         pid: str,

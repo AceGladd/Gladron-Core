@@ -492,6 +492,15 @@ export interface ChatMessage {
   used_fallback: boolean;
   tokens_in: number;
   tokens_out: number;
+  tokens_cache_read?: number | undefined;
+  tokens_cache_write?: number | undefined;
+  cache_hit_ratio?: number | undefined;
+  cache_savings_usd?: number | undefined;
+  active_tier?: string | null | undefined;
+  tiers_used?: string[] | undefined;
+  runner_kind?: string | null | undefined;
+  quota_5h_used_pct?: number | null | undefined;
+  quota_7d_used_pct?: number | null | undefined;
   created_at: string;
 }
 
@@ -1226,6 +1235,29 @@ export interface TaskStageEvent {
   detail?: Record<string, unknown>;
 }
 
+export interface PendingRetryTicketDTO {
+  ticket_id: string;
+  project_id: string;
+  chat_id: string;
+  user_prompt: string;
+  failed_stage: string;
+  error_code: string;
+  error_output: string;
+  files_changed: string[];
+  attempt_number: number;
+  tokens_in_so_far: number;
+  tokens_out_so_far: number;
+  suggested_action: string;
+  created_at: string;
+  status: "pending" | "approved_retried" | "aborted";
+}
+
+export interface RetryApprovalRequest {
+  ticket_id: string;
+  decision: "retry" | "abort";
+  additional_guidance?: string | null | undefined;
+}
+
 export interface TaskLoopSummary {
   status: string;
   attempts: number;
@@ -1234,6 +1266,9 @@ export interface TaskLoopSummary {
   unified_diff: string;
   gate_results: GateCheckSummary[];
   worker_tool: string;
+  active_tier?: TierKey | undefined;
+  tiers_used?: string[] | undefined;
+  runner_kind?: string | undefined;
   prompt_tokens_estimated: number;
   raw_log_tokens: number;
   sliced_log_tokens: number;
@@ -1244,6 +1279,48 @@ export interface TaskLoopSummary {
   need_context_count?: number | undefined;
   diff_coverage_pct?: number | null | undefined;
   flakes_quarantined?: number | undefined;
+  estimated_cost_usd?: number | undefined;
+  retry_ticket?: PendingRetryTicketDTO | null | undefined;
+}
+
+export type TierKey =
+  | "tier1_architect"
+  | "tier2_coder"
+  | "tier3_reviewer"
+  | "tier4_fast";
+
+export interface TierModelSlot {
+  provider: string;
+  model: string;
+  tool_id?: string | null | undefined;
+}
+
+export interface ModelTiersProfile {
+  tier1_architect: TierModelSlot;
+  tier2_coder: TierModelSlot;
+  tier3_reviewer: TierModelSlot;
+  tier4_fast: TierModelSlot;
+}
+
+export interface PartialModelTiers {
+  tier1_architect?: TierModelSlot | null | undefined;
+  tier2_coder?: TierModelSlot | null | undefined;
+  tier3_reviewer?: TierModelSlot | null | undefined;
+  tier4_fast?: TierModelSlot | null | undefined;
+}
+
+export interface ProjectModelTiersResponse {
+  project_id: string;
+  use_global_models: boolean;
+  overrides: PartialModelTiers;
+  effective: ModelTiersProfile;
+  global_profile: ModelTiersProfile;
+  inherited_tiers: TierKey[];
+}
+
+export interface PutProjectModelTiersRequest {
+  use_global_models: boolean;
+  tiers?: PartialModelTiers | null | undefined;
 }
 
 export interface ProjectEconomicsSummary {
@@ -1266,6 +1343,8 @@ export interface UnifiedModelProfile {
   primary_model: string;
   fast_provider: string;
   fast_model: string;
+  small_task_provider?: string;
+  small_task_model?: string;
   reviewer_provider: string;
   reviewer_model: string;
   execution_mode: ExecutionMode;
@@ -1277,6 +1356,8 @@ export interface UpdateUnifiedProfileRequest {
   tool_id?: string | null;
   provider?: string;
   model: string;
+  small_task_provider?: string | null;
+  small_task_model?: string | null;
   execution_mode?: ExecutionMode | null;
   preserve_custom_overrides?: boolean;
 }
@@ -1315,4 +1396,142 @@ export interface AutoBuildStatus {
   token_totals: Record<string, number>;
   active_wave_modules?: string[] | undefined;
   parked_modules?: string[] | undefined;
+}
+
+// ============================================================================
+// V7 Global/Project Rules Hub, Zero-to-Done Project Builder & Radar Auto-Verify
+// ============================================================================
+
+export interface RulesOverviewResponse {
+  global_path: string;
+  project_id: string | null;
+  global_markdown: string;
+  project_markdown: string;
+  merged_markdown: string;
+}
+
+export interface FormatAndSaveRuleRequest {
+  target: string;
+  raw_text: string;
+  category?: string | null | undefined;
+}
+
+export interface FormatAndSaveRuleResponse {
+  target: string;
+  formatted_rule: string;
+  added: boolean;
+  used_llm: boolean;
+  global_markdown: string;
+  project_markdown: string;
+  merged_markdown: string;
+}
+
+export type BuilderPromptStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "PASSED"
+  | "PAUSED_APPROVAL"
+  | "PAUSED_QUOTA"
+  | "FAILED";
+
+export type BuilderPacingMode = "pause_each" | "auto_quota_guard";
+
+export interface BuilderPromptItem {
+  index: number;
+  title: string;
+  content: string;
+  source_file: string | null;
+  status: BuilderPromptStatus;
+  attempts: number;
+  worker_tool: string | null;
+  provider: string | null;
+  model: string | null;
+  used_fallback: boolean;
+  files_changed: string[];
+  gate_results: GateCheckSummary[];
+  summary: string | null;
+  error: string | null;
+  completed_at: string | null;
+}
+
+export interface QuotaGuardStatus {
+  five_hour_remaining_pct: number;
+  weekly_remaining_pct: number;
+  five_hour_used: number;
+  five_hour_limit: number;
+  weekly_used: number;
+  weekly_limit: number;
+  five_hour_threshold_pct: number;
+  weekly_threshold_pct: number;
+  rate_limit_detected: boolean;
+  should_pause: boolean;
+  pause_reason: string | null;
+  live_cli_telemetry: Record<string, unknown>;
+}
+
+export interface BuilderSessionState {
+  session_id: string;
+  step: number;
+  project_id: string | null;
+  project_name: string;
+  description: string;
+  folder_path: string;
+  rules_confirmed: boolean;
+  pacing_mode: BuilderPacingMode;
+  status:
+    | "idle"
+    | "ready"
+    | "running"
+    | "paused_approval"
+    | "paused_quota"
+    | "failed"
+    | "completed";
+  active_prompt_index: number | null;
+  last_completed_index: number;
+  prompts: BuilderPromptItem[];
+  inspection: Record<string, unknown> | null;
+  deep_analysis: Record<string, unknown> | null;
+  quota: QuotaGuardStatus;
+  active_provider: string | null;
+  active_model: string | null;
+  active_tool_id: string | null;
+  pause_message: string | null;
+  updated_at: string;
+}
+
+export interface BuilderHandoffResponse {
+  handoff_complete: boolean;
+  project_id: string;
+  chat_id: string;
+  builder_state: BuilderSessionState;
+}
+
+export interface ApplyAllProposalsRequest {
+  project_id?: string | null | undefined;
+  max_fix_attempts?: number | undefined;
+}
+
+export interface AppliedPackageOutcome {
+  proposal_id: string;
+  component_id: string;
+  from_version: string | null;
+  to_version: string;
+  status: "applied" | "skipped_vulnerable" | "rolled_back";
+  reason: string | null;
+}
+
+export interface ApplyAllProposalsResponse {
+  status:
+    | "up_to_date"
+    | "verified_zero_token"
+    | "verified_self_healed"
+    | "rolled_back"
+    | "no_eligible_updates";
+  applied: AppliedPackageOutcome[];
+  skipped: AppliedPackageOutcome[];
+  rolled_back: AppliedPackageOutcome[];
+  gates: GateCheckSummary[];
+  llm_tokens_used: number;
+  files_changed: string[];
+  summary: string;
 }

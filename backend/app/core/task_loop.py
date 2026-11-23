@@ -28,24 +28,41 @@ from app.core.deep_analyzer import (
     DiscoveredVerifySuite,
     discover_project_suites,
 )
-from app.core.dual_gear import select_execution_gear
+from app.core.dual_gear import ModelTier, select_execution_gear
 from app.core.errors import GladronError
 from app.core.ids import sha256_hex, to_iso_z
+from app.core.preflight import PreflightBlockedError, run_preflight_check
 from app.core.redactor import get_redactor
 from app.core.safe_exec import DEFAULT_ENV_ALLOWLIST, safe_run_async
 from app.core.task_economics import (
+    GearKind,
     TaskEconomicsRecord,
     ZoneAVariant,
     record_task_economics,
 )
 from app.core.tier0_autofix import run_tier0_autofix
 from app.core.types import FrozenModel
+from app.core.verify_hardening import (
+    BoundaryRule,
+    StagnationTracker,
+    check_architecture_boundaries,
+    check_diff_line_coverage,
+    detect_reward_hacking,
+    scrub_test_env,
+)
 from app.db import models_core
 from app.harness.diff_reviewer import CrossModelDiffReviewer, ReviewCandidateModel
 from app.harness.engine import ChangeRequest, HarnessEngine
 from app.harness.verify_loop import StageCommand, run_builtin_stage0
+from app.llm.model_sync import (
+    ModelTiersProfile,
+    TierKey,
+    global_model_tiers_path,
+    load_global_model_tiers,
+    resolve_project_model_tiers,
+)
 from app.llm.providers.antigravity_cli import DEFAULT_AGY_AGENT_TIMEOUT_S
-from app.llm.types import CompletionResponse, LLMMessage, Purpose
+from app.llm.types import CompletionResponse, LLMBadRequest, LLMMessage, Purpose
 from app.memory.brain_hygiene import LESSONS_FILE, prune_brain_files, record_verified_lesson
 from app.memory.brain_store import BrainStore
 from app.memory.context_builder import (
@@ -57,21 +74,77 @@ from app.memory.context_builder import (
     compile_zone_a,
     estimate_tokens,
 )
+from app.memory.global_rules import merge_global_and_project_rules, read_rules_file
 from app.memory.native_memory_sync import sync_native_cli_memory
 from app.pipeline.log_slicer import slice_verification_log
 from app.workers.base import TaskPackage, WorkerState, extract_cli_worker_from_settings
+from app.workers.output_proxy import compress_command_output
 from app.workers.registry import AdapterRegistry
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "RETRY_TICKETS_DIR",
     "AutonomousTaskLoop",
     "GateCheckSummary",
+    "PendingRetryTicket",
     "TaskLoopResult",
     "TaskStageEvent",
     "compile_surgical_task_prompt",
+    "enforce_diff_scope_allowlist",
+    "load_retry_ticket",
+    "parse_need_context_request",
+    "parse_scope_requests",
+    "save_retry_ticket",
     "verify_workspace_changes",
 ]
+
+RETRY_TICKETS_DIR: Final[str] = ".retry_tickets"
+_SAFE_TICKET_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_DIRECT_API_PRICING_PER_1M: Final[tuple[tuple[str, float, float], ...]] = (
+    ("opus", 15.0, 75.0),
+    ("sonnet", 3.0, 15.0),
+    ("haiku", 0.8, 4.0),
+    ("gpt-5", 2.5, 10.0),
+    ("gpt-4o-mini", 0.15, 0.6),
+    ("gpt-4o", 2.5, 10.0),
+    ("o3", 2.0, 8.0),
+    ("gemini-4", 1.25, 5.0),
+    ("gemini-3", 0.5, 2.0),
+    ("gemini-2", 0.3, 1.2),
+)
+
+
+def _estimate_cost_usd(
+    provider: str,
+    model: str,
+    tokens_in: int,
+    tokens_out: int,
+    tokens_cache_read: int,
+) -> tuple[float, str]:
+    """Return `(estimated_cost_usd, billing_mode)` for CLI subscription vs direct API."""
+    prov = (provider or "").strip().lower()
+    if (
+        not prov
+        or prov in ("antigravity_cli", "antigravity", "ollama", "lmstudio", "local")
+        or prov.endswith("_cli")
+    ):
+        return 0.0, "subscription_quota"
+
+    low_model = (model or "").strip().lower()
+    in_rate = 2.0
+    out_rate = 8.0
+    for key, r_in, r_out in _DIRECT_API_PRICING_PER_1M:
+        if key in low_model:
+            in_rate, out_rate = r_in, r_out
+            break
+    cache_rate = in_rate * 0.1
+    cost = (
+        (max(0, tokens_in) * in_rate)
+        + (max(0, tokens_out) * out_rate)
+        + (max(0, tokens_cache_read) * cache_rate)
+    ) / 1_000_000.0
+    return round(cost, 6), "direct_api"
 
 _IDENT_RE: Final[re.Pattern[str]] = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{3,}\b")
 _FILE_PATH_RE: Final[re.Pattern[str]] = re.compile(
@@ -126,9 +199,70 @@ _ANTI_EXPLORATION_DIRECTIVE: Final[str] = (
     "TARGETED EXECUTION DIRECTIVE: Exact target files, symbol signatures, architecture invariants, "
     "and rules are provided above. Do NOT scan unrelated folders or read the entire repository. "
     "Inspect only the listed files (plus direct imports if strictly needed), apply complete "
-    "production-ready changes with zero stubs/TODOs, never weaken or skip tests, never run "
-    "`git push`, and briefly summarize what you changed."
+    "production-ready changes with zero stubs/TODOs, run ONLY fast targeted tests for edited files "
+    "(do NOT run the full repository test suite inside the worker — external 0-token verification "
+    "gates handle broader checks), never weaken or skip tests, never run `git push`, and strictly "
+    "obey EVERY rule in ACTIVE_RULES without skipping any (including output language, format, and "
+    "character limits)."
 )
+_STAGE3_REVIEW_MAX_DIFF_TOKENS: Final[int] = 3_000
+_STAGE3_SENSITIVE_PATH_TOKENS: Final[tuple[str, ...]] = (
+    "auth",
+    "security",
+    "vault",
+    "middleware",
+    "router",
+    "winapi",
+    "safe_exec",
+    "preflight",
+    "policy",
+    "migrations",
+    "core/config",
+    "db/session",
+)
+
+
+def _should_run_stage3_diff_review(changed_files: Sequence[str], unified_diff: str) -> bool:
+    """Gate Stage-3 LLM diff review to security-sensitive/core paths within a strict token ceiling."""
+    if not unified_diff.strip() or not changed_files:
+        return False
+    if estimate_tokens(unified_diff) > _STAGE3_REVIEW_MAX_DIFF_TOKENS:
+        return False
+    non_trivial_paths: list[str] = []
+    for raw in changed_files:
+        norm = raw.replace("\\", "/").lower()
+        if (
+            norm.startswith("docs/")
+            or norm.endswith((".md", ".txt", ".json", ".css", ".svg"))
+            or "/tests/" in f"/{norm}"
+            or Path(norm).name.startswith("test_")
+            or ".test." in Path(norm).name
+        ):
+            continue
+        non_trivial_paths.append(norm)
+    if not non_trivial_paths:
+        return False
+    return any(
+        any(tok in path for tok in _STAGE3_SENSITIVE_PATH_TOKENS)
+        for path in non_trivial_paths
+    )
+
+
+def _is_expired_conversation_error(exc: Exception) -> bool:
+    """Return True when CLI rejected an expired or unknown --conversation session ID."""
+    if not isinstance(exc, LLMBadRequest):
+        return False
+    msg = str(exc).lower()
+    return any(
+        kw in msg
+        for kw in (
+            "conversation",
+            "session not found",
+            "unknown session",
+            "expired",
+            "invalid session",
+        )
+    )
 
 
 class TaskLoopRouter(Protocol):
@@ -144,6 +278,7 @@ class TaskLoopRouter(Protocol):
         timeout_s: float = 60.0,
         cwd: Path | None = None,
         execution_mode: Literal["plan", "accept-edits"] = "plan",
+        conversation_id: str | None = None,
         mode: str = "update",
         task_id: str | None = None,
     ) -> CompletionResponse: ...
@@ -232,6 +367,62 @@ class GateCheckSummary(FrozenModel):
     error_excerpt: str | None = None
 
 
+class PendingRetryTicket(FrozenModel):
+    """Persisted human-in-the-loop retry approval ticket (zero silent LLM auto-retries)."""
+
+    ticket_id: str
+    project_id: str
+    chat_id: str = ""
+    user_prompt: str
+    failed_stage: str
+    error_code: str
+    error_output: str = ""
+    files_changed: list[str] = Field(default_factory=list)
+    attempt_number: int = Field(default=1, ge=1)
+    tokens_in_so_far: int = Field(default=0, ge=0)
+    tokens_out_so_far: int = Field(default=0, ge=0)
+    suggested_action: str = ""
+    created_at: str = Field(default_factory=lambda: to_iso_z(datetime.now(UTC)))
+    status: Literal["pending", "approved_retried", "aborted"] = "pending"
+
+
+def _retry_ticket_path(brain: BrainStore, ticket_id: str) -> Path:
+    if not _SAFE_TICKET_ID_RE.fullmatch(ticket_id):
+        raise GladronError(f"Invalid retry ticket ID: {ticket_id!r}")
+    return brain.root / RETRY_TICKETS_DIR / f"{ticket_id}.json"
+
+
+def save_retry_ticket(brain: BrainStore, ticket: PendingRetryTicket) -> Path:
+    """Atomically persist a PendingRetryTicket under `<brain.root>/.retry_tickets/`."""
+    path = _retry_ticket_path(brain, ticket.ticket_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    redacted_ticket = ticket.model_copy(
+        update={"error_output": get_redactor().redact(ticket.error_output)[:4_000]}
+    )
+    tmp = path.parent / f"{path.name}.tmp.{uuid.uuid4().hex}"
+    tmp.write_text(
+        json.dumps(redacted_ticket.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    tmp.replace(path)
+    return path
+
+
+def load_retry_ticket(brain: BrainStore, ticket_id: str) -> PendingRetryTicket | None:
+    """Load a persisted PendingRetryTicket by ID, or return None if missing/invalid."""
+    if not _SAFE_TICKET_ID_RE.fullmatch(ticket_id):
+        return None
+    path = brain.root / RETRY_TICKETS_DIR / f"{ticket_id}.json"
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_text(encoding="utf-8")
+        return PendingRetryTicket.model_validate(json.loads(raw))
+    except Exception:
+        return None
+
+
 class TaskLoopResult(FrozenModel):
     """Final verified result and token economy metrics of one closed-loop chat task."""
 
@@ -241,6 +432,7 @@ class TaskLoopResult(FrozenModel):
         "halted_stagnation",
         "halted_no_changes",
         "halted_anti_cheat",
+        "halted_awaiting_retry_approval",
         "ask_answered",
     ]
     attempts: int = Field(ge=0)
@@ -250,8 +442,18 @@ class TaskLoopResult(FrozenModel):
     gate_results: list[GateCheckSummary] = Field(default_factory=list)
     worker_tool: str = "antigravity_cli"
     worker_model: str = "unknown"
+    model_tier: ModelTier = "primary"
+    active_tier: TierKey = "tier2_coder"
+    tiers_used: list[str] = Field(default_factory=list)
+    runner_kind: str = "CLI"
     provider: str = "antigravity_cli"
     used_fallback: bool = False
+    gear_used: str = "gear2_cli"
+    tier0_autofix_saves: int = Field(default=0, ge=0)
+    need_context_count: int = Field(default=0, ge=0)
+    diff_coverage_pct: float | None = None
+    estimated_cost_usd: float = Field(default=0.0, ge=0.0)
+    cost_billing_mode: str = "subscription_quota"
     prompt_tokens_estimated: int = Field(default=0, ge=0)
     total_tokens_in: int = Field(default=0, ge=0)
     total_tokens_out: int = Field(default=0, ge=0)
@@ -266,6 +468,7 @@ class TaskLoopResult(FrozenModel):
     next_compaction_state: CompactionState = Field(default_factory=CompactionState)
     assistant_summary: str = ""
     halt_reason: str | None = None
+    retry_ticket: PendingRetryTicket | None = None
     brain_updated: bool = False
 
 
@@ -370,6 +573,7 @@ def compile_surgical_task_prompt(
     graph: CodeGraph | None = None,
     suites: Sequence[DiscoveredVerifySuite] = (),
     zone_a_variant: ZoneAVariant = "minimal",
+    global_rules_path: Path | None = None,
 ) -> tuple[list[LLMMessage], str, bool, CompactionState, list[str], int]:
     """Compile a 3-zone cache-stable, surgical Worker Task Prompt."""
     zone_a_sections: dict[str, str] = {}
@@ -378,10 +582,13 @@ def compile_surgical_task_prompt(
             core_txt = brain.read_text("Core.md").strip()
             if core_txt:
                 zone_a_sections["INVARIANTS"] = core_txt
-        if brain.exists("Rules.md"):
-            rules_txt = brain.read_text("Rules.md").strip()
-            if rules_txt:
-                zone_a_sections["ACTIVE_RULES"] = rules_txt
+        global_rules_txt = read_rules_file(global_rules_path)
+        project_rules_txt = brain.read_text("Rules.md").strip() if brain.exists("Rules.md") else ""
+        repo_rules_txt = read_rules_file(repo_root / ".gladron_brain" / "Rules.md")
+        combined_project_rules = merge_global_and_project_rules(project_rules_txt, repo_rules_txt)
+        merged_rules_txt = merge_global_and_project_rules(global_rules_txt, combined_project_rules)
+        if merged_rules_txt:
+            zone_a_sections["ACTIVE_RULES"] = merged_rules_txt
         if zone_a_variant == "full":
             if brain.exists("CONVENTIONS.md"):
                 conv_txt = brain.read_text("CONVENTIONS.md").strip()
@@ -537,6 +744,8 @@ async def verify_workspace_changes(
     unified_diff: str,
     suites: Sequence[DiscoveredVerifySuite],
     protected_paths: Sequence[str] = (),
+    boundary_rules: Sequence[BoundaryRule] = (),
+    check_diff_coverage: bool = False,
 ) -> tuple[bool, list[GateCheckSummary], str, str, int, int, bool]:
     """Run independent Stage 0..3 verification over changed files and unified diff.
 
@@ -546,7 +755,7 @@ async def verify_workspace_changes(
     raw_tok = 0
     sliced_tok = 0
 
-    # Anti-cheat + secret scan on diff
+    # Anti-cheat + reward-hacking + secret scan on diff
     anti_reasons: list[str] = []
     for rel in changed_files:
         for prot in protected_paths:
@@ -560,11 +769,51 @@ async def verify_workspace_changes(
             anti_reasons.append("Test skip/xfail decorator introduced")
         if _SECRET_LINE_RE.search(unified_diff):
             anti_reasons.append("Potential secret/credential pattern detected in diff")
+        tamper_findings = detect_reward_hacking(unified_diff, changed_files)
+        for finding in tamper_findings:
+            reason = f"[{finding.code}] {finding.file}: {finding.detail}"
+            if reason not in anti_reasons:
+                anti_reasons.append(reason)
     if anti_reasons:
         msg = "; ".join(anti_reasons)
         summaries.append(GateCheckSummary(stage="anti_cheat", tool="policy", passed=False, error_excerpt=msg))
         return False, summaries, "anti_cheat", msg, estimate_tokens(msg), estimate_tokens(msg), True
     summaries.append(GateCheckSummary(stage="anti_cheat", tool="policy", passed=True))
+
+    # Architecture boundary rules (0-token AST import check)
+    if boundary_rules:
+        t_b = time.monotonic()
+        violations = await asyncio.to_thread(
+            check_architecture_boundaries,
+            repo_root,
+            changed_files,
+            boundary_rules,
+        )
+        b_ms = int((time.monotonic() - t_b) * 1000)
+        if violations:
+            b_msg = "; ".join(
+                f"[{v.rule_name}] {v.file} imports forbidden {v.imported}: {v.detail}"
+                for v in violations[:8]
+            )
+            summaries.append(
+                GateCheckSummary(
+                    stage="stage_1_boundaries",
+                    tool="boundary_check",
+                    passed=False,
+                    duration_ms=b_ms,
+                    error_excerpt=b_msg[:500],
+                )
+            )
+            b_tok = estimate_tokens(b_msg)
+            return False, summaries, "stage_1_boundaries", b_msg, b_tok, b_tok, False
+        summaries.append(
+            GateCheckSummary(
+                stage="stage_1_boundaries",
+                tool="boundary_check",
+                passed=True,
+                duration_ms=b_ms,
+            )
+        )
 
     # Stage 0: AST syntax and completeness check
     t0 = time.monotonic()
@@ -615,10 +864,22 @@ async def verify_workspace_changes(
                     flags = [a for a in argv[1:] if a.startswith("-") or a == "check"]
                     argv = [argv[0], *flags, *py_files]
                 t1 = time.monotonic()
-                res = await safe_run_async(argv, cwd=sub_cwd, timeout_s=90.0)
+                scrubbed_env = scrub_test_env({})
+                res = await safe_run_async(
+                    argv,
+                    cwd=sub_cwd,
+                    timeout_s=90.0,
+                    extra_env=scrubbed_env,
+                )
                 dur = int((time.monotonic() - t1) * 1000)
                 if res.returncode != 0:
-                    combined = "\n".join(p for p in (res.stdout, res.stderr) if p).strip()
+                    compressed = compress_command_output(
+                        argv,
+                        res.stdout,
+                        res.stderr,
+                        returncode=int(res.returncode or 1),
+                        max_tokens=900,
+                    )
                     hint: Literal["pytest", "mypy", "ruff", "tsc", "auto"] = (
                         "ruff"
                         if tool_name == "ruff"
@@ -628,8 +889,8 @@ async def verify_workspace_changes(
                             else ("tsc" if tool_name == "tsc" else "auto")
                         )
                     )
-                    sliced = slice_verification_log(combined, tool=hint, max_tokens=700)
-                    raw_tok += sliced.raw_tokens
+                    sliced = slice_verification_log(compressed.text, tool=hint, max_tokens=700)
+                    raw_tok += max(compressed.raw_tokens, sliced.raw_tokens)
                     sliced_tok += sliced.sliced_tokens
                     summaries.append(
                         GateCheckSummary(
@@ -674,16 +935,28 @@ async def verify_workspace_changes(
                 continue
 
             t2 = time.monotonic()
-            res = await safe_run_async(argv, cwd=sub_cwd, timeout_s=120.0)
+            scrubbed_test_env = scrub_test_env({})
+            res = await safe_run_async(
+                argv,
+                cwd=sub_cwd,
+                timeout_s=120.0,
+                extra_env=scrubbed_test_env,
+            )
             dur = int((time.monotonic() - t2) * 1000)
             if res.returncode != 0:
-                combined = "\n".join(p for p in (res.stdout, res.stderr) if p).strip()
+                compressed = compress_command_output(
+                    argv,
+                    res.stdout,
+                    res.stderr,
+                    returncode=int(res.returncode or 1),
+                    max_tokens=900,
+                )
                 sliced = slice_verification_log(
-                    combined,
+                    compressed.text,
                     tool="pytest" if tool_name == "pytest" else "auto",
                     max_tokens=700,
                 )
-                raw_tok += sliced.raw_tokens
+                raw_tok += max(compressed.raw_tokens, sliced.raw_tokens)
                 sliced_tok += sliced.sliced_tokens
                 summaries.append(
                     GateCheckSummary(
@@ -711,6 +984,34 @@ async def verify_workspace_changes(
                     duration_ms=dur,
                 )
             )
+            if check_diff_coverage and tool_name == "pytest" and unified_diff:
+                cov_t0 = time.monotonic()
+                cov_res = await asyncio.to_thread(
+                    check_diff_line_coverage,
+                    sub_cwd,
+                    unified_diff,
+                    [argv[0], "-q", *targeted],
+                )
+                cov_ms = int((time.monotonic() - cov_t0) * 1000)
+                summaries.append(
+                    GateCheckSummary(
+                        stage="stage_2_diff_coverage",
+                        tool="diff_coverage",
+                        passed=cov_res.passed,
+                        duration_ms=cov_ms,
+                        error_excerpt=None if cov_res.passed else cov_res.detail[:500],
+                    )
+                )
+                if not cov_res.passed:
+                    return (
+                        False,
+                        summaries,
+                        "stage_2_diff_coverage",
+                        cov_res.detail,
+                        raw_tok,
+                        sliced_tok,
+                        False,
+                    )
 
     return True, summaries, "", "", raw_tok, sliced_tok, False
 
@@ -731,6 +1032,8 @@ class AutonomousTaskLoop:
         harness_engine: HarnessEngine | None = None,
         protected_paths: Sequence[str] = (),
         max_attempts: int = 3,
+        global_rules_path: Path | None = None,
+        data_root: Path | None = None,
     ) -> None:
         self._router = router
         self._brain_for = brain_for
@@ -742,6 +1045,8 @@ class AutonomousTaskLoop:
         self._harness_engine = harness_engine
         self._protected_paths = tuple(protected_paths)
         self._max_attempts = max(1, min(max_attempts, 5))
+        self._global_rules_path = global_rules_path
+        self._data_root = data_root
 
     async def _emit(self, cb: StageEventCallback | None, event: TaskStageEvent) -> None:
         if cb is None:
@@ -750,16 +1055,31 @@ class AutonomousTaskLoop:
         if asyncio.iscoroutine(res):
             await res
 
-    def _project_worker_config(self, project_id: str) -> tuple[str | None, str | None, str]:
+    def _project_worker_config(
+        self, project_id: str
+    ) -> tuple[str | None, str | None, str, str | None, str | None, dict[str, object]]:
         with self._session_factory() as session:
             proj = session.get(models_core.Project, project_id)
-            s_json = proj.settings_json if proj and isinstance(proj.settings_json, dict) else {}
+            s_json: dict[str, object] = (
+                dict(proj.settings_json) if proj and isinstance(proj.settings_json, dict) else {}
+            )
         tool_id, model_id = extract_cli_worker_from_settings(s_json)
         llm_cfg = s_json.get("llm", {}) if isinstance(s_json, Mapping) else {}
         routes = llm_cfg.get("routes", {}) if isinstance(llm_cfg, Mapping) else {}
         chat_r = routes.get("chat", {}) if isinstance(routes, Mapping) else {}
         chat_prov = str(chat_r.get("provider", "")) if isinstance(chat_r, Mapping) else ""
-        return tool_id, model_id, chat_prov
+        pref = s_json.get("model_preference", {}) if isinstance(s_json, Mapping) else {}
+        small_model = (
+            str(pref.get("small_task_model") or "").strip() or None
+            if isinstance(pref, Mapping)
+            else None
+        )
+        small_prov = (
+            str(pref.get("small_task_provider") or "").strip() or None
+            if isinstance(pref, Mapping)
+            else None
+        )
+        return tool_id, model_id, chat_prov, small_prov, small_model, s_json
 
     async def _dispatch_external_cli(
         self,
@@ -773,6 +1093,12 @@ class AutonomousTaskLoop:
     ) -> str:
         if self._adapter_registry is None:
             raise GladronError("AdapterRegistry is not configured")
+        adapters_map = getattr(self._adapter_registry, "_adapters", {})
+        adapter = adapters_map.get(tool_id) if isinstance(adapters_map, Mapping) else None
+        if adapter is None:
+            raise GladronError(
+                f"Configured CLI worker '{tool_id}' is not registered (automatic fallback disabled)."
+            )
         task_id = uuid.uuid4().hex[:12]
         prompt_path = repo_root / ".gladron" / "tasks" / f"chat-{task_id}-att-{attempt}.md"
         handoff_path = repo_root / ".gladron" / "handoff" / f"chat-{task_id}.json"
@@ -792,7 +1118,8 @@ class AutonomousTaskLoop:
             tool_id=tool_id,
             model=model_id,
         )
-        adapter, handle = await self._adapter_registry.dispatch_with_fallback(pkg, max_infra_retries=1)
+        # Never silently fall back to another CLI adapter; execute only the selected worker.
+        handle = await adapter.dispatch(pkg)
         try:
             while True:
                 poll_res = await adapter.poll(handle)
@@ -815,11 +1142,66 @@ class AutonomousTaskLoop:
         compaction_state: CompactionState | None,
         compaction_policy: BatchCompactionPolicy,
         on_stage: StageEventCallback | None = None,
+        chat_id: str = "",
+        require_retry_approval: bool = True,
+        allow_single_approved_retry: bool = False,
+        prior_error_context: str | None = None,
+        additional_guidance: str | None = None,
+        allowed_scope: set[str] | None = None,
+        boundary_rules: Sequence[BoundaryRule] = (),
+        quota_status: Mapping[str, object] | None = None,
+        stagnation_tracker: StagnationTracker | None = None,
     ) -> TaskLoopResult:
-        """Execute a closed-loop surgical prompt -> dispatch -> verify -> auto-retry task."""
+        """Execute a closed-loop surgical prompt -> dispatch -> verify -> hard-stop/retry task."""
+        loop_t0 = time.monotonic()
         brain = self._brain_for(project_id)
-        brain.scaffold()
         task_id = f"chat_{uuid.uuid4().hex[:10]}"
+
+        (
+            tool_id,
+            cfg_model,
+            chat_provider,
+            _small_task_provider,
+            small_task_model,
+            project_settings,
+        ) = self._project_worker_config(project_id)
+        suites = await asyncio.to_thread(_load_verify_suites, brain, repo_root)
+
+        # Zero-Token Pre-Flight Circuit Breaker (fail-fast BEFORE any model call)
+        preflight = await asyncio.to_thread(
+            run_preflight_check,
+            repo_root=repo_root,
+            project_id=project_id,
+            project_settings=project_settings,
+            brain=brain,
+            global_rules_path=self._global_rules_path,
+            router=self._router,
+            suites=suites,
+            configured_provider=chat_provider or None,
+            configured_model=cfg_model,
+            configured_tool_id=tool_id,
+            require_repo_writable=True,
+            quota_status=quota_status,
+            session_factory=self._session_factory,
+            task_loop=self,
+        )
+        if not preflight.ok:
+            await self._emit(
+                on_stage,
+                TaskStageEvent(
+                    stage="halted",
+                    attempt=1,
+                    max_attempts=self._max_attempts,
+                    message=preflight.error_message or "[PRE-FLIGHT BLOCKED]",
+                    detail={
+                        "preflight_blocked": True,
+                        "failed_subsystems": [c.subsystem for c in preflight.failed_critical],
+                    },
+                ),
+            )
+            raise PreflightBlockedError(preflight)
+
+        brain.scaffold()
 
         await self._emit(
             on_stage,
@@ -831,7 +1213,6 @@ class AutonomousTaskLoop:
             ),
         )
         graph = await asyncio.to_thread(self._graph_for, project_id) if self._graph_for else None
-        suites = await asyncio.to_thread(_load_verify_suites, brain, repo_root)
 
         await self._emit(
             on_stage,
@@ -859,9 +1240,13 @@ class AutonomousTaskLoop:
             compaction_policy=compaction_policy,
             graph=graph,
             suites=suites,
+            global_rules_path=self._global_rules_path,
         )
+        zone_a_tokens = sum(
+            estimate_tokens(m.content) for m in base_messages if m.role == "system"
+        )
+        zone_c_tokens = estimate_tokens(base_messages[-1].content) if base_messages else 0
 
-        tool_id, cfg_model, chat_provider = self._project_worker_config(project_id)
         is_direct_api = bool(
             chat_provider
             and chat_provider != "antigravity_cli"
@@ -876,6 +1261,11 @@ class AutonomousTaskLoop:
                 for s in suites
                 for cmd in s.lint_cmds[:1]
             ]
+            harness_max_att = (
+                1
+                if (require_retry_approval or allow_single_approved_retry)
+                else self._max_attempts
+            )
             change = await self._harness_engine.execute_change(
                 ChangeRequest(
                     project_id=project_id,
@@ -888,14 +1278,79 @@ class AutonomousTaskLoop:
                     compaction_policy=compaction_policy,
                     target_files=target_files,
                     verify_commands=verify_cmds,
-                    max_attempts=self._max_attempts,
+                    max_attempts=harness_max_att,
                 ),
                 graph=graph,
             )
+            direct_cost, direct_billing = _estimate_cost_usd(
+                chat_provider,
+                cfg_model or "configured",
+                change.tokens.tokens_in,
+                change.tokens.tokens_out,
+                change.tokens.tokens_cache_read,
+            )
+            direct_ticket: PendingRetryTicket | None = None
+            direct_status: Literal[
+                "verified_passed",
+                "halted_max_attempts",
+                "halted_awaiting_retry_approval",
+            ] = "verified_passed"
+            if not change.accepted:
+                if require_retry_approval or allow_single_approved_retry:
+                    direct_status = "halted_awaiting_retry_approval"
+                    direct_ticket = PendingRetryTicket(
+                        ticket_id=f"rt_{uuid.uuid4().hex[:12]}",
+                        project_id=project_id,
+                        chat_id=chat_id,
+                        user_prompt=user_prompt,
+                        failed_stage="harness_verify_loop",
+                        error_code="VERIFICATION_FAILED",
+                        error_output=get_redactor().redact(
+                            change.halt_report or change.verification_summary
+                        )[:4_000],
+                        files_changed=list(change.files_touched),
+                        attempt_number=max(1, change.attempts),
+                        tokens_in_so_far=change.tokens.tokens_in,
+                        tokens_out_so_far=change.tokens.tokens_out,
+                        suggested_action="Review verification output and click Retry Once or Abort.",
+                    )
+                    await asyncio.to_thread(save_retry_ticket, brain, direct_ticket)
+                else:
+                    direct_status = "halted_max_attempts"
+
+            await asyncio.to_thread(
+                record_task_economics,
+                brain,
+                TaskEconomicsRecord(
+                    task_id=task_id,
+                    project_id=project_id,
+                    status=direct_status,
+                    worker_tool="direct_api_harness",
+                    provider=chat_provider,
+                    model=cfg_model or "configured",
+                    model_tier="primary",
+                    gear_used="gear1_direct",
+                    zone_a_variant="minimal",
+                    zone_a_tokens=zone_a_tokens,
+                    zone_c_tokens=zone_c_tokens,
+                    zone_a_sha256=change.zone_a_sha256 or zone_a_sha,
+                    attempts=change.attempts,
+                    tier0_autofix_saves=0,
+                    tokens_in=change.tokens.tokens_in,
+                    tokens_cache_read=change.tokens.tokens_cache_read,
+                    tokens_cache_write=change.tokens.tokens_cache_write,
+                    tokens_out=change.tokens.tokens_out,
+                    cache_hit_ratio=change.cache_hit_ratio,
+                    raw_log_tokens=change.raw_log_tokens,
+                    sliced_log_tokens=change.sliced_log_tokens,
+                    estimated_cost_usd=direct_cost,
+                    duration_ms=int((time.monotonic() - loop_t0) * 1000),
+                ),
+            )
             return TaskLoopResult(
-                status="verified_passed" if change.accepted else "halted_max_attempts",
+                status=direct_status,
                 attempts=change.attempts,
-                max_attempts=self._max_attempts,
+                max_attempts=harness_max_att,
                 files_changed=change.files_touched,
                 unified_diff=change.unified_diff[:32_000],
                 gate_results=[
@@ -908,7 +1363,12 @@ class AutonomousTaskLoop:
                 ],
                 worker_tool="direct_api_harness",
                 worker_model=cfg_model or "configured",
+                runner_kind="Direct API",
                 provider=chat_provider,
+                gear_used="gear1_direct",
+                tier0_autofix_saves=0,
+                estimated_cost_usd=direct_cost,
+                cost_billing_mode=direct_billing,
                 prompt_tokens_estimated=est_prompt_tokens,
                 total_tokens_in=change.tokens.tokens_in,
                 total_tokens_out=change.tokens.tokens_out,
@@ -923,6 +1383,7 @@ class AutonomousTaskLoop:
                 next_compaction_state=change.next_compaction_state,
                 assistant_summary=change.assistant_summary,
                 halt_reason=change.halt_report,
+                retry_ticket=direct_ticket,
                 brain_updated=False,
             )
 
@@ -936,6 +1397,10 @@ class AutonomousTaskLoop:
         sliced_log_tok = 0
         last_provider = chat_provider or "antigravity_cli"
         last_model = cfg_model or "unknown"
+        last_model_tier: ModelTier = "primary"
+        last_active_tier: TierKey = "tier2_coder"
+        last_runner_kind = "CLI"
+        tiers_used: list[str] = []
         used_fallback = False
         last_reply = ""
         last_diff = ""
@@ -944,7 +1409,26 @@ class AutonomousTaskLoop:
         last_fp = ""
         last_fail_gate = ""
         last_fail_slice = ""
+        active_conversation_id: str | None = None
+        last_fix_msg: LLMMessage | None = None
 
+        has_4tier_cfg = bool(
+            "use_global_models" in project_settings
+            or "model_tiers" in project_settings
+            or (self._data_root is not None and global_model_tiers_path(self._data_root).is_file())
+        )
+        effective_tiers: ModelTiersProfile | None = None
+        if has_4tier_cfg:
+            global_prof = load_global_model_tiers(self._data_root)
+            _ug, _ov, effective_tiers, _inh = resolve_project_model_tiers(
+                project_settings,
+                global_profile=global_prof,
+            )
+
+        has_small_task_model = bool(
+            (small_task_model and small_task_model.strip())
+            or effective_tiers is not None
+        )
         use_external_cli = bool(
             tool_id
             and tool_id not in ("antigravity", "agy_headless")
@@ -953,8 +1437,48 @@ class AutonomousTaskLoop:
         )
         effective_tool = tool_id if use_external_cli and tool_id else "antigravity_cli"
         current_messages = list(base_messages)
+        if prior_error_context or additional_guidance:
+            resumed_parts = ["### APPROVED SINGLE RETRY CONTEXT"]
+            if prior_error_context:
+                redacted_prior = get_redactor().redact(prior_error_context)[:3_000]
+                resumed_parts.append(f"Prior Error:\n```\n{redacted_prior}\n```")
+            if additional_guidance and additional_guidance.strip():
+                resumed_parts.append(f"User Guidance:\n{additional_guidance.strip()[:1_500]}")
+            resumed_parts.append("Fix ONLY the failure above without weakening tests or scope.")
+            current_messages.append(LLMMessage(role="user", content="\n\n".join(resumed_parts)))
 
-        for attempt in range(1, self._max_attempts + 1):
+        tier0_autofix_saves = 0
+        need_context_count = 0
+        stagnation = stagnation_tracker if stagnation_tracker is not None else StagnationTracker()
+        prior_err_fp = (
+            sha256_hex(prior_error_context.strip()[:400])[:16]
+            if prior_error_context and prior_error_context.strip()
+            else ""
+        )
+        effective_max_attempts = 1 if allow_single_approved_retry else self._max_attempts
+
+        def _runner_kind(prov: str, ext_cli: bool) -> str:
+            if ext_cli or prov in ("antigravity_cli", "antigravity") or prov.endswith("_cli"):
+                return "CLI"
+            return "Direct API"
+
+        def _effective_gear(runner_kind: str, tier0_saves: int) -> tuple[GearKind, str]:
+            if tier0_saves > 0:
+                return "tier0_autofix", "tier0"
+            if runner_kind == "Direct API":
+                return "gear1_direct", "gear1_direct"
+            return "gear2_cli", "gear2_cli"
+
+        def _tier_badge_name(tier: TierKey) -> str:
+            if tier == "tier1_architect":
+                return "T1 Architect"
+            if tier == "tier3_reviewer":
+                return "T3 Reviewer"
+            if tier == "tier4_fast":
+                return "T4 Fast-Fix"
+            return "T2 Coder"
+
+        for attempt in range(1, effective_max_attempts + 1):
             gear_decision = select_execution_gear(
                 prompt=user_prompt,
                 target_files=target_files,
@@ -962,7 +1486,36 @@ class AutonomousTaskLoop:
                 failed_gate=last_fail_gate or None,
                 has_direct_api=(self._harness_engine is not None and not use_external_cli),
                 user_forced_cli=use_external_cli,
+                has_small_task_model=has_small_task_model,
             )
+            last_model_tier = gear_decision.model_tier
+            last_active_tier = gear_decision.active_tier
+            if last_active_tier not in tiers_used:
+                tiers_used.append(last_active_tier)
+
+            if effective_tiers is not None:
+                slot = effective_tiers.slot_for(last_active_tier)
+                active_provider = slot.provider
+                selected_model_label = slot.model
+                if last_active_tier == "tier1_architect":
+                    selected_purpose: Purpose = "diagnose"
+                elif last_active_tier == "tier4_fast":
+                    selected_purpose = "preflight"
+                else:
+                    selected_purpose = "chat"
+            else:
+                active_provider = chat_provider or last_provider
+                selected_purpose = (
+                    "preflight" if gear_decision.model_tier == "small_fast" else "chat"
+                )
+                selected_model_label = (
+                    small_task_model
+                    if gear_decision.model_tier == "small_fast" and small_task_model
+                    else (cfg_model or last_model)
+                )
+
+            last_runner_kind = _runner_kind(active_provider, use_external_cli)
+            tier_label = _tier_badge_name(last_active_tier)
             await self._emit(
                 on_stage,
                 TaskStageEvent(
@@ -970,68 +1523,243 @@ class AutonomousTaskLoop:
                     attempt=attempt,
                     max_attempts=self._max_attempts,
                     message=(
-                        f"Dispatching surgical prompt ({est_prompt_tokens} tok, {len(target_files)} targets) "
-                        f"to {effective_tool}..."
+                        f"Dispatching [{tier_label}: {selected_model_label}] "
+                        f"({est_prompt_tokens} tok, {len(target_files)} targets) to {effective_tool}..."
                         if attempt == 1
                         else (
                             f"Auto-retrying Attempt {attempt}/{self._max_attempts} "
-                            "with sliced error feedback..."
+                            f"[{tier_label}: {selected_model_label}] with sliced error feedback..."
                         )
                     ),
                     detail={
                         "target_files": target_files,
                         "prompt_tokens": est_prompt_tokens,
                         "gear": gear_decision.gear,
+                        "model_tier": gear_decision.model_tier,
+                        "active_tier": last_active_tier,
+                        "active_provider": active_provider,
+                        "active_model": selected_model_label,
+                        "runner_kind": last_runner_kind,
+                        "selected_model": selected_model_label,
                         "reasoning_effort": gear_decision.reasoning_effort,
                         "max_turns": gear_decision.max_turns,
+                        "warm_session": bool(attempt > 1 and active_conversation_id),
                     },
                 ),
             )
 
-            if use_external_cli and tool_id is not None:
-                sys_msgs = [m.content for m in current_messages if m.role == "system"]
-                non_sys = [m for m in current_messages if m.role != "system"]
-                if sys_msgs:
-                    await asyncio.to_thread(
-                        sync_native_cli_memory,
-                        repo_root,
+            try:
+                if use_external_cli and tool_id is not None:
+                    sys_msgs = [m.content for m in current_messages if m.role == "system"]
+                    non_sys = [m for m in current_messages if m.role != "system"]
+                    if sys_msgs:
+                        await asyncio.to_thread(
+                            sync_native_cli_memory,
+                            repo_root,
+                            tool_id=tool_id,
+                            zone_a_text="\n\n".join(sys_msgs),
+                        )
+                        flat_prompt = "\n\n".join(f"[{m.role.upper()}]\n{m.content}" for m in non_sys)
+                    else:
+                        flat_prompt = "\n\n".join(
+                            f"[{m.role.upper()}]\n{m.content}" for m in current_messages
+                        )
+                    ext_model = (
+                        small_task_model
+                        if gear_decision.model_tier == "small_fast" and small_task_model
+                        else cfg_model
+                    )
+                    last_model = ext_model or last_model
+                    last_reply = await self._dispatch_external_cli(
+                        project_id=project_id,
+                        repo_root=repo_root,
                         tool_id=tool_id,
-                        zone_a_text="\n\n".join(sys_msgs),
+                        model_id=ext_model,
+                        prompt_text=flat_prompt,
+                        attempt=attempt,
                     )
-                    flat_prompt = "\n\n".join(f"[{m.role.upper()}]\n{m.content}" for m in non_sys)
                 else:
-                    flat_prompt = "\n\n".join(
-                        f"[{m.role.upper()}]\n{m.content}" for m in current_messages
+                    use_warm_session = bool(attempt > 1 and active_conversation_id and last_fix_msg)
+                    dispatch_messages = (
+                        [last_fix_msg] if (use_warm_session and last_fix_msg) else current_messages
                     )
-                last_reply = await self._dispatch_external_cli(
+                    try:
+                        resp = await self._router.complete(
+                            project_id,
+                            selected_purpose,
+                            dispatch_messages,
+                            max_tokens=4_000,
+                            timeout_s=DEFAULT_AGY_AGENT_TIMEOUT_S,
+                            cwd=repo_root,
+                            execution_mode="accept-edits",
+                            conversation_id=active_conversation_id if use_warm_session else None,
+                            mode="update",
+                            task_id=task_id,
+                        )
+                    except Exception as exc:
+                        if use_warm_session and _is_expired_conversation_error(exc):
+                            logger.info(
+                                "Warm conversation_id %s rejected by CLI; retrying once with fresh session.",
+                                active_conversation_id,
+                            )
+                            active_conversation_id = None
+                            resp = await self._router.complete(
+                                project_id,
+                                selected_purpose,
+                                current_messages,
+                                max_tokens=4_000,
+                                timeout_s=DEFAULT_AGY_AGENT_TIMEOUT_S,
+                                cwd=repo_root,
+                                execution_mode="accept-edits",
+                                conversation_id=None,
+                                mode="update",
+                                task_id=task_id,
+                            )
+                        else:
+                            raise
+                    if resp.raw_id and resp.raw_id.strip():
+                        active_conversation_id = resp.raw_id.strip()
+                    last_reply = resp.text
+                    last_provider = resp.provider
+                    last_model = resp.model
+                    last_runner_kind = _runner_kind(last_provider, False)
+                    used_fallback = False
+                    tok_in += resp.usage.tokens_in
+                    tok_out += resp.usage.tokens_out
+                    tok_cache_r += resp.usage.tokens_cache_read
+                    tok_cache_w += resp.usage.tokens_cache_write
+                    savings_usd = round(savings_usd + resp.cache_savings_usd, 10)
+            except asyncio.CancelledError:
+                raise
+            except Exception as worker_exc:
+                if not require_retry_approval and not allow_single_approved_retry:
+                    raise
+                err_code = str(getattr(worker_exc, "code", "") or type(worker_exc).__name__)
+                err_text = get_redactor().redact(str(worker_exc))[:4_000]
+                worker_ticket = PendingRetryTicket(
+                    ticket_id=f"rt_{uuid.uuid4().hex[:12]}",
                     project_id=project_id,
-                    repo_root=repo_root,
-                    tool_id=tool_id,
-                    model_id=cfg_model,
-                    prompt_text=flat_prompt,
-                    attempt=attempt,
+                    chat_id=chat_id,
+                    user_prompt=user_prompt,
+                    failed_stage="worker_dispatch",
+                    error_code=err_code,
+                    error_output=err_text,
+                    files_changed=list(last_changed),
+                    attempt_number=attempt,
+                    tokens_in_so_far=tok_in,
+                    tokens_out_so_far=tok_out,
+                    suggested_action="Inspect worker/CLI error and click Retry Once or Abort.",
                 )
-            else:
-                resp = await self._router.complete(
-                    project_id,
-                    "chat",
-                    current_messages,
-                    max_tokens=4_000,
-                    timeout_s=DEFAULT_AGY_AGENT_TIMEOUT_S,
-                    cwd=repo_root,
-                    execution_mode="accept-edits",
-                    mode="update",
-                    task_id=task_id,
+                await asyncio.to_thread(save_retry_ticket, brain, worker_ticket)
+                econ_gear, res_gear = _effective_gear(last_runner_kind, tier0_autofix_saves)
+                est_cost, bill_mode = _estimate_cost_usd(
+                    last_provider, last_model, tok_in, tok_out, tok_cache_r
                 )
-                last_reply = resp.text
-                last_provider = resp.provider
-                last_model = resp.model
-                used_fallback = used_fallback or resp.used_fallback
-                tok_in += resp.usage.tokens_in
-                tok_out += resp.usage.tokens_out
-                tok_cache_r += resp.usage.tokens_cache_read
-                tok_cache_w += resp.usage.tokens_cache_write
-                savings_usd = round(savings_usd + resp.cache_savings_usd, 10)
+                total_in_all = tok_in + tok_cache_r + tok_cache_w
+                cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                await asyncio.to_thread(
+                    record_task_economics,
+                    brain,
+                    TaskEconomicsRecord(
+                        task_id=task_id,
+                        project_id=project_id,
+                        status="halted_awaiting_retry_approval",
+                        worker_tool=effective_tool,
+                        provider=last_provider,
+                        model=last_model,
+                        model_tier=last_model_tier,
+                        gear_used=econ_gear,
+                        zone_a_variant="minimal",
+                        zone_a_tokens=zone_a_tokens,
+                        zone_c_tokens=zone_c_tokens,
+                        zone_a_sha256=zone_a_sha,
+                        attempts=attempt,
+                        tier0_autofix_saves=tier0_autofix_saves,
+                        tokens_in=tok_in,
+                        tokens_cache_read=tok_cache_r,
+                        tokens_cache_write=tok_cache_w,
+                        tokens_out=tok_out,
+                        cache_hit_ratio=cache_ratio,
+                        raw_log_tokens=raw_log_tok,
+                        sliced_log_tokens=sliced_log_tok,
+                        estimated_cost_usd=est_cost,
+                        duration_ms=int((time.monotonic() - loop_t0) * 1000),
+                    ),
+                )
+                await self._emit(
+                    on_stage,
+                    TaskStageEvent(
+                        stage="halted",
+                        attempt=attempt,
+                        max_attempts=effective_max_attempts,
+                        message=f"Halted awaiting retry approval ({err_code}). 0 extra tokens spent.",
+                        detail={"ticket_id": worker_ticket.ticket_id, "error_code": err_code},
+                    ),
+                )
+                return TaskLoopResult(
+                    status="halted_awaiting_retry_approval",
+                    attempts=attempt,
+                    max_attempts=effective_max_attempts,
+                    files_changed=last_changed,
+                    unified_diff=last_diff[:32_000],
+                    gate_results=[
+                        GateCheckSummary(
+                            stage="worker_dispatch",
+                            tool=effective_tool,
+                            passed=False,
+                            error_excerpt=err_text[:500],
+                        )
+                    ],
+                    worker_tool=effective_tool,
+                    worker_model=last_model,
+                    model_tier=last_model_tier,
+                    active_tier=last_active_tier,
+                    tiers_used=list(tiers_used),
+                    runner_kind=last_runner_kind,
+                    provider=last_provider,
+                    used_fallback=used_fallback,
+                    gear_used=res_gear,
+                    tier0_autofix_saves=tier0_autofix_saves,
+                    need_context_count=need_context_count,
+                    estimated_cost_usd=est_cost,
+                    cost_billing_mode=bill_mode,
+                    prompt_tokens_estimated=est_prompt_tokens,
+                    total_tokens_in=tok_in,
+                    total_tokens_out=tok_out,
+                    total_tokens_cache_read=tok_cache_r,
+                    total_tokens_cache_write=tok_cache_w,
+                    cache_hit_ratio=cache_ratio,
+                    cache_savings_usd=savings_usd,
+                    raw_log_tokens=raw_log_tok,
+                    sliced_log_tokens=sliced_log_tok,
+                    zone_a_sha256=zone_a_sha,
+                    compaction_performed=compaction_performed,
+                    next_compaction_state=next_compaction,
+                    assistant_summary=last_reply,
+                    halt_reason=f"Worker error ({err_code}): {err_text[:1200]}",
+                    retry_ticket=worker_ticket,
+                    brain_updated=False,
+                )
+
+            # Parse worker NEED_CONTEXT / REQUEST_SCOPE signals
+            need_ctx_target = parse_need_context_request(last_reply)
+            scope_reqs = parse_scope_requests(last_reply)
+            if need_ctx_target or scope_reqs:
+                if need_ctx_target:
+                    need_context_count += 1
+                await self._emit(
+                    on_stage,
+                    TaskStageEvent(
+                        stage="verifying",
+                        attempt=attempt,
+                        max_attempts=effective_max_attempts,
+                        message="Worker emitted context/scope request signal.",
+                        detail={
+                            "need_context": need_ctx_target,
+                            "scope_requests": scope_reqs,
+                        },
+                    ),
+                )
 
             await self._emit(
                 on_stage,
@@ -1047,12 +1775,23 @@ class AutonomousTaskLoop:
             last_changed = sorted(
                 path for path, sig in post_snap.items() if pre_snap.get(path) != sig
             )
+            reverted_out_of_scope: list[str] = []
+            if allowed_scope and last_changed:
+                last_changed, reverted_out_of_scope = await enforce_diff_scope_allowlist(
+                    repo_root,
+                    last_changed,
+                    allowed_scope,
+                )
             last_diff = await _git_diff_text(repo_root, paths=last_changed) if last_changed else ""
 
-            if not last_changed:
+            if not last_changed and not reverted_out_of_scope:
                 # Worker answered without editing files — treat as completed Q&A/reply
                 total_in_all = tok_in + tok_cache_r + tok_cache_w
                 cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                econ_gear, res_gear = _effective_gear(last_runner_kind, tier0_autofix_saves)
+                est_cost, bill_mode = _estimate_cost_usd(
+                    last_provider, last_model, tok_in, tok_out, tok_cache_r
+                )
                 await asyncio.to_thread(
                     record_task_economics,
                     brain,
@@ -1063,10 +1802,14 @@ class AutonomousTaskLoop:
                         worker_tool=effective_tool,
                         provider=last_provider,
                         model=last_model,
-                        gear_used="gear2_cli",
+                        model_tier=last_model_tier,
+                        gear_used=econ_gear,
                         zone_a_variant="minimal",
+                        zone_a_tokens=zone_a_tokens,
+                        zone_c_tokens=zone_c_tokens,
                         zone_a_sha256=zone_a_sha,
                         attempts=attempt,
+                        tier0_autofix_saves=tier0_autofix_saves,
                         tokens_in=tok_in,
                         tokens_cache_read=tok_cache_r,
                         tokens_cache_write=tok_cache_w,
@@ -1074,19 +1817,30 @@ class AutonomousTaskLoop:
                         cache_hit_ratio=cache_ratio,
                         raw_log_tokens=raw_log_tok,
                         sliced_log_tokens=sliced_log_tok,
+                        estimated_cost_usd=est_cost,
+                        duration_ms=int((time.monotonic() - loop_t0) * 1000),
                     ),
                 )
                 return TaskLoopResult(
                     status="verified_passed",
                     attempts=attempt,
-                    max_attempts=self._max_attempts,
+                    max_attempts=effective_max_attempts,
                     files_changed=[],
                     unified_diff="",
                     gate_results=[GateCheckSummary(stage="diff_check", tool="git", passed=True)],
                     worker_tool=effective_tool,
                     worker_model=last_model,
+                    model_tier=last_model_tier,
+                    active_tier=last_active_tier,
+                    tiers_used=list(tiers_used),
+                    runner_kind=last_runner_kind,
                     provider=last_provider,
                     used_fallback=used_fallback,
+                    gear_used=res_gear,
+                    tier0_autofix_saves=tier0_autofix_saves,
+                    need_context_count=need_context_count,
+                    estimated_cost_usd=est_cost,
+                    cost_billing_mode=bill_mode,
                     prompt_tokens_estimated=est_prompt_tokens,
                     total_tokens_in=tok_in,
                     total_tokens_out=tok_out,
@@ -1101,15 +1855,33 @@ class AutonomousTaskLoop:
                     brain_updated=False,
                 )
 
-            ok, gate_results, fail_gate, fail_slice, r_tok, s_tok, anti_hit = (
-                await verify_workspace_changes(
-                    repo_root=repo_root,
-                    changed_files=last_changed,
-                    unified_diff=last_diff,
-                    suites=suites,
-                    protected_paths=self._protected_paths,
+            if reverted_out_of_scope:
+                scope_msg = f"Out-of-scope edits reverted: {', '.join(reverted_out_of_scope)}"
+                ok = False
+                gate_results = [
+                    GateCheckSummary(
+                        stage="scope_allowlist",
+                        tool="scope_guard",
+                        passed=False,
+                        error_excerpt=scope_msg[:500],
+                    )
+                ]
+                fail_gate = "scope_allowlist"
+                fail_slice = scope_msg
+                r_tok = estimate_tokens(scope_msg)
+                s_tok = r_tok
+                anti_hit = True
+            else:
+                ok, gate_results, fail_gate, fail_slice, r_tok, s_tok, anti_hit = (
+                    await verify_workspace_changes(
+                        repo_root=repo_root,
+                        changed_files=last_changed,
+                        unified_diff=last_diff,
+                        suites=suites,
+                        protected_paths=self._protected_paths,
+                        boundary_rules=boundary_rules,
+                    )
                 )
-            )
             if not ok and not anti_hit and fail_gate.startswith("stage_1_lint"):
                 tier0 = await run_tier0_autofix(repo_root, last_changed, suites)
                 if tier0.applied:
@@ -1121,16 +1893,53 @@ class AutonomousTaskLoop:
                             unified_diff=last_diff,
                             suites=suites,
                             protected_paths=self._protected_paths,
+                            boundary_rules=boundary_rules,
                         )
                     )
                     r_tok += r2
                     s_tok += s2
+                    if ok:
+                        tier0_autofix_saves += 1
             last_gates = gate_results
             raw_log_tok += r_tok
             sliced_log_tok += s_tok
 
-            if ok and self._diff_reviewer is not None and last_diff.strip():
-                # Stage 3 optional cross-model review for risky diffs
+            if (
+                ok
+                and self._diff_reviewer is not None
+                and _should_run_stage3_diff_review(last_changed, last_diff)
+            ):
+                # Stage 3 gated cross-model review strictly for security-sensitive/core diffs within ceiling
+                rev_provider = (
+                    effective_tiers.tier3_reviewer.provider
+                    if effective_tiers is not None
+                    else last_provider
+                )
+                rev_model = (
+                    effective_tiers.tier3_reviewer.model
+                    if effective_tiers is not None
+                    else last_model
+                )
+                rev_runner = _runner_kind(rev_provider, False)
+                if "tier3_reviewer" not in tiers_used:
+                    tiers_used.append("tier3_reviewer")
+                await self._emit(
+                    on_stage,
+                    TaskStageEvent(
+                        stage="verifying",
+                        attempt=attempt,
+                        max_attempts=self._max_attempts,
+                        message=f"Running Stage-3 Review [T3 Reviewer: {rev_model}]...",
+                        detail={
+                            "active_tier": "tier3_reviewer",
+                            "active_provider": rev_provider,
+                            "active_model": rev_model,
+                            "runner_kind": rev_runner,
+                            "model_tier": "primary",
+                            "selected_model": rev_model,
+                        },
+                    ),
+                )
                 try:
                     verdict = await self._diff_reviewer.review_diff(
                         task_criteria=user_prompt,
@@ -1139,7 +1948,8 @@ class AutonomousTaskLoop:
                         author_provider=last_provider,
                         author_model=last_model,
                         available_models=[
-                            ReviewCandidateModel(provider=last_provider, model=last_model)
+                            ReviewCandidateModel(provider=rev_provider, model=rev_model),
+                            ReviewCandidateModel(provider=last_provider, model=last_model),
                         ],
                         require_grounded_citations=True,
                     )
@@ -1198,6 +2008,10 @@ class AutonomousTaskLoop:
                 )
                 total_in_all = tok_in + tok_cache_r + tok_cache_w
                 cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                econ_gear, res_gear = _effective_gear(last_runner_kind, tier0_autofix_saves)
+                est_cost, bill_mode = _estimate_cost_usd(
+                    last_provider, last_model, tok_in, tok_out, tok_cache_r
+                )
                 await asyncio.to_thread(
                     record_task_economics,
                     brain,
@@ -1208,10 +2022,14 @@ class AutonomousTaskLoop:
                         worker_tool=effective_tool,
                         provider=last_provider,
                         model=last_model,
-                        gear_used="gear2_cli",
+                        model_tier=last_model_tier,
+                        gear_used=econ_gear,
                         zone_a_variant="minimal",
+                        zone_a_tokens=zone_a_tokens,
+                        zone_c_tokens=zone_c_tokens,
                         zone_a_sha256=zone_a_sha,
                         attempts=attempt,
+                        tier0_autofix_saves=tier0_autofix_saves,
                         tokens_in=tok_in,
                         tokens_cache_read=tok_cache_r,
                         tokens_cache_write=tok_cache_w,
@@ -1219,19 +2037,30 @@ class AutonomousTaskLoop:
                         cache_hit_ratio=cache_ratio,
                         raw_log_tokens=raw_log_tok,
                         sliced_log_tokens=sliced_log_tok,
+                        estimated_cost_usd=est_cost,
+                        duration_ms=int((time.monotonic() - loop_t0) * 1000),
                     ),
                 )
                 return TaskLoopResult(
                     status="verified_passed",
                     attempts=attempt,
-                    max_attempts=self._max_attempts,
+                    max_attempts=effective_max_attempts,
                     files_changed=last_changed,
                     unified_diff=last_diff[:32_000],
                     gate_results=last_gates,
                     worker_tool=effective_tool,
                     worker_model=last_model,
+                    model_tier=last_model_tier,
+                    active_tier=last_active_tier,
+                    tiers_used=list(tiers_used),
+                    runner_kind=last_runner_kind,
                     provider=last_provider,
                     used_fallback=used_fallback,
+                    gear_used=res_gear,
+                    tier0_autofix_saves=tier0_autofix_saves,
+                    need_context_count=need_context_count,
+                    estimated_cost_usd=est_cost,
+                    cost_billing_mode=bill_mode,
                     prompt_tokens_estimated=est_prompt_tokens,
                     total_tokens_in=tok_in,
                     total_tokens_out=tok_out,
@@ -1248,9 +2077,140 @@ class AutonomousTaskLoop:
                     brain_updated=brain_updated,
                 )
 
-            # Failure handling: stagnation breaker or build surgical fix prompt
+            # Failure handling: StagnationTracker + Permanent Hard-Stop Retry Approval (default)
             fp = sha256_hex(f"{fail_gate}|{fail_slice[:400]}")[:16]
-            if fp == last_fp:
+            diff_sha = sha256_hex(last_diff)[:16]
+            failed_gate_count = sum(1 for g in last_gates if not g.passed)
+            stag_report = stagnation.record(
+                diff_sha=diff_sha,
+                failure_fingerprint=fp,
+                failing_test_count=failed_gate_count,
+                tokens_spent=tok_in + tok_out,
+            )
+            repeated_failure = bool(
+                stag_report.stagnated
+                or (prior_err_fp and sha256_hex(fail_slice.strip()[:400])[:16] == prior_err_fp)
+                or (fp == last_fp)
+            )
+
+            if require_retry_approval or allow_single_approved_retry:
+                redacted_err = get_redactor().redact(fail_slice)[:4_000]
+                suggested = (
+                    "Repeated identical failure detected — consider editing prompt or running Deep Scan"
+                    if repeated_failure
+                    else "Review the verification error and click Retry Once or Abort."
+                )
+                ticket = PendingRetryTicket(
+                    ticket_id=f"rt_{uuid.uuid4().hex[:12]}",
+                    project_id=project_id,
+                    chat_id=chat_id,
+                    user_prompt=user_prompt,
+                    failed_stage=fail_gate or "verification",
+                    error_code="ANTI_CHEAT_VIOLATION" if anti_hit else "VERIFICATION_FAILED",
+                    error_output=redacted_err,
+                    files_changed=list(last_changed),
+                    attempt_number=attempt,
+                    tokens_in_so_far=tok_in,
+                    tokens_out_so_far=tok_out,
+                    suggested_action=suggested,
+                )
+                await asyncio.to_thread(save_retry_ticket, brain, ticket)
+                econ_gear, res_gear = _effective_gear(last_runner_kind, tier0_autofix_saves)
+                est_cost, bill_mode = _estimate_cost_usd(
+                    last_provider, last_model, tok_in, tok_out, tok_cache_r
+                )
+                total_in_all = tok_in + tok_cache_r + tok_cache_w
+                cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                await asyncio.to_thread(
+                    record_task_economics,
+                    brain,
+                    TaskEconomicsRecord(
+                        task_id=task_id,
+                        project_id=project_id,
+                        status="halted_awaiting_retry_approval",
+                        worker_tool=effective_tool,
+                        provider=last_provider,
+                        model=last_model,
+                        model_tier=last_model_tier,
+                        gear_used=econ_gear,
+                        zone_a_variant="minimal",
+                        zone_a_tokens=zone_a_tokens,
+                        zone_c_tokens=zone_c_tokens,
+                        zone_a_sha256=zone_a_sha,
+                        attempts=attempt,
+                        tier0_autofix_saves=tier0_autofix_saves,
+                        tokens_in=tok_in,
+                        tokens_cache_read=tok_cache_r,
+                        tokens_cache_write=tok_cache_w,
+                        tokens_out=tok_out,
+                        cache_hit_ratio=cache_ratio,
+                        raw_log_tokens=raw_log_tok,
+                        sliced_log_tokens=sliced_log_tok,
+                        estimated_cost_usd=est_cost,
+                        duration_ms=int((time.monotonic() - loop_t0) * 1000),
+                    ),
+                )
+                await self._emit(
+                    on_stage,
+                    TaskStageEvent(
+                        stage="halted",
+                        attempt=attempt,
+                        max_attempts=effective_max_attempts,
+                        message=(
+                            f"Halted awaiting retry approval after failure in {fail_gate} "
+                            "(0 extra tokens spent)."
+                        ),
+                        detail={
+                            "ticket_id": ticket.ticket_id,
+                            "failed_stage": ticket.failed_stage,
+                            "repeated_failure": repeated_failure,
+                        },
+                    ),
+                )
+                halt_prefix = (
+                    "Repeated identical failure detected — consider editing prompt or running Deep Scan.\n"
+                    if repeated_failure
+                    else ""
+                )
+                return TaskLoopResult(
+                    status="halted_awaiting_retry_approval",
+                    attempts=attempt,
+                    max_attempts=effective_max_attempts,
+                    files_changed=last_changed,
+                    unified_diff=last_diff[:32_000],
+                    gate_results=last_gates,
+                    worker_tool=effective_tool,
+                    worker_model=last_model,
+                    model_tier=last_model_tier,
+                    active_tier=last_active_tier,
+                    tiers_used=list(tiers_used),
+                    runner_kind=last_runner_kind,
+                    provider=last_provider,
+                    used_fallback=used_fallback,
+                    gear_used=res_gear,
+                    tier0_autofix_saves=tier0_autofix_saves,
+                    need_context_count=need_context_count,
+                    estimated_cost_usd=est_cost,
+                    cost_billing_mode=bill_mode,
+                    prompt_tokens_estimated=est_prompt_tokens,
+                    total_tokens_in=tok_in,
+                    total_tokens_out=tok_out,
+                    total_tokens_cache_read=tok_cache_r,
+                    total_tokens_cache_write=tok_cache_w,
+                    cache_hit_ratio=cache_ratio,
+                    cache_savings_usd=savings_usd,
+                    raw_log_tokens=raw_log_tok,
+                    sliced_log_tokens=sliced_log_tok,
+                    zone_a_sha256=zone_a_sha,
+                    compaction_performed=compaction_performed,
+                    next_compaction_state=next_compaction,
+                    assistant_summary=last_reply,
+                    halt_reason=f"{halt_prefix}Failed in {fail_gate}:\n{redacted_err[:1200]}",
+                    retry_ticket=ticket,
+                    brain_updated=False,
+                )
+
+            if fp == last_fp or stag_report.stagnated:
                 status_final: Literal["halted_anti_cheat", "halted_stagnation"] = (
                     "halted_anti_cheat" if anti_hit else "halted_stagnation"
                 )
@@ -1265,6 +2225,10 @@ class AutonomousTaskLoop:
                 )
                 total_in_all = tok_in + tok_cache_r + tok_cache_w
                 cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+                econ_gear, res_gear = _effective_gear(last_runner_kind, tier0_autofix_saves)
+                est_cost, bill_mode = _estimate_cost_usd(
+                    last_provider, last_model, tok_in, tok_out, tok_cache_r
+                )
                 await asyncio.to_thread(
                     record_task_economics,
                     brain,
@@ -1275,10 +2239,14 @@ class AutonomousTaskLoop:
                         worker_tool=effective_tool,
                         provider=last_provider,
                         model=last_model,
-                        gear_used="gear2_cli",
+                        model_tier=last_model_tier,
+                        gear_used=econ_gear,
                         zone_a_variant="minimal",
+                        zone_a_tokens=zone_a_tokens,
+                        zone_c_tokens=zone_c_tokens,
                         zone_a_sha256=zone_a_sha,
                         attempts=attempt,
+                        tier0_autofix_saves=tier0_autofix_saves,
                         tokens_in=tok_in,
                         tokens_cache_read=tok_cache_r,
                         tokens_cache_write=tok_cache_w,
@@ -1286,19 +2254,30 @@ class AutonomousTaskLoop:
                         cache_hit_ratio=cache_ratio,
                         raw_log_tokens=raw_log_tok,
                         sliced_log_tokens=sliced_log_tok,
+                        estimated_cost_usd=est_cost,
+                        duration_ms=int((time.monotonic() - loop_t0) * 1000),
                     ),
                 )
                 return TaskLoopResult(
                     status=status_final,
                     attempts=attempt,
-                    max_attempts=self._max_attempts,
+                    max_attempts=effective_max_attempts,
                     files_changed=last_changed,
                     unified_diff=last_diff[:32_000],
                     gate_results=last_gates,
                     worker_tool=effective_tool,
                     worker_model=last_model,
+                    model_tier=last_model_tier,
+                    active_tier=last_active_tier,
+                    tiers_used=list(tiers_used),
+                    runner_kind=last_runner_kind,
                     provider=last_provider,
                     used_fallback=used_fallback,
+                    gear_used=res_gear,
+                    tier0_autofix_saves=tier0_autofix_saves,
+                    need_context_count=need_context_count,
+                    estimated_cost_usd=est_cost,
+                    cost_billing_mode=bill_mode,
                     prompt_tokens_estimated=est_prompt_tokens,
                     total_tokens_in=tok_in,
                     total_tokens_out=tok_out,
@@ -1331,6 +2310,7 @@ class AutonomousTaskLoop:
                     "do NOT skip/weaken tests, do NOT explore unrelated files, and never run `git push`."
                 ),
             )
+            last_fix_msg = fix_user_msg
             current_messages = [*base_messages[:-1], fix_user_msg]
 
         await self._emit(
@@ -1343,23 +2323,63 @@ class AutonomousTaskLoop:
             ),
         )
         total_in_all = tok_in + tok_cache_r + tok_cache_w
+        cache_ratio = (tok_cache_r / total_in_all) if total_in_all > 0 else 0.0
+        econ_gear, res_gear = _effective_gear(last_runner_kind, tier0_autofix_saves)
+        est_cost, bill_mode = _estimate_cost_usd(
+            last_provider, last_model, tok_in, tok_out, tok_cache_r
+        )
+        await asyncio.to_thread(
+            record_task_economics,
+            brain,
+            TaskEconomicsRecord(
+                task_id=task_id,
+                project_id=project_id,
+                status="halted_max_attempts",
+                worker_tool=effective_tool,
+                provider=last_provider,
+                model=last_model,
+                model_tier=last_model_tier,
+                gear_used=econ_gear,
+                zone_a_variant="minimal",
+                zone_a_tokens=zone_a_tokens,
+                zone_c_tokens=zone_c_tokens,
+                zone_a_sha256=zone_a_sha,
+                attempts=effective_max_attempts,
+                tier0_autofix_saves=tier0_autofix_saves,
+                tokens_in=tok_in,
+                tokens_cache_read=tok_cache_r,
+                tokens_cache_write=tok_cache_w,
+                tokens_out=tok_out,
+                cache_hit_ratio=cache_ratio,
+                raw_log_tokens=raw_log_tok,
+                sliced_log_tokens=sliced_log_tok,
+                estimated_cost_usd=est_cost,
+                duration_ms=int((time.monotonic() - loop_t0) * 1000),
+            ),
+        )
         return TaskLoopResult(
             status="halted_max_attempts",
-            attempts=self._max_attempts,
-            max_attempts=self._max_attempts,
+            attempts=effective_max_attempts,
+            max_attempts=effective_max_attempts,
             files_changed=last_changed,
             unified_diff=last_diff[:32_000],
             gate_results=last_gates,
             worker_tool=effective_tool,
             worker_model=last_model,
+            model_tier=last_model_tier,
             provider=last_provider,
             used_fallback=used_fallback,
+            gear_used=res_gear,
+            tier0_autofix_saves=tier0_autofix_saves,
+            need_context_count=need_context_count,
+            estimated_cost_usd=est_cost,
+            cost_billing_mode=bill_mode,
             prompt_tokens_estimated=est_prompt_tokens,
             total_tokens_in=tok_in,
             total_tokens_out=tok_out,
             total_tokens_cache_read=tok_cache_r,
             total_tokens_cache_write=tok_cache_w,
-            cache_hit_ratio=(tok_cache_r / total_in_all) if total_in_all > 0 else 0.0,
+            cache_hit_ratio=cache_ratio,
             cache_savings_usd=savings_usd,
             raw_log_tokens=raw_log_tok,
             sliced_log_tokens=sliced_log_tok,

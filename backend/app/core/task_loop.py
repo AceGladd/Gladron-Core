@@ -48,6 +48,7 @@ from app.core.verify_hardening import (
     check_architecture_boundaries,
     check_diff_line_coverage,
     detect_reward_hacking,
+    scan_diff_secrets,
     scrub_test_env,
 )
 from app.db import models_core
@@ -812,6 +813,12 @@ async def verify_workspace_changes(
             anti_reasons.append("Test skip/xfail decorator introduced")
         if _SECRET_LINE_RE.search(unified_diff):
             anti_reasons.append("Potential secret/credential pattern detected in diff")
+        secret_scan = scan_diff_secrets(unified_diff, changed_files=changed_files)
+        if secret_scan.blocked:
+            for sf in secret_scan.hard_findings:
+                anti_reasons.append(
+                    f"[HARD SECRET:{sf.rule}] {sf.file}:{sf.line_number}: {sf.detail}"
+                )
         tamper_findings = detect_reward_hacking(unified_diff, changed_files)
         for finding in tamper_findings:
             reason = f"[{finding.code}] {finding.file}: {finding.detail}"

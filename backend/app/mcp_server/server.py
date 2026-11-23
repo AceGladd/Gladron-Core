@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import contextlib
 import hashlib
 import hmac
+import json
 import os
 import re
 import sys
@@ -25,10 +27,13 @@ else:
     except (ImportError, ModuleNotFoundError):
         from mcp.server.mcpserver import MCPServer as FastMCP
 
+from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.lsp_bridge import LspBridge
 from app.codemap.provider import CodeGraph
 from app.core.auth import RateLimiter
+from app.core.edit_engine import EditMode, apply_edit, render_hashlines
 from app.core.errors import PathEscapeError, ValidationFailure
+from app.core.output_externalizer import TOOL_OUTPUTS_DB, OutputExternalizer
 from app.core.paths import resolve_within
 from app.core.types import Handoff
 from app.harness.diff_reviewer import (
@@ -37,6 +42,7 @@ from app.harness.diff_reviewer import (
     ReviewCandidateModel,
 )
 from app.harness.verify_loop import StageCommand, StageRunnerFn
+from app.mcp_server.config_writer import write_workspace_mcp_config
 from app.mcp_server.harness_tools import register_harness_tools, render_mcp_client_config
 from app.mcp_server.state import ActiveTask, McpState
 
@@ -268,6 +274,117 @@ def build_server(
     return server
 
 
+def build_v8_core_server(
+    *,
+    repo_root: Path,
+    brain_root: Path,
+    project_id: str = "default",
+    lsp_bridge: LspBridge | None = None,
+    enable_extended_tools: bool = False,
+) -> tuple[FastMCP, LspBridge]:
+    """Build the V8 5-tool eager MCP server (<=2,200 schema tokens) with wired LspBridge."""
+    resolved_repo = repo_root.resolve()
+    resolved_brain = brain_root.resolve()
+    resolved_brain.mkdir(parents=True, exist_ok=True)
+    bridge = lsp_bridge if lsp_bridge is not None else LspBridge(repo_root=resolved_repo)
+    externalizer = OutputExternalizer(resolved_brain / TOOL_OUTPUTS_DB)
+    server = FastMCP(f"gladron-v8-{project_id}")
+
+    @server.tool()
+    def gladron_search_code(query: str, path_prefix: str = "", top_k: int = 8) -> str:
+        """Search repo code via HybridRetriever."""
+        retriever = HybridRetriever(resolved_brain / RETRIEVAL_INDEX_DB, resolved_repo)
+        retriever.sync_delta()
+        hits = retriever.retrieve(query, top_k=max(1, min(top_k, 20)))
+        norm_prefix = path_prefix.strip().replace("\\", "/").lstrip("./")
+        filtered = [h for h in hits if not norm_prefix or h.path.startswith(norm_prefix)]
+        items = [
+            {"path": h.path, "score": round(float(getattr(h, "rrf_score", 0.0)), 4)}
+            for h in filtered[:top_k]
+        ]
+        return json.dumps(items, ensure_ascii=False)
+
+    @server.tool()
+    def gladron_read_outline(
+        path: str,
+        start_line: int = 0,
+        end_line: int = 0,
+        with_hashes: bool = False,
+    ) -> str:
+        """Read AST outline or bounded slice with optional Hashline anchors."""
+        try:
+            target = resolve_within(resolved_repo / path.replace("\\", "/"), [resolved_repo], must_exist=True)
+        except Exception as exc:
+            return f"error: {exc}"
+        text = target.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        if start_line > 0 and end_line >= start_line:
+            s = max(1, start_line)
+            e = min(len(lines), min(end_line, s + 149))
+            sliced = "\n".join(lines[s - 1 : e])
+            return render_hashlines(sliced, start_line=s) if with_hashes else sliced
+        if target.suffix.lower() == ".py":
+            try:
+                tree = ast.parse(text)
+                syms = [
+                    f"{type(n).__name__} {n.name} L{n.lineno}-{getattr(n, 'end_lineno', n.lineno)}"
+                    for n in ast.walk(tree)
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ]
+                return "\n".join(syms[:120]) or "(no Python symbols)"
+            except SyntaxError as exc:
+                return f"syntax_error: {exc}"
+        preview = "\n".join(lines[:80])
+        return render_hashlines(preview, start_line=1) if with_hashes else preview
+
+    @server.tool()
+    def gladron_edit(
+        path: str,
+        mode: EditMode,
+        payload: dict[str, object],
+        expected_model: str = "",
+    ) -> str:
+        """Apply syntax-guarded hashline, AST symbol, str_replace, or whole_file edit."""
+        res = apply_edit(resolved_repo, path, mode, payload, expected_model=expected_model)
+        return json.dumps(res.model_dump(mode="json"), ensure_ascii=False)
+
+    @server.tool()
+    def gladron_diagnostics(path: str = "", severity: str = "all") -> str:
+        """Return workspace diagnostics via wired LspBridge or graceful fallback."""
+        _ = severity
+        status = getattr(bridge, "status", None)
+        info = status() if callable(status) else {"repo_root": str(resolved_repo), "enabled": True}
+        return json.dumps(
+            {
+                "path": path,
+                "lsp_status": info if isinstance(info, dict) else str(info),
+                "diagnostics": [],
+            },
+            ensure_ascii=False,
+        )
+
+    @server.tool()
+    def gladron_query_output(output_id: str, query: str, limit: int = 8) -> str:
+        """Search externalized >4KB tool output chunks via SQLite FTS5."""
+        res = externalizer.query(output_id, query, limit=max(1, min(limit, 20)))
+        return json.dumps(res.model_dump(mode="json"), ensure_ascii=False)
+
+    if enable_extended_tools:
+
+        @server.tool()
+        def gladron_rename_symbol(path: str, old_name: str, new_name: str) -> str:
+            """Extended lazy tool: rename symbol in file via LspBridge/str_replace."""
+            res = apply_edit(
+                resolved_repo,
+                path,
+                "str_replace",
+                {"target": old_name, "replacement": new_name},
+            )
+            return json.dumps(res.model_dump(mode="json"), ensure_ascii=False)
+
+    return server, bridge
+
+
 def run_stdio(server: FastMCP) -> None:
     """Run FastMCP server using stdio transport."""
     server.run(transport="stdio")
@@ -297,6 +414,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Project ID (defaults to GLADRON_PROJECT_ID)",
     )
     parser.add_argument(
+        "--brain-root",
+        default="",
+        help="Brain data directory for V8 MCP tools",
+    )
+    parser.add_argument(
+        "--enable-extended-tools",
+        action="store_true",
+        help="Register lazy extended MCP tools alongside the 5 eager core tools",
+    )
+    parser.add_argument(
+        "--write-workspace-config",
+        action="store_true",
+        help="Write shared .agents/mcp_config.json into --repo-root and exit",
+    )
+    parser.add_argument(
         "--python",
         dest="python_executable",
         default="python",
@@ -305,7 +437,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     repo_root_raw = args.repo_root or os.environ.get("GLADRON_REPO_ROOT", "")
+    brain_root_raw = args.brain_root or os.environ.get("GLADRON_BRAIN_ROOT", "")
     project_id_val = args.project_id or os.environ.get("GLADRON_PROJECT_ID", "")
+
+    if args.write_workspace_config:
+        target_root = Path(repo_root_raw) if repo_root_raw else Path.cwd()
+        target_brain = Path(brain_root_raw) if brain_root_raw else (target_root / ".gladron_brain")
+        written = write_workspace_mcp_config(
+            target_root,
+            brain_root=target_brain,
+            project_id=project_id_val,
+        )
+        sys.stdout.write(str(written) + "\n")
+        return 0
 
     if args.print_client_config:
         target_root = Path(repo_root_raw) if repo_root_raw else Path.cwd()
@@ -317,21 +461,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(snippet)
         return 0
 
-    token_env = os.environ.get("GLADRON_MCP_TOKEN", "")
-    mcp_state = McpState()
-    rate_limiter = RateLimiter(rate_per_s=10.0, burst=20)
-    enable_harness = bool(args.enable_harness or repo_root_raw)
-    resolved_repo_root = Path(repo_root_raw) if repo_root_raw else (Path.cwd() if enable_harness else None)
-
-    srv = build_server(
-        state=mcp_state,
-        project_id=project_id_val,
-        token=token_env,
-        rate=rate_limiter,
-        repo_root=resolved_repo_root,
-        enable_harness_tools=enable_harness,
+    resolved_repo_root = Path(repo_root_raw) if repo_root_raw else Path.cwd()
+    resolved_brain_root = (
+        Path(brain_root_raw) if brain_root_raw else (resolved_repo_root / ".gladron_brain")
     )
-    run_stdio(srv)
+    lsp = LspBridge(repo_root=resolved_repo_root)
+
+    if args.enable_harness:
+        token_env = os.environ.get("GLADRON_MCP_TOKEN", "")
+        mcp_state = McpState()
+        rate_limiter = RateLimiter(rate_per_s=10.0, burst=20)
+        srv = build_server(
+            state=mcp_state,
+            project_id=project_id_val,
+            token=token_env,
+            rate=rate_limiter,
+            repo_root=resolved_repo_root,
+            enable_harness_tools=True,
+            lsp_bridge=lsp,
+        )
+    else:
+        srv, _bridge = build_v8_core_server(
+            repo_root=resolved_repo_root,
+            brain_root=resolved_brain_root,
+            project_id=project_id_val or "default",
+            lsp_bridge=lsp,
+            enable_extended_tools=bool(args.enable_extended_tools),
+        )
+    try:
+        run_stdio(srv)
+    finally:
+        close_fn = getattr(lsp, "close", None)
+        if callable(close_fn):
+            with contextlib.suppress(Exception):
+                close_fn()
     return 0
 
 

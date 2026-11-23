@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import shutil
+import sys
 import tomllib
 import uuid
 from collections.abc import Mapping
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.core.errors import ValidationFailure
+from app.core.paths import resolve_within
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,38 @@ def build_entry(
             "GLADRON_STATE_FILE": str(state_file),
         },
     )
+
+
+def write_workspace_mcp_config(
+    repo_root: Path,
+    *,
+    brain_root: Path,
+    python_executable: Path | None = None,
+    project_id: str = "",
+) -> Path:
+    """Write shared Gladron MCP server config to `<repo_root>/.agents/mcp_config.json`."""
+    py_path = (python_executable if python_executable is not None else Path(sys.executable)).resolve()
+    config_path = resolve_within(repo_root / ".agents" / "mcp_config.json", [repo_root], must_exist=False)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    entry = McpEntry(
+        name="gladron",
+        command=py_path.as_posix(),
+        args=(
+            "-m",
+            "app.mcp_server.server",
+            "--repo-root",
+            repo_root.resolve().as_posix(),
+            "--brain-root",
+            brain_root.resolve().as_posix(),
+        ),
+        env={
+            "GLADRON_REPO_ROOT": repo_root.resolve().as_posix(),
+            "GLADRON_BRAIN_ROOT": brain_root.resolve().as_posix(),
+            "GLADRON_PROJECT_ID": project_id,
+        },
+    )
+    schema = load_mcp_config_schema()
+    return write_entry(config_path, entry, schema=schema)
 
 
 def _detect_indent(raw_text: str) -> int:

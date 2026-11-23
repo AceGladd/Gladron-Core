@@ -19,6 +19,8 @@ import {
   type AdrDetail,
   type AdrDoc,
   type AnalysisState,
+  type ApplyAllProposalsRequest,
+  type ApplyAllProposalsResponse,
   type ApproveAnalysisRequest,
   type ApproveAnalysisResponse,
   type ApproveProposalRequest,
@@ -30,9 +32,13 @@ import {
   type BrainFileResponse,
   type BrainTreeResponse,
   type BudgetStatus,
+  type BuilderHandoffResponse,
+  type BuilderPacingMode,
+  type BuilderSessionState,
   type CatalogResponse,
   type ChatMessage,
   type ChatSession,
+  type RetryApprovalRequest,
   type CliToolCatalogResponse,
   type CliToolSyncModelsResponse,
   type CliToolVerifyResponse,
@@ -69,6 +75,8 @@ import {
   type FlightLogListResponse,
   type FlightSessionReportDTO,
   type FolderInspection,
+  type FormatAndSaveRuleRequest,
+  type FormatAndSaveRuleResponse,
   type GateResultView,
   type GlobalExecutionModeResponse,
   type HaltReportResponse,
@@ -79,6 +87,7 @@ import {
   type InceptionStartRequest,
   type InceptionStatusResponse,
   type MaintRequestBody,
+  type ModelTiersProfile,
   type ModuleDiffResponse,
   type ModulePatchRequest,
   type PathRequestBody,
@@ -94,6 +103,7 @@ import {
   type ProjectEconomicsSummary,
   type ProjectExecutionModeResponse,
   type ProjectItemResponse,
+  type ProjectModelTiersResponse,
   type ProjectUsageResponse,
   type ProposalKind,
   type ProposalStatus,
@@ -102,6 +112,7 @@ import {
   type ProposeRequestBody,
   type ProviderBrand,
   type PutPriorityRequest,
+  type PutProjectModelTiersRequest,
   type PutRoutesRequest,
   type PutSecretRequest,
   type QueryRequestBody,
@@ -111,6 +122,7 @@ import {
   type RejectProposalRequest,
   type RouteEntry,
   type Rule,
+  type RulesOverviewResponse,
   type RulesResponse,
   type RunStateResponse,
   type SafetyModesConfig,
@@ -425,6 +437,22 @@ export const chats = {
       {
         body: { content, mode },
         timeoutMs: mode === "agent" ? 0 : LONG_LLM_TIMEOUT_MS,
+      },
+    );
+  },
+
+  // POST /api/projects/{pid}/chats/{chat_id}/retry-approval
+  async retryApproval(
+    pid: string,
+    chatId: string,
+    body: RetryApprovalRequest,
+  ): Promise<SendMessageResponse> {
+    return request<SendMessageResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/retry-approval`,
+      {
+        body,
+        timeoutMs: body.decision === "retry" ? 0 : LONG_LLM_TIMEOUT_MS,
       },
     );
   },
@@ -801,6 +829,7 @@ export const codemap = {
     return request<Record<string, unknown>>(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/status`,
+      { timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -809,7 +838,7 @@ export const codemap = {
     return request<QueryResult>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/query`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -818,7 +847,7 @@ export const codemap = {
     return request<QueryResult>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/path`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -830,7 +859,7 @@ export const codemap = {
     return request<QueryResult>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/explain`,
-      { body },
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 
@@ -839,6 +868,7 @@ export const codemap = {
     const raw = await requestText(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/report`,
+      { timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
     const trimmed = raw.trim();
     if (trimmed.startsWith("{")) {
@@ -864,6 +894,7 @@ export const codemap = {
     return request<{ ok: boolean }>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/codemap/refresh`,
+      { timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 };
@@ -920,6 +951,113 @@ export const techintel = {
     return request<unknown[]>("GET", "/api/techintel/updates", {
       query: { project_id: projectId, status },
     });
+  },
+
+  // POST /api/techintel/proposals/apply-all
+  async applyAll(
+    body?: ApplyAllProposalsRequest,
+  ): Promise<ApplyAllProposalsResponse> {
+    return request<ApplyAllProposalsResponse>(
+      "POST",
+      "/api/techintel/proposals/apply-all",
+      { body: body ?? {}, timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+};
+
+// ============================================================================
+// Global/Project Rules Hub & Zero-to-Done Project Builder
+// ============================================================================
+
+export const rulesHub = {
+  // GET /api/rules/overview
+  async overview(projectId?: string | null): Promise<RulesOverviewResponse> {
+    return request<RulesOverviewResponse>(
+      "GET",
+      "/api/rules/overview",
+      projectId ? { query: { project_id: projectId } } : undefined,
+    );
+  },
+
+  // POST /api/rules/format-and-save
+  async formatAndSave(
+    body: FormatAndSaveRuleRequest,
+  ): Promise<FormatAndSaveRuleResponse> {
+    return request<FormatAndSaveRuleResponse>("POST", "/api/rules/format-and-save", {
+      body,
+      timeoutMs: LONG_LLM_TIMEOUT_MS,
+    });
+  },
+};
+
+export const builder = {
+  // GET /api/builder/state
+  async state(): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("GET", "/api/builder/state");
+  },
+
+  // POST /api/builder/init
+  async init(body: {
+    name: string;
+    description: string;
+    folder_path: string;
+  }): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/init", {
+      body,
+      timeoutMs: LONG_LLM_TIMEOUT_MS,
+    });
+  },
+
+  // POST /api/builder/confirm-rules
+  async confirmRules(): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/confirm-rules");
+  },
+
+  // POST /api/builder/queue/parse
+  async parseQueue(text: string): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/queue/parse", {
+      body: { text },
+    });
+  },
+
+  // POST /api/builder/queue/load-path
+  async loadQueuePath(path: string): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/queue/load-path", {
+      body: { path },
+    });
+  },
+
+  // POST /api/builder/pacing
+  async setPacing(pacingMode: BuilderPacingMode): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/pacing", {
+      body: { pacing_mode: pacingMode },
+    });
+  },
+
+  // POST /api/builder/run
+  async run(
+    action: "next" | "next_5" | "all_until_quota" | "retry_current",
+    pacingMode?: BuilderPacingMode,
+  ): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/run", {
+      body: {
+        action,
+        ...(pacingMode ? { pacing_mode: pacingMode } : {}),
+      },
+      timeoutMs: 0,
+    });
+  },
+
+  // POST /api/builder/handoff
+  async handoff(): Promise<BuilderHandoffResponse> {
+    return request<BuilderHandoffResponse>("POST", "/api/builder/handoff", {
+      timeoutMs: LONG_LLM_TIMEOUT_MS,
+    });
+  },
+
+  // POST /api/builder/reset
+  async reset(): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/reset");
   },
 };
 
@@ -1127,6 +1265,36 @@ export const llm = {
     return request<ExecutionModePreflight>(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/execution-mode/preflight`,
+    );
+  },
+
+  // GET /api/llm/tiers/global
+  async getGlobalTiers(): Promise<ModelTiersProfile> {
+    return request<ModelTiersProfile>("GET", "/api/llm/tiers/global");
+  },
+
+  // PUT /api/llm/tiers/global
+  async putGlobalTiers(body: ModelTiersProfile): Promise<ModelTiersProfile> {
+    return request<ModelTiersProfile>("PUT", "/api/llm/tiers/global", { body });
+  },
+
+  // GET /api/projects/{project_id}/llm/tiers
+  async getProjectTiers(projectId: string): Promise<ProjectModelTiersResponse> {
+    return request<ProjectModelTiersResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/llm/tiers`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/llm/tiers
+  async putProjectTiers(
+    projectId: string,
+    body: PutProjectModelTiersRequest,
+  ): Promise<ProjectModelTiersResponse> {
+    return request<ProjectModelTiersResponse>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/llm/tiers`,
+      { body },
     );
   },
 };

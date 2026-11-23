@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 
 import {
+  chats as chatsApi,
   control as controlApi,
   harness as harnessApi,
   llm as llmApi,
@@ -45,6 +46,7 @@ import type {
   CliToolEntry,
   HarnessUpdateResponse,
   ProjectEconomicsSummary,
+  RetryApprovalRequest,
   RouteEntry,
 } from "../../api/types";
 import { logUiEvent } from "../../api/uiLogger";
@@ -1261,6 +1263,29 @@ export function ChatWorkspace({
     }
   };
 
+  const handleRetryApproval = async (
+    payload: RetryApprovalRequest,
+  ): Promise<void> => {
+    if (!activeId) return;
+    setSendError(null);
+    try {
+      const res = await chatsApi.retryApproval(projectId, activeId, payload);
+      if (res.verification && res.assistant_message) {
+        useChatsStore.setState((state) => ({
+          verificationByMessageId: {
+            ...state.verificationByMessageId,
+            [res.assistant_message!.id]: res.verification!,
+          },
+        }));
+      }
+      await select(projectId, activeId);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : "Retry approval request failed.",
+      );
+    }
+  };
+
   const renderedMessages =
     messages.length > VIRTUALIZE_AFTER
       ? messages.slice(virtual.startIndex, virtual.endIndex)
@@ -1314,6 +1339,7 @@ export function ChatWorkspace({
                     {verificationByMessageId[message.id] && (
                       <TaskVerificationCard
                         verification={verificationByMessageId[message.id]!}
+                        onRetryApproval={handleRetryApproval}
                       />
                     )}
                   </div>
@@ -1336,6 +1362,7 @@ export function ChatWorkspace({
                 {verificationByMessageId[message.id] && (
                   <TaskVerificationCard
                     verification={verificationByMessageId[message.id]!}
+                    onRetryApproval={handleRetryApproval}
                   />
                 )}
               </div>
@@ -2260,16 +2287,29 @@ function MessageRow({
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, message: ChatMessage) => void;
 }): ReactElement {
   if (message.role === "system") {
+    const isPreflightBlocked = message.content.includes("[PRE-FLIGHT BLOCKED]");
     return (
       <div
-        data-testid={`chat-message-${message.id}`}
+        data-testid={
+          isPreflightBlocked
+            ? `preflight-blocked-message-${message.id}`
+            : `chat-message-${message.id}`
+        }
         role="note"
         onContextMenu={(event) => onContextMenu(event, message)}
-        className="group select-text mb-3 rounded-xl border border-warning bg-raised p-3 text-xs"
+        className={`group select-text mb-3 rounded-xl border p-3 text-xs ${
+          isPreflightBlocked
+            ? "border-amber-500/70 bg-amber-500/10"
+            : "border-warning bg-raised"
+        }`}
       >
         <div className="mb-1 flex items-center justify-between gap-2 text-[0.625rem] uppercase tracking-wider text-warning">
           <div className="flex items-center gap-2">
-            <span>System notice</span>
+            <span>
+              {isPreflightBlocked
+                ? "0 tokens spent — Blocked before model call"
+                : "System notice"}
+            </span>
             <time>{formatTime(message.created_at)}</time>
           </div>
           <MessageActionBar
@@ -2285,9 +2325,9 @@ function MessageRow({
         <button
           type="button"
           onClick={() => onOpenSettings?.("models")}
-          className="mt-1 text-xs font-medium text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="mt-1.5 text-xs font-medium text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          Open Settings → Models
+          {isPreflightBlocked ? "Open Settings / Deep Scan" : "Open Settings → Models"}
         </button>
       </div>
     );

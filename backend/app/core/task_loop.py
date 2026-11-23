@@ -92,6 +92,7 @@ __all__ = [
     "TaskStageEvent",
     "compile_surgical_task_prompt",
     "enforce_diff_scope_allowlist",
+    "format_tier_calibrated_brief",
     "load_retry_ticket",
     "parse_need_context_request",
     "parse_scope_requests",
@@ -470,6 +471,48 @@ class TaskLoopResult(FrozenModel):
     halt_reason: str | None = None
     retry_ticket: PendingRetryTicket | None = None
     brain_updated: bool = False
+
+
+def format_tier_calibrated_brief(
+    tier: str,
+    task_prompt: str,
+    *,
+    target_files: Sequence[str] = (),
+    invariants: Sequence[str] = (),
+    verify_cmd: str | None = None,
+) -> str:
+    """Format a tier-calibrated worker brief (fable-orchestration pattern)."""
+    low = (tier or "tier2_coder").strip().lower()
+    files_str = ", ".join(f"`{f}`" for f in target_files[:8]) if target_files else "(scoped by context)"
+    inv_block = (
+        "\n".join(f"- {inv.strip()}" for inv in invariants[:8] if inv.strip())
+        if invariants
+        else "- Follow active workspace rules and maintain zero stubs."
+    )
+    verify_line = f"`{verify_cmd}`" if verify_cmd else "(targeted verification gate)"
+
+    if low == "tier1_architect":
+        return (
+            "### TIER-1 ARCHITECT BRIEF (Judgment & Invariants)\n"
+            f"Goal: {task_prompt.strip()}\n\n"
+            f"Invariants & Constraints:\n{inv_block}\n\n"
+            "Focus on architectural soundness, contract fidelity, and minimal blast radius."
+        )
+    if low == "tier4_fast":
+        return (
+            "### TIER-4 FAST-FIX BRIEF (Minimal Surgical Patch)\n"
+            f"Allowed Targets: {files_str}\n"
+            f"Verify Command: {verify_line}\n"
+            f"Surgical Fix Specification:\n{task_prompt.strip()}\n"
+            "Touch ONLY the listed target files; make the smallest complete fix."
+        )
+    return (
+        "### TIER-2 CODER BRIEF (Scoped Implementation)\n"
+        f"Target Files: {files_str}\n"
+        f"Verify Command: {verify_line}\n"
+        f"Invariants:\n{inv_block}\n\n"
+        f"Task:\n{task_prompt.strip()}"
+    )
 
 
 def _extract_terms(prompt: str) -> list[str]:

@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import hygiene
+from app.api.builder import build_builder_router
 from app.api.chats import build_chats_router
 from app.api.codemap import build_codemap_router
 from app.api.control import build_control_router
@@ -64,6 +65,7 @@ from app.core.fsm_store import FsmStore
 from app.core.orchestrator import HaltReporter, Orchestrator
 from app.core.paths import resolve_within
 from app.core.ports import GitPort, RunServices
+from app.core.project_builder import ProjectBuilderService
 from app.core.recovery import (
     RecoveryPorts,
     reconcile_all,
@@ -83,10 +85,12 @@ from app.core.wiring import (
 from app.core.workspace import WorkspaceRoots
 from app.db.migrate import run_migrations
 from app.db.models_core import Project
+from app.db.models_ext import CodeMapState
 from app.db.session import make_engine, make_session_factory
 from app.doctor.checks_core import core_checks
 from app.doctor.checks_project import ProjectDeps, project_checks
 from app.doctor.checks_tools import ToolDeps, tool_checks
+from app.doctor.deep_scan import DeepScanManager, DeepScanRunView
 from app.doctor.engine import (
     Check,
     CheckResult,
@@ -128,6 +132,7 @@ from app.main import create_app
 from app.memory.adr import AdrService, EnforceRules, merge_enforce
 from app.memory.brain_store import BrainStore, make_brain_for
 from app.memory.context_builder import ContextBuilder, ContextSectionProvider
+from app.memory.global_rules import global_rules_path
 from app.memory.hook_engine import HookEngine
 from app.memory.jobs import DailyFlush, JobScheduler, KnowledgeCompiler
 from app.memory.llm_protocol import LLMClient
@@ -445,7 +450,11 @@ def _make_fallback_check(id_: str, title_: str, group_: str, cause_: str) -> Che
     )
 
 
-def _build_doctor_engine(ctx: DoctorContext) -> DoctorEngine:
+def _build_doctor_engine(
+    ctx: DoctorContext,
+    *,
+    map_manager: MapManager | None = None,
+) -> DoctorEngine:
     """Assemble DoctorEngine containing all core, project, and tool checks."""
     checks: list[Check] = []
 
@@ -465,8 +474,33 @@ def _build_doctor_engine(ctx: DoctorContext) -> DoctorEngine:
 
     # 2. Project checks
     try:
+        def _get_registered_repos() -> Mapping[str, Path]:
+            repos: dict[str, Path] = {}
+            if ctx.session_factory is not None:
+                try:
+                    with ctx.session_factory() as session:
+                        projects = session.query(Project).all()
+                        for p in projects:
+                            repos[p.id] = Path(p.target_repo_path)
+                except Exception as exc:
+                    logger.debug("Failed querying project repos: %s", exc)
+            return repos
+
+        registered_repos_map = _get_registered_repos()
+
+        def _repo_for(pid: str) -> Path:
+            return registered_repos_map.get(pid, ctx.dirs.projects / pid)
+
+        runtime_brain_for = make_brain_for(ctx.dirs.projects)
+
         def _brain_for(pid: str) -> BrainStore:
-            return BrainStore(ctx.dirs.projects / pid / ".gladron_brain")
+            internal_brain = runtime_brain_for(pid)
+            if (internal_brain.root / "Core.md").is_file():
+                return internal_brain
+            repo_brain_dir = _repo_for(pid) / ".gladron_brain"
+            if (repo_brain_dir / "Core.md").is_file():
+                return BrainStore(repo_brain_dir)
+            return internal_brain
 
         def _model_registry_age() -> timedelta | None:
             cache_file = ctx.dirs.cache / "models.json"
@@ -492,24 +526,45 @@ def _build_doctor_engine(ctx: DoctorContext) -> DoctorEngine:
             )
             return probes
 
-        def _get_registered_repos() -> Mapping[str, Path]:
-            repos: dict[str, Path] = {}
+        def _codemap_status(pid: str) -> GraphSummary | None:
             if ctx.session_factory is not None:
                 try:
                     with ctx.session_factory() as session:
-                        projects = session.query(Project).all()
-                        for p in projects:
-                            repos[p.id] = Path(p.target_repo_path)
+                        row = (
+                            session.query(CodeMapState)
+                            .filter(
+                                CodeMapState.project_id == pid,
+                                CodeMapState.status.in_(("OK", "DEGRADED")),
+                            )
+                            .order_by(CodeMapState.built_at.desc(), CodeMapState.id.desc())
+                            .first()
+                        )
+                        if row is not None and row.commit_sha:
+                            graph_file = (
+                                trusted_map_dir(ctx.dirs, pid, row.commit_sha) / "graph.json"
+                            )
+                            if graph_file.is_file():
+                                stats = row.stats_json if isinstance(row.stats_json, dict) else {}
+                                nodes = stats.get("node_count") or stats.get("nodes") or 0
+                                edges = stats.get("edge_count") or stats.get("edges") or 0
+                                langs_raw = stats.get("languages")
+                                langs = (
+                                    [str(item) for item in langs_raw]
+                                    if isinstance(langs_raw, list)
+                                    else []
+                                )
+                                return GraphSummary(
+                                    provider=row.provider,
+                                    provider_version=row.provider_version,
+                                    schema_version=row.schema_version,
+                                    commit=row.commit_sha,
+                                    node_count=int(nodes) if isinstance(nodes, int) else 0,
+                                    edge_count=int(edges) if isinstance(edges, int) else 0,
+                                    languages=langs,
+                                    degraded=(row.status == "DEGRADED"),
+                                )
                 except Exception as exc:
-                    logger.debug("Failed querying project repos: %s", exc)
-            return repos
-
-        registered_repos_map = _get_registered_repos()
-
-        def _repo_for(pid: str) -> Path:
-            return registered_repos_map.get(pid, ctx.dirs.projects / pid)
-
-        def _codemap_status(pid: str) -> GraphSummary | None:
+                    logger.debug("Failed querying CodeMapState for %s: %s", pid, exc)
             meta_file = ctx.dirs.projects / pid / ".gladron_brain" / "codemap.json"
             if meta_file.is_file():
                 try:
@@ -566,6 +621,32 @@ def _build_doctor_engine(ctx: DoctorContext) -> DoctorEngine:
         def _reinstall_hooks(pid: str) -> None:
             _install_hooks_for_probe(_repo_for(pid))
 
+        def _build_codemap(pid: str) -> str:
+            repo_path = _repo_for(pid)
+            if not repo_path.is_dir():
+                return f"skipped codemap build for {pid[:8]}: repository path missing"
+            head_out = ctx.run_tool(["git", "-C", str(repo_path), "rev-parse", "HEAD"], 10.0)
+            head_sha = head_out.stdout.strip()
+            if head_out.returncode != 0 or not head_sha:
+                return f"skipped codemap build for {pid[:8]}: unable to resolve HEAD"
+            if map_manager is not None:
+                res = asyncio.run(
+                    map_manager.build_trusted(pid, repo_path, head_sha, incremental=False)
+                )
+                node_count = res.summary.node_count if res.summary is not None else 0
+                return f"built codemap for {pid[:8]} ({res.provider}, {node_count} nodes)"
+            out_dir = trusted_map_dir(ctx.dirs, pid, head_sha)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            summary = BuiltinAstProvider().build(repo_path, out_dir, commit=head_sha)
+            meta_file = ctx.dirs.projects / pid / ".gladron_brain" / "codemap.json"
+            meta_file.parent.mkdir(parents=True, exist_ok=True)
+            meta_file.write_text(
+                summary.model_dump_json(indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            return f"built codemap for {pid[:8]} (builtin, {summary.node_count} nodes)"
+
         vault_inst: SecretVault | None = None
         try:
             vault_inst = SecretVault(index_path=ctx.dirs.root / "vault_index.json")
@@ -585,6 +666,7 @@ def _build_doctor_engine(ctx: DoctorContext) -> DoctorEngine:
             install_hooks_for_probe=_install_hooks_for_probe,
             reinstall_hooks=_reinstall_hooks,
             codemap_env={"GRAPHIFY_BACKEND": "none", "GRAPHIFY_QUERY_LOG_DISABLE": "1"},
+            build_codemap=_build_codemap,
         )
         checks.extend(project_checks(proj_deps))
     except (GladronError, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -878,6 +960,7 @@ def build_runtime(
             session_factory,
             pid,
             default_routes_for=default_mode_routes,
+            data_root=dirs.root,
         ),
         settings_for=lambda pid: load_settings_from_db(session_factory, pid),
         clock=clock,
@@ -1158,7 +1241,7 @@ def build_runtime(
         run_tool=runner_tool,
         clock=clock,
     )
-    doctor_engine = _build_doctor_engine(doctor_ctx)
+    doctor_engine = _build_doctor_engine(doctor_ctx, map_manager=map_manager)
 
     def doctor_runner(
         quick: bool = False,
@@ -1183,6 +1266,7 @@ def build_runtime(
         router=llm_router,
         diff_reviewer=diff_reviewer,
     )
+    g_rules_path = global_rules_path(dirs.root)
     task_loop = AutonomousTaskLoop(
         router=llm_router,
         brain_for=brain_for,
@@ -1198,6 +1282,19 @@ def build_runtime(
             ".gladron_brain/Rules.md",
         ),
         max_attempts=3,
+        global_rules_path=g_rules_path,
+        data_root=dirs.root,
+    )
+    project_builder_service = ProjectBuilderService(
+        dirs=dirs,
+        session_factory=session_factory,
+        brain_for=brain_for,
+        task_loop=task_loop,
+        map_manager=map_manager,
+        codemap_registry=codemap_registry,
+        workspace_roots=workspace_roots,
+        llm_router=cast(Any, llm_router),
+        clock=clock,
     )
 
     autobuild_service = AutonomousBuildService(
@@ -1210,6 +1307,30 @@ def build_runtime(
         commander=commander,
         fsm=run_services.fsm,
         known_dependencies_for=lambda pid: (),
+    )
+
+    async def _publish_deep_scan_progress(view: DeepScanRunView) -> None:
+        bus.publish(
+            "system",
+            {
+                "type": "deep_scan_progress",
+                "scan_id": view.scan_id,
+                "status": view.status,
+                "completed_count": view.completed_count,
+                "total_count": view.total_count,
+                "current_item": view.current_item,
+                "counts": dict(view.counts),
+            },
+        )
+
+    def _discover_live_models() -> list[str]:
+        return [m.id for m in llm_registry.list_models() if m.id]
+
+    deep_scan_manager = DeepScanManager(
+        repo_root=repo_root,
+        data_dir=dirs.root,
+        on_progress=_publish_deep_scan_progress,
+        model_catalog_fn=_discover_live_models,
     )
 
     routers = [
@@ -1237,6 +1358,27 @@ def build_runtime(
             flight_recorder=flight_recorder,
             task_loop=task_loop,
             event_log=event_log,
+            global_rules_path=g_rules_path,
+            quota_status_fn=lambda: (
+                round(
+                    100.0
+                    - project_builder_service.quota_tracker.evaluate().five_hour_remaining_pct,
+                    1,
+                ),
+                round(
+                    100.0
+                    - project_builder_service.quota_tracker.evaluate().weekly_remaining_pct,
+                    1,
+                ),
+            ),
+        ),
+        build_builder_router(
+            token_auth=token_auth,
+            dirs=dirs,
+            session_factory=session_factory,
+            brain_for=brain_for,
+            builder_service=project_builder_service,
+            llm_router=llm_router,
         ),
         build_harness_router(
             token_auth=token_auth,
@@ -1254,6 +1396,7 @@ def build_runtime(
         build_doctor_router(
             token_auth=token_auth,
             run_doctor=doctor_runner,
+            deep_scan_manager=deep_scan_manager,
         ),
         build_llm_router(
             token_auth=token_auth,
@@ -1267,6 +1410,7 @@ def build_runtime(
             worker_registry=adapter_registry,
             custom_clis_dir=dirs.custom_clis,
             brain_for=brain_for,
+            data_root=dirs.root,
         ),
         build_memory_router(
             token_auth=token_auth,
@@ -1296,6 +1440,8 @@ def build_runtime(
             flow=dependency_flow,
             lock_path_for=_lock_path_for,
             session_factory=session_factory,
+            task_loop=task_loop,
+            repo_for=lambda pid: _repo_for(pid) if pid is not None else repo_root,
         ),
         build_vault_router(
             token_auth=token_auth,
@@ -1338,6 +1484,8 @@ def build_runtime(
         event_bus=bus,
         routers=routers,
     )
+    deep_scan_manager.bind_fastapi_app(app)
+    app.state.deep_scan_manager = deep_scan_manager
     app.state.flight_recorder = flight_recorder
     app.state.model_registry = llm_registry
     app.state.workspace_roots = workspace_roots

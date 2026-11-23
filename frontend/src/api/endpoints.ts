@@ -58,6 +58,10 @@ import {
   type CustomEndpointRegisterResponse,
   type DecomposeResponse,
   type DeepAnalysisReport,
+  type DeepScanFixSafeResponse,
+  type DeepScanRunView,
+  type DeepScanStartRequest,
+  type DeepScanStartResponse,
   type DoctorFixOutcome,
   type DoctorReportNormalized,
   type DoctorStatus,
@@ -1669,6 +1673,44 @@ export const doctor = {
   async fixSafe(): Promise<DoctorReportNormalized> {
     const raw = await request<unknown>("POST", "/api/doctor/fix");
     return normalizeDoctorReport(raw);
+  },
+
+  // POST /api/doctor/deep-scan/start
+  async startDeepScan(
+    body?: DeepScanStartRequest,
+  ): Promise<DeepScanStartResponse> {
+    return request<DeepScanStartResponse>("POST", "/api/doctor/deep-scan/start", {
+      body: body ?? {},
+    });
+  },
+
+  // GET /api/doctor/deep-scan/latest
+  async getLatestDeepScan(): Promise<DeepScanRunView | null> {
+    return request<DeepScanRunView | null>("GET", "/api/doctor/deep-scan/latest");
+  },
+
+  // GET /api/doctor/deep-scan/{scan_id}
+  async getDeepScan(scanId: string): Promise<DeepScanRunView> {
+    return request<DeepScanRunView>(
+      "GET",
+      `/api/doctor/deep-scan/${encodeURIComponent(scanId)}`,
+    );
+  },
+
+  // POST /api/doctor/deep-scan/{scan_id}/cancel
+  async cancelDeepScan(scanId: string): Promise<DeepScanRunView> {
+    return request<DeepScanRunView>(
+      "POST",
+      `/api/doctor/deep-scan/${encodeURIComponent(scanId)}/cancel`,
+    );
+  },
+
+  // POST /api/doctor/deep-scan/{scan_id}/fix-safe
+  async fixSafeDeepScan(scanId: string): Promise<DeepScanFixSafeResponse> {
+    return request<DeepScanFixSafeResponse>(
+      "POST",
+      `/api/doctor/deep-scan/${encodeURIComponent(scanId)}/fix-safe`,
+    );
   },
 };
 

@@ -16,7 +16,12 @@ from typing import Final, Literal, Protocol
 from pydantic import Field
 
 from app.codemap.builtin_python import BuiltinAstProvider
-from app.codemap.freshness import MapResult, publish_worker_map, write_graph_ignore
+from app.codemap.freshness import (
+    MapResult,
+    publish_worker_map,
+    trusted_map_dir,
+    write_graph_ignore,
+)
 from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.provider import CodeGraph
 from app.codemap.registry import ProviderRegistry
@@ -26,6 +31,7 @@ from app.codemap.repomap import (
     build_repo_map,
     build_topology_repo_map,
 )
+from app.core.config import DataDirs
 from app.core.errors import GladronError
 from app.core.ids import to_iso_z
 from app.core.safe_exec import ExecResult, safe_run
@@ -719,18 +725,29 @@ class DeepAnalyzer:
             await asyncio.to_thread(write_graph_ignore, repo)
             try:
                 builtin = BuiltinAstProvider()
-                fallback_out = (
-                    map_result.out_dir
-                    if (map_result is not None and map_result.out_dir is not None)
-                    else (self._brain_for(project_id).root / "codemap_fallback")
-                )
+                dirs = getattr(self._map_manager, "dirs", getattr(self._map_manager, "_dirs", None))
+                if map_result is not None and map_result.out_dir is not None:
+                    fallback_out = map_result.out_dir
+                elif isinstance(dirs, DataDirs):
+                    fallback_out = trusted_map_dir(dirs, project_id, commit_sha)
+                else:
+                    fallback_out = self._brain_for(project_id).root / "codemap_fallback"
                 fallback_out.mkdir(parents=True, exist_ok=True)
                 summary = await asyncio.to_thread(builtin.build, repo, fallback_out, commit=commit_sha)
                 code_graph = await asyncio.to_thread(builtin.load, fallback_out)
+                record_state = getattr(self._map_manager, "record_state", None)
+                if callable(record_state):
+                    record_state(
+                        project_id=project_id,
+                        commit_sha=commit_sha,
+                        provider=builtin.name,
+                        summary=summary,
+                        status="DEGRADED" if summary.degraded else "OK",
+                    )
                 map_result = MapResult(
                     ok=True,
                     provider=builtin.name,
-                    degraded=False,
+                    degraded=summary.degraded,
                     commit=commit_sha,
                     out_dir=fallback_out,
                     summary=summary,
@@ -1007,6 +1024,64 @@ class DeepAnalyzer:
             "self_verifying",
             "Verifying all Brain artifacts, CodeMap outputs, and token budgets...",
         )
+        # Stage 3b (V8): Lightweight Retrieval Eval, CacheLint, Hooks/MCP, and Brain Self-Test badges
+        v8_checks: list[ToolCheckRecord] = []
+        try:
+            from app.memory.context_builder import lint_zone_a_prefix
+
+            cache_report = lint_zone_a_prefix(core_md + "\n" + conv_md)
+            v8_checks.append(
+                ToolCheckRecord(
+                    tool_id="v8-cachelint",
+                    category="lint",
+                    status="passed" if cache_report.ok else "warnings",
+                    summary=(
+                        "Static prefix cache-clean"
+                        if cache_report.ok
+                        else f"{len(cache_report.warnings)} volatile token(s) in Brain Core/Conventions"
+                    ),
+                    findings_count=len(cache_report.warnings),
+                )
+            )
+        except Exception as exc:
+            logger.debug("Stage 3b CacheLint skipped: %s", exc)
+
+        hooks_ok = (repo / ".agents" / "hooks.json").is_file()
+        mcp_ok = (repo / ".agents" / "mcp_config.json").is_file()
+        hooks_state = "present" if hooks_ok else "missing"
+        mcp_state = "present" if mcp_ok else "missing"
+        v8_checks.append(
+            ToolCheckRecord(
+                tool_id="v8-hooks-mcp",
+                category="security",
+                status="passed" if (hooks_ok and mcp_ok) else "warnings",
+                summary=f"hooks.json={hooks_state}, mcp_config.json={mcp_state}",
+                findings_count=int(not hooks_ok) + int(not mcp_ok),
+            )
+        )
+
+        try:
+            from app.memory.brain_selftest import run_brain_selftest
+
+            st_res = await asyncio.to_thread(
+                run_brain_selftest, brain=brain, repo_root=repo
+            )
+            v8_checks.append(
+                ToolCheckRecord(
+                    tool_id="v8-brain-selftest",
+                    category="test",
+                    status="passed" if st_res.passed else "warnings",
+                    summary=(
+                        f"Brain self-test: {st_res.passed_cases}/{st_res.total_cases} passed, "
+                        f"{st_res.controls_missed} missed"
+                    ),
+                    findings_count=st_res.controls_missed,
+                )
+            )
+        except Exception as exc:
+            logger.debug("Stage 3b Brain self-test skipped: %s", exc)
+
+        all_checks.extend(v8_checks)
         required_artifacts = (
             "Core.md",
             "Rules.md",
@@ -1135,6 +1210,33 @@ class DeepAnalyzer:
             await asyncio.to_thread(store.write_protected, "Rules.md", merged, actor=actor)
             if not store.exists("Core.md") or len(store.read_text("Core.md").strip()) <= 20:
                 await asyncio.to_thread(store.write_protected, "Core.md", core_md, actor=actor)
+
+        # Ensure an initial CodeMap state exists so CodeMap endpoints work immediately after Fast-Start
+        effective_commit = commit_sha if (commit_sha and len(commit_sha) >= 7) else _SNAPSHOT_COMMIT_SHA
+        latest_ok_fn = getattr(self._map_manager, "latest_ok", None)
+        dirs = getattr(self._map_manager, "dirs", getattr(self._map_manager, "_dirs", None))
+        has_valid_map = False
+        if callable(latest_ok_fn):
+            existing_state = latest_ok_fn(project_id)
+            if existing_state is not None and isinstance(dirs, DataDirs):
+                existing_commit = getattr(existing_state, "commit_sha", None)
+                if isinstance(existing_commit, str):
+                    try:
+                        has_valid_map = (
+                            trusted_map_dir(dirs, project_id, existing_commit) / "graph.json"
+                        ).is_file()
+                    except GladronError:
+                        has_valid_map = False
+        if not has_valid_map:
+            try:
+                await self._run_codemap_with_self_heal(
+                    project_id=project_id,
+                    repo=repo,
+                    commit_sha=effective_commit,
+                    has_source_files=delta.total_indexed_files > 0,
+                )
+            except Exception as exc:
+                logger.warning("Fast-Start initial CodeMap build skipped for %s: %s", project_id, exc)
 
         dur = int((time.monotonic() - t0) * 1000)
         return FastStartReport(

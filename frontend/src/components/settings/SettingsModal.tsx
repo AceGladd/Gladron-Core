@@ -3,7 +3,7 @@
  *
  * Provides application configuration modal (Providers with secret masking,
  * Custom endpoint validation, Models & routing, Worker probes & priority,
- * Safety modes, Daily budget, and Doctor diagnostics), multi-step live Onboarding wizard,
+ * Execution policy, and Doctor diagnostics), multi-step live Onboarding wizard,
  * and a compact 320x140 MiniWidget without navigation chrome.
  */
 
@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactElement } from "react";
+import type { ComponentType, ReactElement } from "react";
 
 import {
   codemap as codemapApi,
@@ -28,15 +28,38 @@ import type {
   CatalogModel,
   CliToolEntry,
   CliToolVerifyResponse,
+  ModelTiersProfile,
+  PartialModelTiers,
+  PatchProjectRequest,
   PrivacyConfig,
   ProbeResult,
   ProjectCliWorkerConfig,
+  ProjectPermissionsConfig,
 } from "../../api/types";
-import { ChevronDown, ChevronUp, PartyPopper } from "lucide-react";
+import {
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  FolderGit2,
+  KeyRound,
+  Layers,
+  PartyPopper,
+  ShieldCheck,
+  Sliders,
+  Stethoscope,
+  Terminal,
+} from "lucide-react";
 
-import { useProjectsStore } from "../../store/projects";
+import { useChatsStore } from "../../store/chats";
+import { isSelfUpdateProject, useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
-import { useSettingsStore } from "../../store/settings";
+import {
+  normalizeWorkerPriority,
+  type DefaultExecutionPolicy,
+  type ThemePreference,
+  useSettingsStore,
+} from "../../store/settings";
 import { BrandIcon } from "../ui/BrandIcon";
 import {
   Badge,
@@ -45,11 +68,29 @@ import {
   EmptyState,
 } from "../ui/primitives";
 import { Modal } from "../ui/primitives2";
-import { ModelsPanel } from "./ModelsPanel";
+import { DeepScanPanel } from "../doctor/DeepScanPanel";
+import { ExecutionModeSection } from "./ExecutionModeSection";
+import { ModelsPanel, TIER_METADATA } from "./ModelsPanel";
 
 // ============================================================================
 // Types & Interfaces
 // ============================================================================
+
+export function isHooksInstalled(status: Record<string, unknown> | null): boolean {
+  if (!status) return false;
+  const rawHooks = status["hooks"];
+  if (Array.isArray(rawHooks)) {
+    if (rawHooks.length === 0) return false;
+    return rawHooks.every(
+      (entry) =>
+        entry !== null &&
+        typeof entry === "object" &&
+        Boolean((entry as Record<string, unknown>)["installed"]) &&
+        Boolean((entry as Record<string, unknown>)["managed"]),
+    );
+  }
+  return Boolean(status["installed"] || status["ok"]);
+}
 
 export const BUILTIN_PROVIDERS = [
   "openai",
@@ -79,6 +120,8 @@ export interface DoctorCheckItem {
   status: "OK" | "WARN" | "FAIL";
   cause?: string | undefined;
   fix_command?: string | undefined;
+  id?: string | undefined;
+  group?: string | undefined;
 }
 
 export interface SafetyModesConfig {
@@ -88,22 +131,23 @@ export interface SafetyModesConfig {
   strict_mode: boolean;
 }
 
+export type SettingsTabId =
+  | "general"
+  | "providers"
+  | "custom"
+  | "models"
+  | "workers"
+  | "project"
+  | "safety"
+  | "doctor";
+
 export interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   projectId?: string | undefined;
-  defaultTab?:
-    | "providers"
-    | "custom"
-    | "models"
-    | "workers"
-    | "safety"
-    | "budget"
-    | "doctor"
-    | undefined;
+  defaultTab?: SettingsTabId | undefined;
   hasCustomEndpointApi?: boolean | undefined;
   hasSafetyModesApi?: boolean | undefined;
-  hasBudgetEditEndpoint?: boolean | undefined;
   hasDoctorEndpoint?: boolean | undefined;
   className?: string | undefined;
 }
@@ -235,10 +279,16 @@ function resolvePreferredCliModel(
 
 interface CliToolWizardSectionProps {
   projectId: string | null;
+  catalogRefreshKey?: number;
 }
 
-function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactElement {
+function CliToolWizardSection({
+  projectId,
+  catalogRefreshKey = 0,
+}: CliToolWizardSectionProps): ReactElement {
   const modelSelectId = useId();
+  const reviewerToolSelectId = useId();
+  const reviewerModelSelectId = useId();
   const manualSelectRef = useRef<boolean>(false);
 
   const [tools, setTools] = useState<CliToolEntry[]>([]);
@@ -246,9 +296,18 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
   const [loadingCatalog, setLoadingCatalog] = useState<boolean>(true);
   const [selectedToolId, setSelectedToolId] = useState<string>("");
   const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [reviewerToolId, setReviewerToolId] = useState<string>("");
+  const [reviewerModelId, setReviewerModelId] = useState<string>("");
   const [projectConfig, setProjectConfig] = useState<ProjectCliWorkerConfig | null>(null);
   const [verifyResults, setVerifyResults] = useState<Record<string, CliToolVerifyResponse>>({});
   const [verifyingToolId, setVerifyingToolId] = useState<string | null>(null);
+  const [connectingToolId, setConnectingToolId] = useState<string | null>(null);
+  const [agentAssistStatus, setAgentAssistStatus] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
+  const [setupGuideOpen, setSetupGuideOpen] = useState<boolean>(true);
+  const [syncingModels, setSyncingModels] = useState<boolean>(false);
+  const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
   const [savingConfig, setSavingConfig] = useState<boolean>(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -294,6 +353,8 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
             if (cancelled) return;
             loadedConfigCache = cfg;
             setProjectConfig(cfg);
+            setReviewerToolId(cfg.reviewer_tool_id ?? "");
+            setReviewerModelId(cfg.reviewer_model_id ?? "");
             if (loadedToolsCache.length > 0) {
               applyPreferredSelection(loadedToolsCache, cfg);
             }
@@ -310,7 +371,7 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, catalogRefreshKey]);
 
   const selectedTool =
     tools.find((t) => t.tool_id === selectedToolId) ?? tools[0] ?? null;
@@ -329,6 +390,7 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
     setSelectedModelId(nextModel);
     setSaveStatus("idle");
     setSaveError(null);
+    setSyncStatusMessage(null);
     logUiEvent({
       category: "settings.workers",
       level: "INFO",
@@ -341,16 +403,43 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
   const handleSaveCliConfig = async (): Promise<void> => {
     if (!selectedTool || !projectId) return;
     const modelToSave = selectedModelId || selectedTool.default_model;
+    const hadReviewer = Boolean(
+      projectConfig?.reviewer_tool_id || projectConfig?.reviewer_model_id,
+    );
+    const payload: {
+      active_tool_id: string;
+      active_model_id: string;
+      auto_sync_models: boolean;
+      reviewer_tool_id?: string | null;
+      reviewer_model_id?: string | null;
+    } = {
+      active_tool_id: selectedTool.tool_id,
+      active_model_id: modelToSave,
+      auto_sync_models: true,
+    };
+    if (
+      reviewerToolId.trim().length > 0 ||
+      reviewerModelId.trim().length > 0 ||
+      hadReviewer
+    ) {
+      payload.reviewer_tool_id = reviewerToolId.trim() || null;
+      payload.reviewer_model_id = reviewerModelId.trim() || null;
+    }
     setSavingConfig(true);
     setSaveStatus("idle");
     setSaveError(null);
     try {
-      const updated = await workersApi.updateProjectConfig(projectId, {
-        active_tool_id: selectedTool.tool_id,
-        active_model_id: modelToSave,
-        auto_sync_models: true,
-      });
+      const updated = await workersApi.updateProjectConfig(projectId, payload);
       setProjectConfig(updated);
+      setReviewerToolId(updated.reviewer_tool_id ?? "");
+      setReviewerModelId(updated.reviewer_model_id ?? "");
+      void useSettingsStore
+        .getState()
+        .saveUnifiedProfile(projectId, {
+          tool_id: updated.active_tool_id,
+          model: updated.active_model_id,
+        })
+        .catch(() => undefined);
       setSaveStatus("saved");
       logUiEvent({
         category: "settings.workers",
@@ -376,6 +465,57 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
       });
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleSyncToolModels = async (): Promise<void> => {
+    if (!selectedTool) return;
+    const toolId = selectedTool.tool_id;
+    setSyncingModels(true);
+    setSyncStatusMessage(null);
+    try {
+      const res = await workersApi.syncModels(toolId);
+      setTools((prev) =>
+        prev.map((item) =>
+          item.tool_id === res.tool_id
+            ? { ...item, available_models: res.models }
+            : item,
+        ),
+      );
+      setSyncedAt(res.synced_at);
+      if (
+        res.models.length > 0 &&
+        !res.models.some((m) => m.id === selectedModelId)
+      ) {
+        const recModel =
+          res.models.find((m) => m.recommended)?.id ?? res.models[0]?.id ?? "";
+        setSelectedModelId(recModel);
+      }
+      const sourceLabel = res.sync_source === "live_cli" ? "live CLI" : "catalog cache";
+      setSyncStatusMessage(`Synced ${res.models.length} models (${sourceLabel})`);
+      logUiEvent({
+        category: "settings.workers",
+        level: res.sync_source === "live_cli" ? "INFO" : "WARN",
+        component: "SettingsModal",
+        message: `Synced ${res.models.length} models for ${toolId} from ${sourceLabel}`,
+        detail: {
+          tool_id: toolId,
+          synced_count: res.models.length,
+          source: res.sync_source,
+        },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSyncStatusMessage(`Sync failed: ${msg}`);
+      logUiEvent({
+        category: "settings.workers",
+        level: "ERROR",
+        component: "SettingsModal",
+        message: `Failed syncing models for ${toolId}: ${msg}`,
+        detail: { tool_id: toolId, error: msg },
+      });
+    } finally {
+      setSyncingModels(false);
     }
   };
 
@@ -415,6 +555,79 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
       });
     } finally {
       setVerifyingToolId(null);
+    }
+  };
+
+  const handleConnectWithAgent = async (tool: CliToolEntry): Promise<void> => {
+    handleSelectTool(tool);
+    const toolId = tool.tool_id;
+    setConnectingToolId(toolId);
+
+    const activeChatId = projectId
+      ? useChatsStore.getState().byProject[projectId]?.activeId ?? null
+      : null;
+    let agentDispatched = false;
+    if (projectId && activeChatId) {
+      agentDispatched = true;
+      const setupPrompt =
+        `[CLI Setup & Verification] Inspect '${tool.display_name}' (${toolId}). ` +
+        `Locate its executable binary (${tool.binary_names.join(", ")}), verify active ` +
+        `${tool.auth_mode === "session_quota" ? "session-quota authentication" : `environment credentials (${tool.env_var_name ?? "config"})`}, ` +
+        `run a non-interactive headless smoke check, and report readiness.`;
+      void useChatsStore
+        .getState()
+        .send(projectId, activeChatId, setupPrompt, "agent")
+        .catch(() => undefined);
+    }
+
+    try {
+      const [verifyRes] = await Promise.all([
+        workersApi.verifyTool(toolId),
+        useSettingsStore.getState().loadWorkersProbe().catch(() => undefined),
+      ]);
+      setVerifyResults((prev) => ({ ...prev, [toolId]: verifyRes }));
+      setTools((prev) =>
+        prev.map((item) => (item.tool_id === verifyRes.tool.tool_id ? verifyRes.tool : item)),
+      );
+      setAgentAssistStatus((prev) => ({
+        ...prev,
+        [toolId]: {
+          ok: verifyRes.ready,
+          text: verifyRes.ready
+            ? `${tool.display_name} Ready — ${verifyRes.diagnostic}${agentDispatched ? " (Agent setup dispatched)" : ""}`
+            : `Setup Required — ${verifyRes.diagnostic}${agentDispatched ? " (Agent assist dispatched)" : ""}`,
+        },
+      }));
+      logUiEvent({
+        category: "settings.workers",
+        level: verifyRes.ready ? "INFO" : "WARN",
+        component: "SettingsModal",
+        message: `Connect & Verify with Agent completed for ${toolId}`,
+        detail: {
+          tool_id: toolId,
+          ready: verifyRes.ready,
+          agent_dispatched: agentDispatched,
+        },
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setVerifyResults((prev) => ({
+        ...prev,
+        [toolId]: {
+          tool,
+          ready: false,
+          diagnostic: msg,
+        },
+      }));
+      setAgentAssistStatus((prev) => ({
+        ...prev,
+        [toolId]: {
+          ok: false,
+          text: `${agentDispatched ? "Agent assist dispatched; probe failed: " : "Probe failed: "}${msg}`,
+        },
+      }));
+    } finally {
+      setConnectingToolId(null);
     }
   };
 
@@ -470,45 +683,89 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {tools.map((tool) => {
                 const isSelected = selectedTool?.tool_id === tool.tool_id;
+                const assistStatus = agentAssistStatus[tool.tool_id];
                 return (
-                  <button
+                  <div
                     key={tool.tool_id}
-                    type="button"
-                    data-testid={`cli-tool-card-${tool.tool_id}`}
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelectTool(tool)}
-                    className={`cursor-pointer rounded-md border p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    className={`flex flex-col justify-between rounded-lg border transition-colors ${
                       isSelected
                         ? "border-primary bg-primary/10"
                         : "border-border bg-[var(--color-surface)] hover:border-primary/60 hover:bg-raised"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <BrandIcon brand={tool.brand} size={18} />
-                        <span className="truncate font-semibold text-sm text-foreground">
-                          {tool.display_name}
-                        </span>
-                      </div>
-                      <Badge tone={tool.installed ? "success" : "warning"} className="shrink-0">
-                        {tool.installed
-                          ? `Installed${tool.version ? ` v${tool.version}` : ""}`
-                          : "Setup Required"}
-                      </Badge>
-                    </div>
-                    <div
-                      className="mt-1.5 truncate font-mono text-[11px] text-muted"
-                      title={tool.resolved_path ?? tool.binary_names.join(", ")}
+                    <button
+                      type="button"
+                      data-testid={`cli-tool-card-${tool.tool_id}`}
+                      aria-pressed={isSelected}
+                      onClick={() => handleSelectTool(tool)}
+                      className="w-full cursor-pointer p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
-                      {tool.resolved_path ?? tool.binary_names[0] ?? "Not found on PATH"}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <BrandIcon brand={tool.brand} size={18} />
+                          <span className="truncate font-semibold text-sm text-foreground">
+                            {tool.display_name}
+                          </span>
+                        </div>
+                        <Badge tone={tool.installed ? "success" : "warning"} className="shrink-0">
+                          {tool.installed
+                            ? `Installed${tool.version ? ` v${tool.version}` : ""}`
+                            : "Setup Required"}
+                        </Badge>
+                      </div>
+                      <div
+                        className="mt-1.5 truncate font-mono text-[11px] text-muted"
+                        title={tool.resolved_path ?? tool.binary_names.join(", ")}
+                      >
+                        {tool.resolved_path ?? tool.binary_names[0] ?? "Not found on PATH"}
+                      </div>
+                    </button>
+                    <div className="flex flex-col gap-1.5 border-t border-border/50 px-3 py-2">
+                      <Button
+                        variant={tool.installed ? "secondary" : "primary"}
+                        size="sm"
+                        data-testid={`cli-connect-agent-${tool.tool_id}`}
+                        loading={connectingToolId === tool.tool_id}
+                        disabled={connectingToolId === tool.tool_id}
+                        onClick={() => {
+                          void handleConnectWithAgent(tool);
+                        }}
+                      >
+                        <Bot size={12} aria-hidden="true" className="mr-1" />
+                        Connect &amp; Verify with Agent
+                      </Button>
+                      {assistStatus && (
+                        <div
+                          data-testid={`cli-agent-status-${tool.tool_id}`}
+                          className={`rounded border px-2 py-1 text-[11px] leading-snug ${
+                            assistStatus.ok
+                              ? "border-emerald-700/60 bg-emerald-950/30 text-emerald-200"
+                              : "border-amber-700/60 bg-amber-950/30 text-amber-200"
+                          }`}
+                        >
+                          {assistStatus.text}
+                        </div>
+                      )}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
 
             {selectedTool && (
               <div className="space-y-4 rounded-md border border-border bg-[var(--color-surface-hover)] p-3.5">
+                {selectedTool.requires_api_key === false && (
+                  <div className="flex flex-wrap items-center gap-2" data-testid="cli-tool-auth-badge">
+                    <Badge tone="success">
+                      {selectedTool.auth_mode === "session_quota"
+                        ? "No API Key Required · Session Quota"
+                        : "No API Key Required"}
+                    </Badge>
+                    <span className="text-[11px] text-muted">
+                      Uses your signed-in local CLI session quota directly.
+                    </span>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="min-w-[260px] flex-1 space-y-1">
                     <label
@@ -560,7 +817,20 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
                         void handleSaveCliConfig();
                       }}
                     >
-                      Save CLI Tool & Model
+                      Save CLI Tool &amp; Model
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="cli-connect-agent-btn"
+                      loading={connectingToolId === selectedTool.tool_id}
+                      disabled={connectingToolId === selectedTool.tool_id}
+                      onClick={() => {
+                        void handleConnectWithAgent(selectedTool);
+                      }}
+                    >
+                      <Bot size={12} aria-hidden="true" className="mr-1" />
+                      Connect &amp; Verify with Agent
                     </Button>
                     <Button
                       variant="secondary"
@@ -572,10 +842,30 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
                         void handleVerifyTool();
                       }}
                     >
-                      Verify & Probe CLI Now
+                      Verify &amp; Probe CLI Now
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="cli-tool-sync-models-btn"
+                      loading={syncingModels}
+                      disabled={syncingModels}
+                      onClick={() => {
+                        void handleSyncToolModels();
+                      }}
+                    >
+                      Sync Models from CLI
                     </Button>
                   </div>
                 </div>
+
+                {syncStatusMessage && (
+                  <div data-testid="cli-tool-sync-status" className="flex items-center gap-2">
+                    <Badge tone={syncStatusMessage.startsWith("Sync failed") ? "danger" : "info"}>
+                      {syncStatusMessage}
+                    </Badge>
+                  </div>
+                )}
 
                 {(saveStatus === "saved" || saveStatus === "error") && (
                   <div data-testid="cli-tool-save-status" className="flex items-center gap-2">
@@ -610,62 +900,156 @@ function CliToolWizardSection({ projectId }: CliToolWizardSectionProps): ReactEl
                   </div>
                 )}
 
-                <div className="space-y-2" data-testid="cli-setup-steps">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-foreground">
-                      {`5-Step Setup & Integration Guide (${selectedTool.display_name})`}
+                <div className="rounded border border-border bg-[var(--color-surface)] p-2.5">
+                  <button
+                    type="button"
+                    data-testid="cli-setup-guide-toggle"
+                    aria-expanded={setupGuideOpen}
+                    onClick={() => setSetupGuideOpen((prev) => !prev)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                      {setupGuideOpen ? (
+                        <ChevronDown size={14} aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={14} aria-hidden="true" />
+                      )}
+                      {`Step-by-step Setup Guide (${selectedTool.display_name})`}
                     </span>
                     <span className="font-mono text-[11px] text-muted">
-                      {`Env: ${selectedTool.env_var_name}`}
+                      {selectedTool.env_var_name
+                        ? `Env: ${selectedTool.env_var_name}`
+                        : "Auth: Local Session Quota"}
                     </span>
-                  </div>
-                  <ol className="space-y-2">
-                    {selectedTool.setup_steps.map((step) => (
-                      <li
-                        key={step.step_number}
-                        data-testid={`cli-setup-step-${step.step_number}`}
-                        className="rounded border border-border bg-[var(--color-surface)] p-2.5 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[11px] font-bold text-primary">
-                              {step.step_number}
-                            </span>
-                            <span className="font-semibold text-foreground">{step.title}</span>
-                          </div>
-                          {copyFailedStep === step.step_number && (
-                            <span className="text-[11px] text-red-400">Copy failed</span>
-                          )}
-                        </div>
-                        <p className="text-[var(--color-fg-muted)]">{step.description}</p>
-                        <div className="flex items-center justify-between gap-2 rounded border border-border bg-background px-2.5 py-1.5">
-                          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] text-foreground">
-                            {step.command}
-                          </code>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            data-testid={`cli-step-copy-${step.step_number}`}
-                            onClick={() => {
-                              void handleCopyStepCommand(step.command, step.step_number);
-                            }}
+                  </button>
+                  {setupGuideOpen && (
+                    <div className="mt-2.5 space-y-2" data-testid="cli-setup-steps">
+                      <ol className="space-y-2">
+                        {selectedTool.setup_steps.map((step) => (
+                          <li
+                            key={step.step_number}
+                            data-testid={`cli-setup-step-${step.step_number}`}
+                            className="space-y-1.5 rounded border border-border bg-raised/50 p-2.5"
                           >
-                            {copiedStep === step.step_number
-                              ? "Copied"
-                              : copyFailedStep === step.step_number
-                              ? "Copy failed"
-                              : "Copy"}
-                          </Button>
-                        </div>
-                        <div className="text-[11px] text-muted">
-                          {`Verify: ${step.verification_hint}`}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[11px] font-bold text-primary">
+                                  {step.step_number}
+                                </span>
+                                <span className="font-semibold text-foreground">{step.title}</span>
+                              </div>
+                              {copyFailedStep === step.step_number && (
+                                <span className="text-[11px] text-red-400">Copy failed</span>
+                              )}
+                            </div>
+                            <p className="text-[var(--color-fg-muted)]">{step.description}</p>
+                            <div className="flex items-center justify-between gap-2 rounded border border-border bg-background px-2.5 py-1.5">
+                              <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] text-foreground">
+                                {step.command}
+                              </code>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                data-testid={`cli-step-copy-${step.step_number}`}
+                                onClick={() => {
+                                  void handleCopyStepCommand(step.command, step.step_number);
+                                }}
+                              >
+                                {copiedStep === step.step_number
+                                  ? "Copied"
+                                  : copyFailedStep === step.step_number
+                                  ? "Copy failed"
+                                  : "Copy"}
+                              </Button>
+                            </div>
+                            <div className="text-[11px] text-muted">
+                              {`Verify: ${step.verification_hint}`}
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
+
+            <div
+              data-testid="cli-verifier-reviewer-panel"
+              className="space-y-3 rounded-md border border-border bg-[var(--color-surface)] p-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-foreground">
+                    Verifier &amp; Independent Reviewer (G6 / G6R)
+                  </div>
+                  <p className="text-[11px] text-muted">
+                    Keep G6 Audit &amp; G6R RedTeam on a different model family from your Coder CLI.
+                  </p>
+                </div>
+                <span data-testid="local-gates-free-badge">
+                  <Badge tone="success">
+                    Local G0–G5 Build &amp; Tests: Always Free ($0)
+                  </Badge>
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor={reviewerToolSelectId} className="block font-medium text-foreground">
+                    Reviewer CLI Tool
+                  </label>
+                  <select
+                    id={reviewerToolSelectId}
+                    data-testid="cli-reviewer-tool-select"
+                    aria-label="Reviewer CLI tool"
+                    value={reviewerToolId}
+                    onChange={(e) => {
+                      const nextToolId = e.target.value;
+                      setReviewerToolId(nextToolId);
+                      const nextTool = tools.find((t) => t.tool_id === nextToolId);
+                      setReviewerModelId(nextTool?.default_model ?? "");
+                      setSaveStatus("idle");
+                      setSaveError(null);
+                    }}
+                    className="w-full rounded border border-border bg-[var(--color-surface-hover)] px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <option value="">Auto cross-family router (default)</option>
+                    {tools.map((t) => (
+                      <option key={t.tool_id} value={t.tool_id}>
+                        {t.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor={reviewerModelSelectId} className="block font-medium text-foreground">
+                    Reviewer Model
+                  </label>
+                  <select
+                    id={reviewerModelSelectId}
+                    data-testid="cli-reviewer-model-select"
+                    aria-label="Reviewer CLI model"
+                    disabled={!reviewerToolId}
+                    value={reviewerModelId}
+                    onChange={(e) => {
+                      setReviewerModelId(e.target.value);
+                      setSaveStatus("idle");
+                      setSaveError(null);
+                    }}
+                    className="w-full rounded border border-border bg-[var(--color-surface-hover)] px-2.5 py-1.5 text-xs text-foreground disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <option value="">
+                      {reviewerToolId ? "Select reviewer model" : "Auto cross-family model"}
+                    </option>
+                    {(tools.find((t) => t.tool_id === reviewerToolId)?.available_models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {`${m.display_name} (${m.provider})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -681,39 +1065,50 @@ export function SettingsModal({
   open,
   onClose,
   projectId,
-  defaultTab = "providers",
+  defaultTab = "general",
   hasCustomEndpointApi = true,
   hasSafetyModesApi = true,
-  hasBudgetEditEndpoint = true,
   hasDoctorEndpoint = true,
   className,
 }: SettingsModalProps): ReactElement | null {
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const projects = useProjectsStore((s) => s.projects);
+  const updateProject = useProjectsStore((s) => s.updateProject);
   const initialProjectId = projectId ?? activeProjectId ?? "default";
 
+  const normalizedDefaultTab = defaultTab === "safety" ? "project" : defaultTab;
   const [tabSelection, setTabSelection] = useState<{
     sessionKey: string;
     tab: string;
   } | null>(null);
-  const modalSessionKey = `${String(open)}:${defaultTab}`;
+  const modalSessionKey = `${String(open)}:${normalizedDefaultTab}`;
   const activeTab =
     tabSelection && tabSelection.sessionKey === modalSessionKey
       ? tabSelection.tab
-      : defaultTab;
+      : normalizedDefaultTab;
   const [scopeOverride, setScopeOverride] = useState<string | null>(null);
   const targetProjectId = scopeOverride ?? projectId ?? activeProjectId ?? null;
   const scopeProjectId = scopeOverride ?? initialProjectId;
+  const [catalogRefreshKey, setCatalogRefreshKey] = useState<number>(0);
 
   // Settings Store bindings
+  const uiMode = useSettingsStore((s) => s.uiMode);
+  const setUiMode = useSettingsStore((s) => s.setUiMode);
+  const theme = useSettingsStore((s) => s.theme);
+  const setTheme = useSettingsStore((s) => s.setTheme);
+  const defaultExecutionPolicy = useSettingsStore((s) => s.defaultExecutionPolicy);
+  const setDefaultExecutionPolicy = useSettingsStore((s) => s.setDefaultExecutionPolicy);
   const vaultKeys = useSettingsStore((s) => s.vaultKeys);
   const catalog = useSettingsStore((s) => s.catalog);
   const privacy = useSettingsStore((s) => s.privacy);
-  const budget = useSettingsStore((s) => s.budget);
   const workersProbe = useSettingsStore((s) => s.workersProbe);
-  const workersPriority = useSettingsStore((s) => s.workersPriority);
+  const rawWorkersPriority = useSettingsStore((s) => s.workersPriority);
+  const workersPriority = normalizeWorkerPriority(rawWorkersPriority);
   const hooksStatus = useSettingsStore((s) => s.hooksStatus);
   const doctorResults = useSettingsStore((s) => s.doctorResults);
+  const doctorLoading = useSettingsStore((s) => s.loading.doctor);
+  const doctorFixing = useSettingsStore((s) => s.doctorFixing);
+  const doctorFixOutcomes = useSettingsStore((s) => s.doctorFixOutcomes);
 
   const loadVault = useSettingsStore((s) => s.loadVault);
   const putKey = useSettingsStore((s) => s.putKey);
@@ -722,8 +1117,6 @@ export function SettingsModal({
   const loadRoutes = useSettingsStore((s) => s.loadRoutes);
   const loadPrivacy = useSettingsStore((s) => s.loadPrivacy);
   const savePrivacy = useSettingsStore((s) => s.savePrivacy);
-  const loadBudget = useSettingsStore((s) => s.loadBudget);
-  const loadUsage = useSettingsStore((s) => s.loadUsage);
   const loadWorkersProbe = useSettingsStore((s) => s.loadWorkersProbe);
   const loadWorkersPriority = useSettingsStore((s) => s.loadWorkersPriority);
   const saveWorkersPriority = useSettingsStore((s) => s.saveWorkersPriority);
@@ -731,6 +1124,7 @@ export function SettingsModal({
   const installHooks = useSettingsStore((s) => s.installHooks);
   const uninstallHooks = useSettingsStore((s) => s.uninstallHooks);
   const runDoctor = useSettingsStore((s) => s.runDoctor);
+  const fixDoctor = useSettingsStore((s) => s.fixDoctor);
 
   // Providers state
   const [activeInputProvider, setActiveInputProvider] = useState<string | null>(null);
@@ -755,29 +1149,42 @@ export function SettingsModal({
   const [customFormSubmitError, setCustomFormSubmitError] = useState<string | null>(null);
   const [isRegisteringCustom, setIsRegisteringCustom] = useState(false);
 
-  // Models & Routing state
-  // (ModelsPanel owns catalog browsing, usage, and routing drafts.)
+  const globalModelTiers = useSettingsStore((s) => s.globalModelTiers);
+  const projectModelTiers = useSettingsStore((s) => s.projectModelTiers);
+  const loadGlobalModelTiers = useSettingsStore((s) => s.loadGlobalModelTiers);
+  const loadProjectModelTiers = useSettingsStore((s) => s.loadProjectModelTiers);
+  const saveProjectModelTiers = useSettingsStore((s) => s.saveProjectModelTiers);
 
-  // Safety Modes state
-  const [safetyModes, setSafetyModes] = useState<SafetyModesConfig>({
-    mutation_mode: "warn",
-    red_team: "advisory",
-    visual_gate: "auto",
-    strict_mode: true,
-  });
-  const [isSavingSafety, setIsSavingSafety] = useState(false);
-  const [safetyStatus, setSafetyStatus] = useState<"idle" | "saved" | "error">("idle");
-  const [safetyError, setSafetyError] = useState<string | null>(null);
+  const [projectUseGlobalDrafts, setProjectUseGlobalDrafts] = useState<
+    Record<string, boolean>
+  >({});
+  const [projectTierOverrideDrafts, setProjectTierOverrideDrafts] = useState<
+    Record<string, PartialModelTiers>
+  >({});
 
-  // Budget state
-  const [editBudgetValue, setEditBudgetValue] = useState<string>("");
-  const [isSavingBudget, setIsSavingBudget] = useState(false);
-  const [budgetStatus, setBudgetStatus] = useState<"idle" | "saved" | "error">("idle");
-  const [budgetError, setBudgetError] = useState<string | null>(null);
+  // Project Settings & Permissions state (per-project overlays)
+  const [projectPolicyDrafts, setProjectPolicyDrafts] = useState<
+    Record<string, "turbo" | "manual">
+  >({});
+  const [projectPermDrafts, setProjectPermDrafts] = useState<
+    Record<string, ProjectPermissionsConfig>
+  >({});
+  const [projectSafetyDrafts, setProjectSafetyDrafts] = useState<
+    Record<string, SafetyModesConfig>
+  >({});
+  const [loadedSafetyByProject, setLoadedSafetyByProject] = useState<
+    Record<string, SafetyModesConfig>
+  >({});
+  const [isSavingProjectSettings, setIsSavingProjectSettings] = useState(false);
+  const [projectSettingsStatus, setProjectSettingsStatus] = useState<"idle" | "saved" | "error">(
+    "idle",
+  );
+  const [projectSettingsError, setProjectSettingsError] = useState<string | null>(null);
 
   // Doctor state
   const [copiedFixIndex, setCopiedFixIndex] = useState<number | null>(null);
   const [isDiagnosing, setIsDiagnosing] = useState(false);
+  const doctorAutoAttemptedRef = useRef<boolean>(false);
 
   const customNameId = useId();
   const customUrlId = useId();
@@ -785,7 +1192,8 @@ export function SettingsModal({
   const customKeyNameId = useId();
   const customKeylessId = useId();
   const customRemoteId = useId();
-  const budgetInputId = useId();
+  const workspaceScopeId = useId();
+  const terminalSandboxId = useId();
   const mutationModeId = useId();
   const redTeamId = useId();
   const visualGateId = useId();
@@ -796,31 +1204,44 @@ export function SettingsModal({
     let cancelled = false;
 
     void loadVault().catch(() => undefined);
-    if (activeTab === "providers" || activeTab === "models") {
+    if (
+      activeTab === "providers" ||
+      activeTab === "models" ||
+      activeTab === "project"
+    ) {
       void loadCatalog().catch(() => undefined);
     }
-    if (activeTab === "models") {
-      void loadRoutes(scopeProjectId).catch(() => undefined);
-      void loadPrivacy(scopeProjectId).catch(() => undefined);
-      void loadUsage(scopeProjectId).catch(() => undefined);
-    }
-    if (activeTab === "budget") {
-      void loadBudget(scopeProjectId).catch(() => undefined);
+    if (activeTab === "models" && targetProjectId) {
+      void loadRoutes(targetProjectId).catch(() => undefined);
+      void loadPrivacy(targetProjectId).catch(() => undefined);
     }
     if (activeTab === "workers") {
       void loadWorkersProbe().catch(() => undefined);
       void loadWorkersPriority().catch(() => undefined);
-      void loadHooksStatus(scopeProjectId).catch(() => undefined);
+      if (targetProjectId) {
+        void loadHooksStatus(targetProjectId).catch(() => undefined);
+      }
     }
-    if (activeTab === "safety" && hasSafetyModesApi && targetProjectId) {
-      void projectsApi
-        .getSafety(targetProjectId)
-        .then((cfg) => {
-          if (!cancelled) {
-            setSafetyModes(cfg);
-          }
-        })
-        .catch(() => undefined);
+    if (activeTab === "project") {
+      if (targetProjectId) {
+        void loadProjectModelTiers(targetProjectId).catch(() => undefined);
+        void loadHooksStatus(targetProjectId).catch(() => undefined);
+      } else {
+        void loadGlobalModelTiers().catch(() => undefined);
+      }
+      if (hasSafetyModesApi && targetProjectId) {
+        void projectsApi
+          .getSafety(targetProjectId)
+          .then((cfg) => {
+            if (!cancelled) {
+              setLoadedSafetyByProject((prev) => ({
+                ...prev,
+                [targetProjectId]: cfg,
+              }));
+            }
+          })
+          .catch(() => undefined);
+      }
     }
 
     return () => {
@@ -829,19 +1250,36 @@ export function SettingsModal({
   }, [
     open,
     activeTab,
-    scopeProjectId,
     targetProjectId,
     hasSafetyModesApi,
     loadVault,
     loadCatalog,
     loadRoutes,
     loadPrivacy,
-    loadBudget,
-    loadUsage,
     loadWorkersProbe,
     loadWorkersPriority,
     loadHooksStatus,
+    loadGlobalModelTiers,
+    loadProjectModelTiers,
   ]);
+
+  // Auto-run diagnostics when Doctor tab opens and no results are cached yet
+  useEffect(() => {
+    if (!open) {
+      doctorAutoAttemptedRef.current = false;
+      return;
+    }
+    if (
+      hasDoctorEndpoint &&
+      activeTab === "doctor" &&
+      doctorResults === null &&
+      !doctorLoading &&
+      !doctorAutoAttemptedRef.current
+    ) {
+      doctorAutoAttemptedRef.current = true;
+      void runDoctor().catch(() => undefined);
+    }
+  }, [open, hasDoctorEndpoint, activeTab, doctorResults, doctorLoading, runDoctor]);
 
   if (!open) return null;
 
@@ -946,6 +1384,12 @@ export function SettingsModal({
     const target = deleteTargetProvider;
     setDeleteTargetProvider(null);
     await deleteKey(target);
+    setTestResults((prev) => {
+      if (!(target in prev)) return prev;
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
     logUiEvent({
       category: "settings.vault",
       level: "INFO",
@@ -1006,89 +1450,100 @@ export function SettingsModal({
     }
   };
 
-  // 4b. Save Safety Modes
-  const handleSaveSafety = async (): Promise<void> => {
+  // Derived project settings & stage routing defaults
+  const activeProject = projects.find((p) => p.id === scopeProjectId) ?? null;
+  const effectivePolicy: "turbo" | "manual" =
+    projectPolicyDrafts[scopeProjectId] ??
+    activeProject?.execution_policy ??
+    (activeProject?.auto_pilot ? "turbo" : "manual");
+  const effectivePermissions: ProjectPermissionsConfig =
+    projectPermDrafts[scopeProjectId] ?? {
+      workspace_scope: activeProject?.permissions?.workspace_scope ?? "custom",
+      allow_external_dirs: activeProject?.permissions?.allow_external_dirs ?? true,
+      terminal_sandbox: activeProject?.permissions?.terminal_sandbox ?? "unrestricted",
+      network_access: activeProject?.permissions?.network_access ?? true,
+      enforce_git_hooks: activeProject?.permissions?.enforce_git_hooks ?? true,
+    };
+  const safetyModes: SafetyModesConfig =
+    projectSafetyDrafts[scopeProjectId] ??
+    loadedSafetyByProject[scopeProjectId] ?? {
+      mutation_mode: "off",
+      red_team: "advisory",
+      visual_gate: "auto",
+      strict_mode: true,
+    };
+
+  const setProjectSafetyModes = (next: SafetyModesConfig): void => {
+    setProjectSettingsStatus("idle");
+    setProjectSettingsError(null);
+    setProjectSafetyDrafts((prev) => ({ ...prev, [scopeProjectId]: next }));
+  };
+
+  const loadedProjectTiers = projectModelTiers[scopeProjectId] ?? null;
+  const effectiveGlobalTiers: ModelTiersProfile =
+    loadedProjectTiers?.global_profile ??
+    globalModelTiers ?? {
+      tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+      tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
+      tier3_reviewer: { provider: "antigravity_cli", model: "claude-sonnet-5-5-medium" },
+      tier4_fast: { provider: "antigravity_cli", model: "gemini-3.8-flash-medium" },
+    };
+  const effectiveUseGlobalModels: boolean =
+    projectUseGlobalDrafts[scopeProjectId] ??
+    loadedProjectTiers?.use_global_models ??
+    true;
+  const effectiveProjectTierOverrides: PartialModelTiers =
+    projectTierOverrideDrafts[scopeProjectId] ??
+    loadedProjectTiers?.overrides ??
+    {};
+
+  // 4b. Save Project Settings, Permissions & 4-Tier Model Inheritance
+  const handleSaveProjectSettings = async (): Promise<void> => {
     if (!targetProjectId) {
-      setSafetyStatus("error");
-      setSafetyError("No active project selected");
+      setProjectSettingsStatus("error");
+      setProjectSettingsError("No active project selected");
       return;
     }
-    setIsSavingSafety(true);
-    setSafetyStatus("idle");
-    setSafetyError(null);
+    setIsSavingProjectSettings(true);
+    setProjectSettingsStatus("idle");
+    setProjectSettingsError(null);
     try {
-      const updated = await projectsApi.updateSafety(targetProjectId, safetyModes);
-      setSafetyModes(updated);
-      setSafetyStatus("saved");
+      const patchPayload: PatchProjectRequest = {
+        execution_policy: effectivePolicy,
+        auto_pilot: effectivePolicy === "turbo",
+        permissions: effectivePermissions,
+        ...(hasSafetyModesApi ? { safety: safetyModes } : {}),
+      };
+      await updateProject(targetProjectId, patchPayload);
+      await saveProjectModelTiers(targetProjectId, {
+        use_global_models: effectiveUseGlobalModels,
+        tiers: effectiveUseGlobalModels ? {} : effectiveProjectTierOverrides,
+      });
+      setProjectSettingsStatus("saved");
       logUiEvent({
-        category: "settings.safety",
+        category: "settings.project",
         level: "INFO",
         component: "SettingsModal",
-        message: "Saved project safety modes",
+        message: "Saved project permissions and 4-tier model preferences",
         detail: {
           project_id: targetProjectId,
-          mutation_mode: updated.mutation_mode,
-          red_team: updated.red_team,
-          visual_gate: updated.visual_gate,
-          strict_mode: updated.strict_mode,
+          execution_policy: effectivePolicy,
+          use_global_models: effectiveUseGlobalModels,
         },
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setSafetyStatus("error");
-      setSafetyError(msg);
+      setProjectSettingsStatus("error");
+      setProjectSettingsError(msg);
       logUiEvent({
-        category: "settings.safety",
+        category: "settings.project",
         level: "ERROR",
         component: "SettingsModal",
-        message: `Failed saving project safety modes: ${msg}`,
+        message: `Failed saving project settings: ${msg}`,
         detail: { project_id: targetProjectId, error: msg },
       });
     } finally {
-      setIsSavingSafety(false);
-    }
-  };
-
-  // 4c. Save Daily Budget
-  const handleSaveBudget = async (): Promise<void> => {
-    const parsedBudget = Number.parseFloat(editBudgetValue);
-    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
-      setBudgetStatus("error");
-      setBudgetError("Enter a valid non-negative USD amount");
-      return;
-    }
-    if (!targetProjectId) {
-      setBudgetStatus("error");
-      setBudgetError("No active project selected");
-      return;
-    }
-    setIsSavingBudget(true);
-    setBudgetStatus("idle");
-    setBudgetError(null);
-    try {
-      const updated = await llmApi.updateProjectBudget(targetProjectId, parsedBudget);
-      useSettingsStore.setState({ budget: updated });
-      setBudgetStatus("saved");
-      logUiEvent({
-        category: "settings.budget",
-        level: "INFO",
-        component: "SettingsModal",
-        message: `Saved project daily budget ($${parsedBudget.toFixed(2)})`,
-        detail: { project_id: targetProjectId, budget: parsedBudget },
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setBudgetStatus("error");
-      setBudgetError(msg);
-      logUiEvent({
-        category: "settings.budget",
-        level: "ERROR",
-        component: "SettingsModal",
-        message: `Failed saving project daily budget: ${msg}`,
-        detail: { project_id: targetProjectId, error: msg },
-      });
-    } finally {
-      setIsSavingBudget(false);
+      setIsSavingProjectSettings(false);
     }
   };
 
@@ -1144,7 +1599,7 @@ export function SettingsModal({
     }
   };
 
-  // 7. Diagnostics trigger
+  // 7. Diagnostics trigger & safe reversible fix
   const handleRunDoctor = async (): Promise<void> => {
     setIsDiagnosing(true);
     try {
@@ -1160,21 +1615,134 @@ export function SettingsModal({
     }
   };
 
-  const navItems: { id: string; label: string }[] = [
-    { id: "models", label: "Project models" },
-    { id: "providers", label: "API keys" },
-    { id: "custom", label: "Custom endpoint" },
-    { id: "workers", label: "Workers (CLI)" },
-    { id: "safety", label: "Safety" },
-    { id: "budget", label: "Budget" },
-    { id: "doctor", label: "Doctor" },
+  const handleFixSafeDoctor = async (): Promise<void> => {
+    setIsDiagnosing(true);
+    try {
+      await fixDoctor();
+      logUiEvent({
+        category: "settings.doctor",
+        level: "INFO",
+        component: "SettingsModal",
+        message: "Executed safe reversible doctor fixes",
+      });
+    } finally {
+      setIsDiagnosing(false);
+    }
+  };
+
+  const buildDoctorRepairPrompt = (issues: readonly DoctorCheckItem[]): string => {
+    const lines = issues.map((chk) => {
+      const checkId = chk.id ?? chk.check;
+      const cause = chk.cause?.trim() || "unspecified";
+      const fixCmd = chk.fix_command?.trim() || "none";
+      return `- [${chk.status}] ${checkId} (${chk.check}) — Cause: ${cause} | Suggested fix: ${fixCmd}`;
+    });
+    return [
+      "Doctor Deep Analyze & AI Bug Fix Request",
+      "The following diagnostic checks require automated investigation and repair:",
+      ...lines,
+      "Inspect root causes, apply minimal safe fixes, and verify that all affected checks pass.",
+    ].join("\n");
+  };
+
+  const dispatchDoctorAiFix = async (
+    issues: readonly DoctorCheckItem[],
+  ): Promise<void> => {
+    if (issues.length === 0) return;
+    const allProjects = useProjectsStore.getState().projects;
+    const selfProject = allProjects.find((p) => isSelfUpdateProject(p));
+    const targetProjectId =
+      selfProject?.id ??
+      projectId ??
+      activeProjectId ??
+      allProjects[0]?.id ??
+      null;
+    if (!targetProjectId) {
+      logUiEvent({
+        category: "settings.doctor",
+        level: "WARN",
+        component: "SettingsModal",
+        message: "No active or self-update project available for AI doctor fix",
+      });
+      return;
+    }
+
+    const chatsState = useChatsStore.getState();
+    const existingBucket = chatsState.byProject[targetProjectId];
+    let targetChatId =
+      existingBucket?.activeId ?? existingBucket?.sessions[0]?.id ?? null;
+    if (!targetChatId) {
+      const created = await chatsState.create(targetProjectId, {
+        title: "Doctor AI Bug Fix",
+      });
+      targetChatId = created.id;
+    }
+
+    const prompt = buildDoctorRepairPrompt(issues);
+    onClose();
+    logUiEvent({
+      category: "settings.doctor",
+      level: "INFO",
+      component: "SettingsModal",
+      message: "Dispatched doctor AI bug fix prompt to agent chat",
+      detail: {
+        project_id: targetProjectId,
+        chat_id: targetChatId,
+        issue_count: issues.length,
+      },
+    });
+    await useChatsStore.getState().send(targetProjectId, targetChatId, prompt, "agent");
+  };
+
+  const handleDeepAnalyzeAndFixDoctor = async (): Promise<void> => {
+    setIsDiagnosing(true);
+    try {
+      await fixDoctor();
+      const refreshed = useSettingsStore.getState().doctorResults;
+      const remaining = Array.isArray(refreshed?.checks)
+        ? (refreshed.checks as DoctorCheckItem[]).filter(
+            (c) => c.status === "FAIL" || c.status === "WARN",
+          )
+        : [];
+      if (remaining.length > 0) {
+        await dispatchDoctorAiFix(remaining);
+      } else {
+        logUiEvent({
+          category: "settings.doctor",
+          level: "INFO",
+          component: "SettingsModal",
+          message: "All doctor issues resolved by 0-token safe repair",
+        });
+      }
+    } finally {
+      setIsDiagnosing(false);
+    }
+  };
+
+  const navItems: {
+    id: string;
+    label: string;
+    icon: ComponentType<{ size?: number; className?: string }>;
+  }[] = [
+    { id: "general", label: "General & Appearance", icon: Sliders },
+    { id: "providers", label: "API Keys", icon: KeyRound },
+    { id: "models", label: "Models", icon: Layers },
+    { id: "workers", label: "Workers (CLI)", icon: Terminal },
+    { id: "project", label: "Project Settings & Permissions", icon: FolderGit2 },
+    { id: "doctor", label: "Doctor", icon: Stethoscope },
   ];
-  const projectScoped = ["models", "workers", "safety", "budget"].includes(activeTab);
+  const projectScoped = ["models", "workers", "project"].includes(activeTab);
+
+  const hasFixableDoctorIssues = Array.isArray(doctorResults?.checks)
+    ? (doctorResults.checks as DoctorCheckItem[]).some(
+        (c) => c.status === "WARN" || c.status === "FAIL",
+      )
+    : false;
 
   return (
     <Modal
       open={open}
-      title="System Settings"
+      title="Settings"
       size="xl"
       onClose={onClose}
       footer={
@@ -1186,46 +1754,91 @@ export function SettingsModal({
       }
     >
       <div
-        className={`flex h-[72vh] min-h-[540px] flex-col ${className ?? ""}`}
+        className={`flex h-[68vh] min-h-[480px] flex-col rounded-lg bg-[var(--color-surface)]/80 backdrop-blur-md ${className ?? ""}`}
         data-testid="settings-modal"
       >
         <div className="flex min-h-0 flex-1">
           <nav
             aria-label="Settings sections"
-            className="w-48 shrink-0 space-y-1 border-r border-border pr-2"
+            className="flex w-60 shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-border/80 bg-background/40 p-2.5"
           >
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`settings-nav-${item.id}`}
-                aria-current={activeTab === item.id ? "page" : undefined}
-                onClick={() => {
-                  setTabSelection({ sessionKey: modalSessionKey, tab: item.id });
-                  setBudgetStatus("idle");
-                  setBudgetError(null);
-                  setSafetyStatus("idle");
-                  setSafetyError(null);
-                  logUiEvent({
-                    category: "settings.nav",
-                    level: "INFO",
-                    component: "SettingsModal",
-                    message: `Switched settings tab to ${item.id}`,
-                    detail: { tab: item.id },
-                  });
-                }}
-                className={`w-full rounded px-2 py-1.5 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                  activeTab === item.id
-                    ? "bg-muted-bg font-medium text-foreground"
-                    : "text-muted hover:bg-muted-bg hover:text-foreground"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            <div className="space-y-1">
+              {navItems.map((item) => {
+                const NavIcon = item.icon;
+                const isSelected =
+                  activeTab === item.id ||
+                  (item.id === "providers" && activeTab === "custom");
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`settings-nav-${item.id}`}
+                    aria-current={isSelected ? "page" : undefined}
+                    onClick={() => {
+                      setTabSelection({ sessionKey: modalSessionKey, tab: item.id });
+                      setProjectSettingsStatus("idle");
+                      setProjectSettingsError(null);
+                      logUiEvent({
+                        category: "settings.nav",
+                        level: "INFO",
+                        component: "SettingsModal",
+                        message: `Switched settings tab to ${item.id}`,
+                        detail: { tab: item.id },
+                      });
+                    }}
+                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      isSelected
+                        ? "border-l-2 border-primary bg-primary/12 font-semibold text-foreground"
+                        : "text-muted hover:bg-muted-bg hover:text-foreground"
+                    }`}
+                  >
+                    <NavIcon size={14} className="shrink-0 opacity-85" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+
+              {projects.length > 0 && (
+                <div
+                  data-testid="settings-nav-projects"
+                  className="mt-4 border-t border-border/70 pt-3"
+                >
+                  <div className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                    Projects
+                  </div>
+                  <div className="space-y-1">
+                    {projects.map((proj) => {
+                      const isProjectActive =
+                        activeTab === "project" && scopeProjectId === proj.id;
+                      return (
+                        <button
+                          key={proj.id}
+                          type="button"
+                          data-testid={`settings-project-link-${proj.id}`}
+                          onClick={() => {
+                            setScopeOverride(proj.id);
+                            setTabSelection({ sessionKey: modalSessionKey, tab: "project" });
+                            setProjectSettingsStatus("idle");
+                            setProjectSettingsError(null);
+                          }}
+                          className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                            isProjectActive
+                              ? "bg-muted-bg font-medium text-foreground"
+                              : "text-muted hover:bg-muted-bg/60 hover:text-foreground"
+                          }`}
+                        >
+                          <FolderGit2 size={13} className="shrink-0 opacity-75" />
+                          <span className="truncate">{proj.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           </nav>
 
-          <div className="min-w-0 flex-1 space-y-3 overflow-y-auto pl-4">
+          <div className="min-w-0 flex-1 space-y-4 overflow-y-auto p-4">
             {projectScoped && (
               <label className="flex items-center gap-2 text-xs text-muted">
                 Project scope
@@ -1234,12 +1847,10 @@ export function SettingsModal({
                   value={scopeProjectId}
                   onChange={(event) => {
                     setScopeOverride(event.target.value);
-                    setBudgetStatus("idle");
-                    setBudgetError(null);
-                    setSafetyStatus("idle");
-                    setSafetyError(null);
+                    setProjectSettingsStatus("idle");
+                    setProjectSettingsError(null);
                   }}
-                  className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                  className="rounded border border-border bg-background px-2.5 py-1 text-xs text-foreground"
                 >
                   {projects.length === 0 && (
                     <option value={scopeProjectId}>{scopeProjectId}</option>
@@ -1252,21 +1863,201 @@ export function SettingsModal({
                 </select>
               </label>
             )}
+
+          {/* ================================================================
+              TAB 0: GENERAL & APPEARANCE
+              ================================================================ */}
+          {activeTab === "general" && (
+            <div className="space-y-4 text-xs" data-testid="tab-general">
+              <Card title="Interface Layout">
+                <div
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                  data-testid="interface-layout-selector"
+                >
+                  {(
+                    [
+                      {
+                        id: "focus",
+                        title: "Focus Mode",
+                        description:
+                          "Simplified interface for fast prompting and 5-stage tracking",
+                      },
+                      {
+                        id: "pro",
+                        title: "Software Engineering (Pro)",
+                        description:
+                          "Full interface with project drawers, chat tree, and engineering tools",
+                      },
+                    ] as const
+                  ).map((card) => {
+                    const selected = uiMode === card.id;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        data-testid={`layout-card-${card.id}`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setUiMode(card.id);
+                          logUiEvent({
+                            category: "settings.general",
+                            level: "INFO",
+                            component: "SettingsModal",
+                            message: `Switched interface layout to ${card.id}`,
+                            detail: { ui_mode: card.id },
+                          });
+                        }}
+                        className={`flex flex-col gap-1.5 rounded-lg border p-3.5 text-left transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          selected
+                            ? "border-primary bg-primary/12 shadow-[0_0_0_1px_var(--color-primary)]"
+                            : "border-border bg-[var(--color-surface)] hover:border-primary/50 hover:bg-raised"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-foreground">
+                            {card.title}
+                          </span>
+                          {selected && <Badge tone="info">Active</Badge>}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--color-fg-muted)]">
+                          {card.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+
+              <Card title="Default Execution Policy">
+                <div
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                  data-testid="default-execution-policy"
+                >
+                  {(
+                    [
+                      {
+                        id: "turbo" as DefaultExecutionPolicy,
+                        title: "Turbo / Auto-pilot",
+                        description:
+                          "Automatically advance verified build, lint, and test stages without manual prompts.",
+                      },
+                      {
+                        id: "manual" as DefaultExecutionPolicy,
+                        title: "Manual Review",
+                        description:
+                          "Require explicit human confirmation before executing plans, file writes, or gate promotion.",
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = defaultExecutionPolicy === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`policy-card-${opt.id}`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setDefaultExecutionPolicy(opt.id);
+                        }}
+                        className={`flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          selected
+                            ? "border-primary bg-primary/10"
+                            : "border-border bg-[var(--color-surface)] hover:border-primary/50 hover:bg-raised"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-foreground">{opt.title}</span>
+                          {selected && <Badge tone="success">Selected</Badge>}
+                        </div>
+                        <p className="text-[11px] text-[var(--color-fg-muted)]">
+                          {opt.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+
+              <Card title="Appearance & Theme">
+                <div className="flex flex-wrap gap-2.5" data-testid="theme-selector">
+                  {(
+                    [
+                      { id: "dark" as ThemePreference, label: "Obsidian Dark", swatch: "#050507" },
+                      {
+                        id: "midnight" as ThemePreference,
+                        label: "Midnight Rose",
+                        swatch: "#1a1124",
+                      },
+                      { id: "light" as ThemePreference, label: "Daylight Light", swatch: "#f6f7fb" },
+                    ] as const
+                  ).map((item) => {
+                    const selected = theme === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`theme-option-${item.id}`}
+                        aria-pressed={selected}
+                        onClick={() => setTheme(item.id)}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          selected
+                            ? "border-primary bg-primary/12 text-foreground"
+                            : "border-border bg-[var(--color-surface)] text-muted hover:text-foreground"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 rounded-full border border-border"
+                          style={{ backgroundColor: item.swatch }}
+                        />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+            </div>
+          )}
+
           {/* ================================================================
               TAB 1: PROVIDERS
               ================================================================ */}
           {activeTab === "providers" && (
             <div className="space-y-4" data-testid="tab-providers">
-              <div className="text-xs text-[var(--color-fg-muted)]">
-                Configure LLM provider API credentials. Secrets are masked and stored securely in the system vault.
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-[var(--color-fg-muted)]">
+                  Configure LLM provider API credentials. Secrets are masked and stored securely in the system vault.
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="open-custom-endpoint-btn"
+                  onClick={() =>
+                    setTabSelection({ sessionKey: modalSessionKey, tab: "custom" })
+                  }
+                >
+                  Custom OpenAI-Compatible Endpoint
+                </Button>
               </div>
 
               <div className="space-y-3">
                 {keyProviders.map((brand) => {
                   const provider = brand.id;
+                  const isKeyless = Boolean(brand.keyless);
+                  const isAntigravityCli = provider === "antigravity_cli";
                   const configured = Boolean(brand.key_set) || isKeyConfigured(provider);
                   const isSettingThis = activeInputProvider === provider;
                   const testRes = testResults[provider];
+
+                  const keyStateLabel = isKeyless
+                    ? isAntigravityCli
+                      ? brand.key_set
+                        ? "Session Quota · Ready"
+                        : "CLI Not Detected"
+                      : "Local · No API Key"
+                    : configured
+                    ? "••••••••••••"
+                    : "not set";
 
                   return (
                     <div
@@ -1279,11 +2070,26 @@ export function SettingsModal({
                           <span className="font-medium text-sm text-[var(--color-fg)]">
                             {brand.label}
                           </span>
+                          {isKeyless && (
+                            <span data-testid={`provider-auth-badge-${provider}`}>
+                              <Badge
+                                tone={
+                                  isAntigravityCli
+                                    ? brand.key_set
+                                      ? "success"
+                                      : "warning"
+                                    : "neutral"
+                                }
+                              >
+                                {isAntigravityCli ? "Session Quota" : "Local"}
+                              </Badge>
+                            </span>
+                          )}
                           <span
                             data-testid={`key-state-${provider}`}
                             className="font-mono text-xs text-[var(--color-fg-muted)]"
                           >
-                            {configured ? "••••••••••••" : "not set"}
+                            {keyStateLabel}
                           </span>
                           {testRes && (
                             <span
@@ -1298,16 +2104,18 @@ export function SettingsModal({
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setActiveInputProvider(isSettingThis ? null : provider);
-                              setSecretInput("");
-                            }}
-                          >
-                            {configured ? "Replace key" : "Set key"}
-                          </Button>
+                          {!isKeyless && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setActiveInputProvider(isSettingThis ? null : provider);
+                                setSecretInput("");
+                              }}
+                            >
+                              {configured ? "Replace key" : "Set key"}
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -1319,19 +2127,21 @@ export function SettingsModal({
                           >
                             Test connection
                           </Button>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            disabled={!configured}
-                            onClick={() => setDeleteTargetProvider(provider)}
-                          >
-                            Delete
-                          </Button>
+                          {!isKeyless && (
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              disabled={!configured}
+                              onClick={() => setDeleteTargetProvider(provider)}
+                            >
+                              Delete
+                            </Button>
+                          )}
                         </div>
                       </div>
 
                       {/* Password input shown strictly in local component state */}
-                      {isSettingThis && (
+                      {!isKeyless && isSettingThis && (
                         <div
                           data-testid={`key-input-container-${provider}`}
                           className="pt-2 border-t border-[var(--color-border)] flex gap-2 items-center"
@@ -1584,7 +2394,10 @@ export function SettingsModal({
               ================================================================ */}
           {activeTab === "models" && (
             <div className="space-y-4 text-xs" data-testid="tab-models">
-              <ModelsPanel key={scopeProjectId} projectId={scopeProjectId} />
+              <ModelsPanel
+                key={targetProjectId ?? "none"}
+                projectId={targetProjectId ?? ""}
+              />
 
               <Card title="Privacy Settings">
                 <div className="space-y-4">
@@ -1655,10 +2468,18 @@ export function SettingsModal({
               ================================================================ */}
           {activeTab === "workers" && (
             <div className="space-y-4 text-xs" data-testid="tab-workers">
+              {/* Execution Mode (CLI vs Direct API), Preflight & Custom CLI Manifests */}
+              <ExecutionModeSection
+                projectId={targetProjectId}
+                onCatalogChanged={() => {
+                  setCatalogRefreshKey((k) => k + 1);
+                }}
+              />
               {/* Coding CLI Tool Integration, Model Sync & 5-Step Setup Wizard */}
               <CliToolWizardSection
                 key={targetProjectId ?? "none"}
                 projectId={targetProjectId}
+                catalogRefreshKey={catalogRefreshKey}
               />
 
               {/* Adapter Priority Reordering */}
@@ -1766,25 +2587,34 @@ export function SettingsModal({
                     <div className="text-[var(--color-fg-muted)]">
                       Status:{" "}
                       <span className="font-semibold text-[var(--color-fg)]" data-testid="hooks-status">
-                        {hooksStatus && (hooksStatus["installed"] || hooksStatus["ok"])
-                          ? "Installed"
-                          : "Not installed"}
+                        {!targetProjectId
+                          ? "No project selected"
+                          : isHooksInstalled(hooksStatus)
+                            ? "Installed"
+                            : "Not installed"}
                       </span>
+                      {targetProjectId && hooksStatus?.["git_initialized"] === false && (
+                        <span className="ml-2 text-[11px] text-[var(--color-fg-muted)]">
+                          (Git repository not initialized)
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <Button
                       variant="primary"
                       size="sm"
+                      disabled={!targetProjectId}
                       onClick={() => {
+                        if (!targetProjectId) return;
                         logUiEvent({
                           category: "settings.hooks",
                           level: "INFO",
                           component: "SettingsModal",
                           message: "Installing git verification hooks",
-                          detail: { project_id: scopeProjectId },
+                          detail: { project_id: targetProjectId },
                         });
-                        void installHooks(scopeProjectId).catch(() => undefined);
+                        void installHooks(targetProjectId).catch(() => undefined);
                       }}
                     >
                       Install/Repair hooks
@@ -1792,15 +2622,17 @@ export function SettingsModal({
                     <Button
                       variant="secondary"
                       size="sm"
+                      disabled={!targetProjectId}
                       onClick={() => {
+                        if (!targetProjectId) return;
                         logUiEvent({
                           category: "settings.hooks",
                           level: "INFO",
                           component: "SettingsModal",
                           message: "Removing git verification hooks",
-                          detail: { project_id: scopeProjectId },
+                          detail: { project_id: targetProjectId },
                         });
-                        void uninstallHooks(scopeProjectId).catch(() => undefined);
+                        void uninstallHooks(targetProjectId).catch(() => undefined);
                       }}
                     >
                       Remove hooks
@@ -1812,231 +2644,491 @@ export function SettingsModal({
           )}
 
           {/* ================================================================
-              TAB 5: SAFETY MODES
+              TAB 5: PROJECT SETTINGS & PERMISSIONS
               ================================================================ */}
-          {activeTab === "safety" && (
-            <div className="space-y-4 text-xs" data-testid="tab-safety">
-              {!hasSafetyModesApi ? (
-                /* Read-only display with source citation */
-                <Card
-                  title="Active Safety Configurations"
-                  actions={<Badge tone="neutral">set in policy.toml</Badge>}
-                >
-                  <div className="space-y-3" data-testid="safety-readonly-panel">
-                    <div className="flex justify-between p-2 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
-                      <span>Mutation mode</span>
-                      <span className="font-mono font-medium">{safetyModes.mutation_mode}</span>
+          {activeTab === "project" && (
+            <div className="space-y-4 text-xs" data-testid="tab-project">
+              <Card
+                title="Permissions & Execution Policy"
+                actions={
+                  <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    {activeProject ? activeProject.name : scopeProjectId}
+                  </span>
+                }
+              >
+                <div className="space-y-4" data-testid="project-permissions-card">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      data-testid="project-policy-turbo"
+                      aria-pressed={effectivePolicy === "turbo"}
+                      onClick={() => {
+                        setProjectSettingsStatus("idle");
+                        setProjectPolicyDrafts((prev) => ({
+                          ...prev,
+                          [scopeProjectId]: "turbo",
+                        }));
+                      }}
+                      className={`rounded-lg border p-3 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        effectivePolicy === "turbo"
+                          ? "border-primary bg-primary/12"
+                          : "border-border bg-[var(--color-surface)] hover:bg-raised"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground">Turbo (Auto-pilot)</span>
+                        {effectivePolicy === "turbo" && <Badge tone="success">Active</Badge>}
+                      </div>
+                      <p className="mt-1 text-[11px] text-[var(--color-fg-muted)]">
+                        Auto-proceed through verified plan &amp; gate stages for this project.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="project-policy-manual"
+                      aria-pressed={effectivePolicy === "manual"}
+                      onClick={() => {
+                        setProjectSettingsStatus("idle");
+                        setProjectPolicyDrafts((prev) => ({
+                          ...prev,
+                          [scopeProjectId]: "manual",
+                        }));
+                      }}
+                      className={`rounded-lg border p-3 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        effectivePolicy === "manual"
+                          ? "border-primary bg-primary/12"
+                          : "border-border bg-[var(--color-surface)] hover:bg-raised"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground">Manual Approval</span>
+                        {effectivePolicy === "manual" && <Badge tone="info">Active</Badge>}
+                      </div>
+                      <p className="mt-1 text-[11px] text-[var(--color-fg-muted)]">
+                        Require explicit approval before plan execution and mutations.
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor={workspaceScopeId}
+                        className="mb-1 block text-[var(--color-fg-muted)]"
+                      >
+                        Workspace folder access scope
+                      </label>
+                      <select
+                        id={workspaceScopeId}
+                        aria-label="Workspace folder access scope"
+                        data-testid="perm-workspace-scope"
+                        value={effectivePermissions.workspace_scope}
+                        onChange={(e) => {
+                          setProjectSettingsStatus("idle");
+                          setProjectPermDrafts((prev) => ({
+                            ...prev,
+                            [scopeProjectId]: {
+                              ...effectivePermissions,
+                              workspace_scope: e.target.value as ProjectPermissionsConfig["workspace_scope"],
+                            },
+                          }));
+                        }}
+                        className="w-full rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-[var(--color-fg)]"
+                      >
+                        <option value="repo_only">Repository folder only</option>
+                        <option value="repo_and_docs">Repository + project docs</option>
+                        <option value="custom">Configured allowed roots</option>
+                      </select>
                     </div>
-                    <div className="flex justify-between p-2 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
-                      <span>Red team evaluation</span>
-                      <span className="font-mono font-medium">{safetyModes.red_team}</span>
-                    </div>
-                    <div className="flex justify-between p-2 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
-                      <span>Visual inspection gate</span>
-                      <span className="font-mono font-medium">{safetyModes.visual_gate}</span>
-                    </div>
-                    <div className="flex justify-between p-2 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
-                      <span>Strict architecture mode</span>
-                      <span className="font-mono font-medium">
-                        {safetyModes.strict_mode ? "ON" : "OFF"}
-                      </span>
+
+                    <div>
+                      <label
+                        htmlFor={terminalSandboxId}
+                        className="mb-1 block text-[var(--color-fg-muted)]"
+                      >
+                        Terminal sandbox mode
+                      </label>
+                      <select
+                        id={terminalSandboxId}
+                        aria-label="Terminal sandbox mode"
+                        data-testid="perm-terminal-sandbox"
+                        value={effectivePermissions.terminal_sandbox}
+                        onChange={(e) => {
+                          setProjectSettingsStatus("idle");
+                          setProjectPermDrafts((prev) => ({
+                            ...prev,
+                            [scopeProjectId]: {
+                              ...effectivePermissions,
+                              terminal_sandbox: e.target.value as ProjectPermissionsConfig["terminal_sandbox"],
+                            },
+                          }));
+                        }}
+                        className="w-full rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-[var(--color-fg)]"
+                      >
+                        <option value="workspace_write">Workspace write sandbox</option>
+                        <option value="read_only">Read-only workspace</option>
+                        <option value="unrestricted">Unrestricted host terminal</option>
+                      </select>
                     </div>
                   </div>
-                </Card>
-              ) : (
-                /* Editable controls when API exists */
-                <Card title="Configure Safety Modes">
-                  <div className="space-y-3" data-testid="safety-controls-panel">
-                    <div>
-                      <label htmlFor={mutationModeId} className="block text-[var(--color-fg-muted)] mb-1">
-                        Mutation mode
-                      </label>
-                      <select
-                        id={mutationModeId}
-                        aria-label="Mutation mode"
-                        value={safetyModes.mutation_mode}
-                        onChange={(e) =>
-                          setSafetyModes({
-                            ...safetyModes,
-                            mutation_mode: e.target.value as "off" | "warn" | "block",
-                          })
-                        }
-                        className="w-full px-2 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                      >
-                        <option value="off">off</option>
-                        <option value="warn">warn</option>
-                        <option value="block">block</option>
-                      </select>
-                    </div>
 
-                    <div>
-                      <label htmlFor={redTeamId} className="block text-[var(--color-fg-muted)] mb-1">
-                        Red team
-                      </label>
-                      <select
-                        id={redTeamId}
-                        aria-label="Red team"
-                        value={safetyModes.red_team}
-                        onChange={(e) =>
-                          setSafetyModes({
-                            ...safetyModes,
-                            red_team: e.target.value as "off" | "advisory" | "block_high",
-                          })
-                        }
-                        className="w-full px-2 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                      >
-                        <option value="off">off</option>
-                        <option value="advisory">advisory</option>
-                        <option value="block_high">block_high</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor={visualGateId} className="block text-[var(--color-fg-muted)] mb-1">
-                        Visual gate
-                      </label>
-                      <select
-                        id={visualGateId}
-                        aria-label="Visual gate"
-                        value={safetyModes.visual_gate}
-                        onChange={(e) =>
-                          setSafetyModes({
-                            ...safetyModes,
-                            visual_gate: e.target.value as "off" | "auto" | "on",
-                          })
-                        }
-                        className="w-full px-2 py-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                      >
-                        <option value="off">off</option>
-                        <option value="auto">auto</option>
-                        <option value="on">on</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2">
-                      <span className="text-[var(--color-fg)]">Strict mode</span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="flex cursor-pointer items-center justify-between gap-2 rounded border border-border bg-[var(--color-surface-hover)] p-2.5">
+                      <span className="text-[var(--color-fg)]">External dir read/write</span>
                       <input
                         type="checkbox"
-                        aria-label="Strict mode"
-                        checked={safetyModes.strict_mode}
+                        aria-label="External directory read/write"
+                        data-testid="perm-external-dirs"
+                        checked={effectivePermissions.allow_external_dirs}
                         onChange={(e) => {
-                          setSafetyStatus("idle");
-                          setSafetyModes({ ...safetyModes, strict_mode: e.target.checked });
+                          setProjectSettingsStatus("idle");
+                          setProjectPermDrafts((prev) => ({
+                            ...prev,
+                            [scopeProjectId]: {
+                              ...effectivePermissions,
+                              allow_external_dirs: e.target.checked,
+                            },
+                          }));
                         }}
-                        className="w-4 h-4"
+                        className="h-4 w-4"
                       />
-                    </div>
+                    </label>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
-                      <div className="flex items-center gap-2">
-                        {safetyStatus === "saved" && (
-                          <span data-testid="safety-save-status">
-                            <Badge tone="success">Safety policy saved</Badge>
-                          </span>
-                        )}
-                        {safetyStatus === "error" && (
-                          <span data-testid="safety-save-status">
-                            <Badge tone="danger">{safetyError ?? "Save failed"}</Badge>
-                          </span>
-                        )}
-                      </div>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="safety-save-btn"
-                        loading={isSavingSafety}
-                        disabled={isSavingSafety}
-                        onClick={() => {
-                          void handleSaveSafety();
+                    <label className="flex cursor-pointer items-center justify-between gap-2 rounded border border-border bg-[var(--color-surface-hover)] p-2.5">
+                      <span className="text-[var(--color-fg)]">Network access in sandbox</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Network access in sandbox"
+                        data-testid="perm-network-access"
+                        checked={effectivePermissions.network_access}
+                        onChange={(e) => {
+                          setProjectSettingsStatus("idle");
+                          setProjectPermDrafts((prev) => ({
+                            ...prev,
+                            [scopeProjectId]: {
+                              ...effectivePermissions,
+                              network_access: e.target.checked,
+                            },
+                          }));
                         }}
-                      >
-                        Save Safety Modes
-                      </Button>
-                    </div>
-                  </div>
-                </Card>
-              )}
-            </div>
-          )}
+                        className="h-4 w-4"
+                      />
+                    </label>
 
-          {/* ================================================================
-              TAB 6: BUDGET
-              ================================================================ */}
-          {activeTab === "budget" && (
-            <div className="space-y-4 text-xs" data-testid="tab-budget">
-              <Card
-                title="Daily Spending Quota"
-                actions={!hasBudgetEditEndpoint ? <Badge tone="neutral">set in policy.toml</Badge> : undefined}
-              >
-                <div className="space-y-3">
-                  <div className="flex justify-between p-2.5 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
-                    <span className="text-[var(--color-fg-muted)]">Daily budget:</span>
-                    <span className="font-mono font-medium text-[var(--color-fg)]" data-testid="budget-display">
-                      {budget?.budget !== null && budget?.budget !== undefined
-                        ? `$${budget.budget.toFixed(2)}`
-                        : "No budget set"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between p-2.5 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded">
-                    <span className="text-[var(--color-fg-muted)]">Spent today:</span>
-                    <span className="font-mono font-medium text-[var(--color-fg)]">
-                      ${(budget?.spent_today ?? 0).toFixed(2)}
-                    </span>
+                    <label className="flex cursor-pointer items-center justify-between gap-2 rounded border border-border bg-[var(--color-surface-hover)] p-2.5">
+                      <span className="text-[var(--color-fg)]">Enforce git hooks</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Enforce git hooks"
+                        data-testid="perm-enforce-hooks"
+                        checked={effectivePermissions.enforce_git_hooks}
+                        onChange={(e) => {
+                          setProjectSettingsStatus("idle");
+                          setProjectPermDrafts((prev) => ({
+                            ...prev,
+                            [scopeProjectId]: {
+                              ...effectivePermissions,
+                              enforce_git_hooks: e.target.checked,
+                            },
+                          }));
+                        }}
+                        className="h-4 w-4"
+                      />
+                    </label>
                   </div>
 
-                  {hasBudgetEditEndpoint && (
-                    <div className="space-y-2 pt-2">
-                      <div className="flex gap-2 items-center" data-testid="budget-edit-form">
-                        <label htmlFor={budgetInputId} className="sr-only">
-                          Daily budget amount
-                        </label>
-                        <input
-                          id={budgetInputId}
-                          type="number"
-                          step="0.50"
-                          min="0"
-                          aria-label="Daily budget amount"
-                          value={editBudgetValue}
-                          onChange={(e) => {
-                            setBudgetStatus("idle");
-                            setBudgetError(null);
-                            setEditBudgetValue(e.target.value);
-                          }}
-                          placeholder="Enter daily USD budget..."
-                          className="flex-1 px-3 py-1.5 bg-[var(--color-surface)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
-                        />
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          data-testid="budget-save-btn"
-                          loading={isSavingBudget}
-                          disabled={isSavingBudget}
-                          onClick={() => {
-                            void handleSaveBudget();
-                          }}
-                        >
-                          Save budget
-                        </Button>
+                  {!hasSafetyModesApi ? (
+                    <div
+                      className="space-y-2 rounded border border-border bg-[var(--color-surface-hover)] p-3"
+                      data-testid="safety-readonly-panel"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-foreground">
+                          Verification Safety Policy
+                        </span>
+                        <Badge tone="neutral">set in policy.toml</Badge>
                       </div>
-                      {budgetStatus === "saved" && (
-                        <div data-testid="budget-save-status">
-                          <Badge tone="success">Budget saved</Badge>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div>Mutation: {safetyModes.mutation_mode}</div>
+                        <div>Red team: {safetyModes.red_team}</div>
+                        <div>Visual gate: {safetyModes.visual_gate}</div>
+                        <div>Strict mode: {safetyModes.strict_mode ? "ON" : "OFF"}</div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 border-t border-border/70 pt-3" data-testid="safety-controls-panel">
+                      <div className="font-semibold text-foreground">Verification Gate Modes</div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label htmlFor={mutationModeId} className="mb-1 block text-[var(--color-fg-muted)]">
+                            Mutation mode
+                          </label>
+                          <select
+                            id={mutationModeId}
+                            aria-label="Mutation mode"
+                            value={safetyModes.mutation_mode}
+                            onChange={(e) =>
+                              setProjectSafetyModes({
+                                ...safetyModes,
+                                mutation_mode: e.target.value as "off" | "warn" | "block",
+                              })
+                            }
+                            className="w-full rounded border border-border bg-[var(--color-surface)] px-2 py-1 text-[var(--color-fg)]"
+                          >
+                            <option value="off">off</option>
+                            <option value="warn">warn</option>
+                            <option value="block">block</option>
+                          </select>
                         </div>
-                      )}
-                      {budgetStatus === "error" && (
-                        <div data-testid="budget-save-status">
-                          <Badge tone="danger">{budgetError ?? "Save failed"}</Badge>
+
+                        <div>
+                          <label htmlFor={redTeamId} className="mb-1 block text-[var(--color-fg-muted)]">
+                            Red team
+                          </label>
+                          <select
+                            id={redTeamId}
+                            aria-label="Red team"
+                            value={safetyModes.red_team}
+                            onChange={(e) =>
+                              setProjectSafetyModes({
+                                ...safetyModes,
+                                red_team: e.target.value as "off" | "advisory" | "block_high",
+                              })
+                            }
+                            className="w-full rounded border border-border bg-[var(--color-surface)] px-2 py-1 text-[var(--color-fg)]"
+                          >
+                            <option value="off">off</option>
+                            <option value="advisory">advisory</option>
+                            <option value="block_high">block_high</option>
+                          </select>
                         </div>
-                      )}
+
+                        <div>
+                          <label htmlFor={visualGateId} className="mb-1 block text-[var(--color-fg-muted)]">
+                            Visual gate
+                          </label>
+                          <select
+                            id={visualGateId}
+                            aria-label="Visual gate"
+                            value={safetyModes.visual_gate}
+                            onChange={(e) =>
+                              setProjectSafetyModes({
+                                ...safetyModes,
+                                visual_gate: e.target.value as "off" | "auto" | "on",
+                              })
+                            }
+                            className="w-full rounded border border-border bg-[var(--color-surface)] px-2 py-1 text-[var(--color-fg)]"
+                          >
+                            <option value="off">off</option>
+                            <option value="auto">auto</option>
+                            <option value="on">on</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <label className="flex cursor-pointer items-center justify-between pt-1">
+                        <span className="text-[var(--color-fg)]">Strict architecture mode</span>
+                        <input
+                          type="checkbox"
+                          aria-label="Strict mode"
+                          checked={safetyModes.strict_mode}
+                          onChange={(e) =>
+                            setProjectSafetyModes({
+                              ...safetyModes,
+                              strict_mode: e.target.checked,
+                            })
+                          }
+                          className="h-4 w-4"
+                        />
+                      </label>
                     </div>
                   )}
+                </div>
+              </Card>
+
+              <Card title="4-Tier Model Profile">
+                <div className="space-y-3" data-testid="project-4tier-profile-card">
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-[var(--color-surface-hover)] p-3">
+                    <div>
+                      <div className="font-semibold text-foreground">
+                        Use Global Model Preferences
+                      </div>
+                      <div className="text-[11px] text-[var(--color-fg-muted)]">
+                        Inherit all 4 tiers directly from Settings → Models. Uncheck to customize specific tiers for this project.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="Use Global Model Preferences"
+                      data-testid="project-use-global-models-checkbox"
+                      checked={effectiveUseGlobalModels}
+                      onChange={(e) => {
+                        setProjectSettingsStatus("idle");
+                        setProjectUseGlobalDrafts((prev) => ({
+                          ...prev,
+                          [scopeProjectId]: e.target.checked,
+                        }));
+                      }}
+                      className="h-4 w-4"
+                    />
+                  </label>
+
+                  <div className="space-y-2.5">
+                    {TIER_METADATA.map((tier) => {
+                      const globalSlot = effectiveGlobalTiers[tier.key];
+                      const overrideSlot = effectiveProjectTierOverrides[tier.key] ?? null;
+                      const isInherited = effectiveUseGlobalModels || overrideSlot === null;
+                      const shownSlot = isInherited ? globalSlot : overrideSlot;
+                      const provModels = (catalog?.models ?? []).filter(
+                        (m) => m.provider === shownSlot.provider,
+                      );
+                      const hasShownModel = provModels.some((m) => m.id === shownSlot.model);
+
+                      return (
+                        <div
+                          key={tier.key}
+                          data-testid={`project-tier-row-${tier.key}`}
+                          className={`space-y-1.5 rounded border border-border bg-[var(--color-surface-hover)] p-2.5 ${
+                            effectiveUseGlobalModels ? "opacity-75" : ""
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-foreground">{tier.title}</span>
+                              <Badge tone={tier.badgeTone}>{tier.badgeText}</Badge>
+                              {isInherited && (
+                                <Badge tone="neutral">Inherited from Global</Badge>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-[var(--color-fg-muted)]">
+                            {tier.description}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label={`Project ${tier.shortLabel} provider`}
+                              data-testid={`project-tier-provider-${tier.key}`}
+                              disabled={effectiveUseGlobalModels}
+                              value={isInherited ? "__inherit__" : shownSlot.provider}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setProjectSettingsStatus("idle");
+                                setProjectTierOverrideDrafts((prev) => {
+                                  const cur = prev[scopeProjectId] ?? effectiveProjectTierOverrides;
+                                  if (val === "__inherit__") {
+                                    return {
+                                      ...prev,
+                                      [scopeProjectId]: {
+                                        ...cur,
+                                        [tier.key]: null,
+                                      },
+                                    };
+                                  }
+                                  const firstModel = (catalog?.models ?? []).find(
+                                    (m) => m.provider === val,
+                                  );
+                                  return {
+                                    ...prev,
+                                    [scopeProjectId]: {
+                                      ...cur,
+                                      [tier.key]: {
+                                        provider: val,
+                                        model: firstModel?.id ?? globalSlot.model,
+                                      },
+                                    },
+                                  };
+                                });
+                              }}
+                              className="rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              <option value="__inherit__">
+                                {`Inherit Global (${globalSlot.provider})`}
+                              </option>
+                              {(catalog?.brands ?? []).map((brand) => (
+                                <option key={brand.id} value={brand.id}>
+                                  {brand.label}
+                                </option>
+                              ))}
+                              {!isInherited &&
+                                !(catalog?.brands ?? []).some((b) => b.id === shownSlot.provider) && (
+                                  <option value={shownSlot.provider}>{shownSlot.provider}</option>
+                                )}
+                            </select>
+
+                            <select
+                              aria-label={`Project ${tier.shortLabel} model`}
+                              data-testid={`project-tier-model-${tier.key}`}
+                              disabled={effectiveUseGlobalModels || isInherited}
+                              value={shownSlot.model}
+                              onChange={(e) => {
+                                const nextModel = e.target.value;
+                                setProjectSettingsStatus("idle");
+                                setProjectTierOverrideDrafts((prev) => {
+                                  const cur = prev[scopeProjectId] ?? effectiveProjectTierOverrides;
+                                  return {
+                                    ...prev,
+                                    [scopeProjectId]: {
+                                      ...cur,
+                                      [tier.key]: {
+                                        provider: shownSlot.provider,
+                                        model: nextModel,
+                                      },
+                                    },
+                                  };
+                                });
+                              }}
+                              className="min-w-0 flex-1 rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {provModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.id}
+                                </option>
+                              ))}
+                              {shownSlot.model && !hasShownModel && (
+                                <option value={shownSlot.model}>{shownSlot.model}</option>
+                              )}
+                            </select>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
+                    <div className="flex items-center gap-2">
+                      {projectSettingsStatus === "saved" && (
+                        <span data-testid="project-settings-save-status">
+                          <Badge tone="success">Project settings saved</Badge>
+                        </span>
+                      )}
+                      {projectSettingsStatus === "error" && (
+                        <span data-testid="project-settings-save-status">
+                          <Badge tone="danger">{projectSettingsError ?? "Save failed"}</Badge>
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      data-testid="project-settings-save-btn"
+                      loading={isSavingProjectSettings}
+                      disabled={isSavingProjectSettings || !targetProjectId}
+                      onClick={() => {
+                        void handleSaveProjectSettings();
+                      }}
+                    >
+                      Save Project Settings
+                    </Button>
+                  </div>
                 </div>
               </Card>
             </div>
           )}
 
           {/* ================================================================
-              TAB 7: DOCTOR
+              TAB 6: DOCTOR
               ================================================================ */}
           {activeTab === "doctor" && (
             <div className="space-y-4 text-xs" data-testid="tab-doctor">
@@ -2054,22 +3146,71 @@ export function SettingsModal({
                 </div>
               ) : (
                 <div className="space-y-4" data-testid="doctor-panel">
-                  <div className="flex justify-between items-center">
+                  <DeepScanPanel projectId={projectId ?? null} compact />
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[var(--color-fg-muted)]">
-                      Run automated health checks for system runtimes, tools, and vaults.
+                      Automated health checks for runtimes, CLIs, workspace paths, and safe self-repair.
                     </span>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      loading={isDiagnosing}
-                      disabled={isDiagnosing}
-                      onClick={() => {
-                        void handleRunDoctor();
-                      }}
-                    >
-                      Run diagnostics
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(isDiagnosing || doctorLoading) && (
+                        <Badge tone="info" data-testid="doctor-loading-badge">
+                          {doctorFixing ? "Applying safe fixes..." : "Running diagnostics..."}
+                        </Badge>
+                      )}
+                      {hasFixableDoctorIssues && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="doctor-fix-safe-btn"
+                          loading={doctorFixing}
+                          disabled={isDiagnosing || doctorLoading || doctorFixing}
+                          onClick={() => {
+                            void handleFixSafeDoctor();
+                          }}
+                        >
+                          Fix safe issues
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="doctor-deep-analyze-fix-btn"
+                        loading={isDiagnosing && !doctorFixing}
+                        disabled={isDiagnosing || doctorLoading || doctorFixing}
+                        onClick={() => {
+                          void handleDeepAnalyzeAndFixDoctor();
+                        }}
+                      >
+                        Deep Analyze &amp; AI Bug Fix
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="doctor-run-btn"
+                        loading={isDiagnosing || doctorLoading}
+                        disabled={isDiagnosing || doctorLoading || doctorFixing}
+                        onClick={() => {
+                          void handleRunDoctor();
+                        }}
+                      >
+                        Run diagnostics
+                      </Button>
+                    </div>
                   </div>
+
+                  {doctorFixOutcomes.length > 0 && (
+                    <div
+                      data-testid="doctor-fix-outcomes"
+                      className="space-y-1 rounded border border-emerald-700/60 bg-emerald-950/30 p-3 text-[11px] text-emerald-200"
+                    >
+                      <div className="font-semibold">Safe Auto-Fix Summary</div>
+                      {doctorFixOutcomes.map((o, i) => (
+                        <div key={`${o.check_id}-${i}`} className="font-mono">
+                          {`${o.applied ? "✓" : "•"} ${o.check_id}: ${o.message}`}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {doctorResults?.checks && doctorResults.checks.length > 0 ? (
                     <div className="overflow-x-auto">
@@ -2084,7 +3225,7 @@ export function SettingsModal({
                         </thead>
                         <tbody className="divide-y divide-[var(--color-border)] text-[var(--color-fg)]">
                           {(doctorResults.checks as DoctorCheckItem[]).map((chk, idx) => (
-                            <tr key={idx} data-testid={`doctor-row-${chk.check}`}>
+                            <tr key={chk.id ?? `${chk.check}-${idx}`} data-testid={`doctor-row-${chk.id ?? chk.check}`}>
                               <td className="py-2 px-3 font-medium">{chk.check}</td>
                               <td className="py-2 px-3">
                                 <Badge
@@ -2100,23 +3241,40 @@ export function SettingsModal({
                                 </Badge>
                               </td>
                               <td className="py-2 px-3 text-[var(--color-fg-muted)]">
-                                {chk.cause ?? "-"}
+                                {chk.cause || "-"}
                               </td>
                               <td className="py-2 px-3 text-right">
-                                {chk.fix_command ? (
-                                  <div className="inline-flex items-center gap-2">
-                                    <code className="text-[11px] font-mono bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800">
-                                      {chk.fix_command}
-                                    </code>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => {
-                                        void handleCopyFix(chk.fix_command ?? "", idx);
-                                      }}
-                                    >
-                                      {copiedFixIndex === idx ? "Copied" : "Copy"}
-                                    </Button>
+                                {chk.fix_command || chk.status === "FAIL" || chk.status === "WARN" ? (
+                                  <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                    {chk.fix_command && (
+                                      <>
+                                        <code className="text-[11px] font-mono bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800">
+                                          {chk.fix_command}
+                                        </code>
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => {
+                                            void handleCopyFix(chk.fix_command ?? "", idx);
+                                          }}
+                                        >
+                                          {copiedFixIndex === idx ? "Copied" : "Copy"}
+                                        </Button>
+                                      </>
+                                    )}
+                                    {(chk.status === "FAIL" || chk.status === "WARN") && (
+                                      <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        data-testid={`doctor-row-ai-fix-${chk.id ?? chk.check}`}
+                                        disabled={isDiagnosing || doctorLoading || doctorFixing}
+                                        onClick={() => {
+                                          void dispatchDoctorAiFix([chk]);
+                                        }}
+                                      >
+                                        AI Fix
+                                      </Button>
+                                    )}
                                   </div>
                                 ) : (
                                   <span className="text-[var(--color-fg-muted)]">-</span>
@@ -2127,6 +3285,11 @@ export function SettingsModal({
                         </tbody>
                       </table>
                     </div>
+                  ) : isDiagnosing || doctorLoading ? (
+                    <EmptyState
+                      title="Running diagnostics..."
+                      description="Inspecting runtimes, CLIs, and workspace configuration."
+                    />
                   ) : (
                     <EmptyState
                       title="No diagnostic checks run yet"
@@ -2176,7 +3339,7 @@ export function Onboarding({
   // Live data derivations
   const hasProviderKey = vaultKeys.length > 0;
   const hasProject = projects.length > 0 || activeProjectId !== null;
-  const hasHooks = Boolean(hooksStatus && (hooksStatus["installed"] || hooksStatus["ok"]));
+  const hasHooks = isHooksInstalled(hooksStatus);
 
   const handleRunDiagnostics = async (): Promise<void> => {
     setIsRunningDiag(true);

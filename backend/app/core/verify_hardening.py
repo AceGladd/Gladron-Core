@@ -22,6 +22,8 @@ __all__ = [
     "BoundaryViolation",
     "DiffCoverageResult",
     "MicroMutationResult",
+    "SecretFinding",
+    "SecretScanResult",
     "StagnationReport",
     "StagnationTracker",
     "TamperFinding",
@@ -30,6 +32,7 @@ __all__ = [
     "detect_reward_hacking",
     "is_flaky_failure",
     "run_diff_micro_mutation",
+    "scan_diff_secrets",
     "scrub_test_env",
 ]
 
@@ -126,6 +129,130 @@ class StagnationReport(FrozenModel):
     stagnated: bool
     reason: str
     attempt_count: int = Field(default=0, ge=0)
+
+
+class SecretFinding(FrozenModel):
+    """Single secret finding from two-tier (HARD vs SOFT) diff secret scanning."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tier: str
+    rule: str
+    file: str
+    line_number: int = Field(default=0, ge=0)
+    detail: str
+
+
+class SecretScanResult(FrozenModel):
+    """Two-tier secret scan result: HARD hits block fail-closed, SOFT hits warn."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    blocked: bool
+    hard_findings: list[SecretFinding] = Field(default_factory=list)
+    soft_warnings: list[SecretFinding] = Field(default_factory=list)
+
+
+_HARD_SECRET_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    ("anthropic_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{16,}\b")),
+    ("openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b")),
+    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("private_key_block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
+    (
+        "bearer_jwt",
+        re.compile(r"\bBearer\s+eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+    ),
+)
+_SOFT_ASSIGN_RE: Final[re.Pattern[str]] = re.compile(
+    r"""(?i)\b(password|api_key|secret_key|token)\s*[:=]\s*['"]([^'"]{4,})['"]"""
+)
+_PLACEHOLDER_MARKERS: Final[tuple[str, ...]] = (
+    "changeme",
+    "test-token",
+    "test-dummy",
+    "dummy",
+    "placeholder",
+    "example",
+    "xxx",
+    "fake",
+)
+
+
+def _is_test_or_example_path(norm_path: str) -> bool:
+    low = norm_path.lower()
+    return (
+        "/tests/" in f"/{low}"
+        or low.startswith("tests/")
+        or ".test." in low
+        or "test_" in Path(low).name
+        or "fixtures/" in low
+        or low.endswith(".example")
+    )
+
+
+def scan_diff_secrets(
+    unified_diff: str,
+    *,
+    changed_files: Sequence[str] = (),
+) -> SecretScanResult:
+    """Two-tier secret scanner (HARD fails closed, SOFT warns on test/fixture assignments)."""
+    _ = changed_files
+    hard: list[SecretFinding] = []
+    soft: list[SecretFinding] = []
+    current_file = "<diff>"
+    current_line = 0
+
+    for line in unified_diff.splitlines():
+        m_file = _DIFF_FILE_B_RE.match(line)
+        if m_file is not None:
+            current_file = _norm(m_file.group(1))
+            continue
+        m_hunk = _HUNK_HEADER_RE.match(line)
+        if m_hunk is not None:
+            current_line = int(m_hunk.group(1))
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            body = line[1:]
+            matched_hard = False
+            for rule_name, pat in _HARD_SECRET_PATTERNS:
+                if pat.search(body):
+                    hard.append(
+                        SecretFinding(
+                            tier="HARD",
+                            rule=rule_name,
+                            file=current_file,
+                            line_number=current_line,
+                            detail=f"High-confidence {rule_name} credential detected (redacted).",
+                        )
+                    )
+                    matched_hard = True
+                    break
+            if not matched_hard:
+                m_soft = _SOFT_ASSIGN_RE.search(body)
+                if m_soft is not None:
+                    val_low = m_soft.group(2).lower()
+                    is_placeholder = any(p in val_low for p in _PLACEHOLDER_MARKERS)
+                    if _is_test_or_example_path(current_file) or is_placeholder:
+                        soft.append(
+                            SecretFinding(
+                                tier="SOFT",
+                                rule=f"generic_{m_soft.group(1).lower()}",
+                                file=current_file,
+                                line_number=current_line,
+                                detail=f"Non-blocking test/placeholder {m_soft.group(1)} assignment.",
+                            )
+                        )
+            current_line += 1
+        elif not line.startswith("-"):
+            current_line += 1
+
+    return SecretScanResult(
+        blocked=len(hard) > 0,
+        hard_findings=hard,
+        soft_warnings=soft,
+    )
 
 
 def _norm(p: str) -> str:

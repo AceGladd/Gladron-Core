@@ -16,6 +16,7 @@ __all__ = [
     "BASE_WORKTREE_PORT",
     "PORT_STRIDE",
     "WorktreeEnv",
+    "WorktreeHydrator",
     "hydrate_worktree",
 ]
 
@@ -98,3 +99,26 @@ def hydrate_worktree(
         hydrated_managers=managers,
         copied_includes=copied,
     )
+
+
+class WorktreeHydrator:
+    """Stateful helper managing Windows worktree hydration and clean teardown."""
+
+    def __init__(self, repo_root: Path, *, include_manifest: str = ".worktreeinclude") -> None:
+        self._repo_root = repo_root.resolve()
+        self._include_manifest = include_manifest
+
+    def hydrate(self, worktree_path: Path, *, slot_index: int) -> WorktreeEnv:
+        """Hydrate an isolated module worktree with ports, test DB, and .worktreeinclude."""
+        return hydrate_worktree(
+            self._repo_root,
+            worktree_path,
+            slot_index=slot_index,
+            include_manifest=self._include_manifest,
+        )
+
+    def teardown(self, worktree_path: Path) -> None:
+        """Clean up ephemeral `.gladron/tmp` artifacts inside a hydrated worktree."""
+        tmp_dir = resolve_within(worktree_path / ".gladron" / "tmp", [worktree_path], must_exist=False)
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)

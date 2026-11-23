@@ -12,8 +12,9 @@ import asyncio
 import contextlib
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import ClassVar, Final, Literal, Protocol
 
 from sqlalchemy import func
@@ -22,16 +23,20 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.enums import ModuleStatus, RunState
 from app.core.errors import ExecError, NotFoundError, PolicyViolation
 from app.core.event_schema import DecisionRequired, NotificationEvent, RunnerError, emit
+from app.core.module_dossier import build_module_dossier
 from app.core.ports import BranchInfo, RunServices
 from app.core.steps_fail import plan_after_failure
 from app.core.steps_prepare import prepare_module, select_next_module
 from app.core.steps_verify import handle_pass, run_verification
 from app.core.steps_work import WorkOutcome, run_work
+from app.core.task_batcher import BatchableModule, CacheTTLScheduler, TaskBatch, TaskBatcher
 from app.core.triage import Commander, CommandResult
 from app.core.types import FrozenModel
+from app.core.winapi import prevent_system_sleep
 from app.db import models_core
 from app.db.models_ext import Event
 from app.git.repo import GitError
+from app.git.worktree_hydrator import WorktreeEnv, WorktreeHydrator
 from app.memory.actor import UserActor
 from app.notify.base import Notification, build_notification
 from app.pipeline.report import VerificationOutcome
@@ -44,10 +49,18 @@ __all__ = [
     "Orchestrator",
     "ProjectRunner",
     "detect_contract_defect_rfc",
+    "keep_system_awake",
     "park_module_and_continue",
     "select_cross_family_quota_fallback",
     "select_ready_wave",
 ]
+
+
+@contextlib.contextmanager
+def keep_system_awake() -> Iterator[bool]:
+    """Context manager wrapping `winapi.prevent_system_sleep()` for long builds/scans."""
+    with prevent_system_sleep() as active:
+        yield active
 
 WAITING_STATES: Final[frozenset[RunState]] = frozenset({
     RunState.IDLE,
@@ -1311,6 +1324,8 @@ class Orchestrator:
         self._halt_reporter = halt_reporter
         self._runners: dict[str, ProjectRunner] = {}
         self._lock = threading.Lock()
+        self._batcher = TaskBatcher()
+        self._cache_scheduler = CacheTTLScheduler()
 
     def runner(self, project_id: str) -> ProjectRunner:
         """Return the ProjectRunner for project_id, creating it lazily under lock."""
@@ -1344,6 +1359,125 @@ class Orchestrator:
             orchestrator=self,
         )
 
+    def schedule_next_wave_batch(
+        self,
+        project_id: str,
+        *,
+        max_parallel: int = 3,
+        model_id: str = "default",
+        zone_a_sha256: str = "",
+    ) -> TaskBatch | None:
+        """Select ready wave, batch via TaskBatcher, and pick via CacheTTLScheduler."""
+        ready_ids = select_ready_wave(
+            self._services.session_factory,
+            project_id,
+            max_parallel=max_parallel,
+        )
+        if not ready_ids:
+            return None
+
+        batchables: list[BatchableModule] = []
+        with self._services.session_factory() as db:
+            rows = (
+                db.query(models_core.Module)
+                .filter(
+                    models_core.Module.project_id == project_id,
+                    models_core.Module.id.in_(ready_ids),
+                )
+                .order_by(models_core.Module.order_index.asc())
+                .all()
+            )
+            batchables.extend(
+                BatchableModule(
+                    id=mod.id,
+                    allowed_paths=[str(p) for p in (mod.allowed_paths or [])],
+                    model_id=model_id,
+                    zone_a_sha256=zone_a_sha256,
+                )
+                for mod in rows
+            )
+
+        batches = self._batcher.build_batches(batchables)
+        picked = self._cache_scheduler.pick_next_batch(project_id, batches)
+        if picked is not None:
+            self._cache_scheduler.record_dispatch(project_id, picked.model_id, picked.zone_a_sha256)
+        return picked
+
+    def hydrate_module_worktree(
+        self,
+        repo_root: Path,
+        worktree_path: Path,
+        *,
+        slot_index: int,
+    ) -> WorktreeEnv:
+        """Hydrate an isolated module worktree via `WorktreeHydrator`."""
+        hydrator = WorktreeHydrator(repo_root)
+        return hydrator.hydrate(worktree_path, slot_index=slot_index)
+
+    def build_handoff_dossier(
+        self,
+        repo_root: Path,
+        *,
+        module_title: str,
+        module_order: int,
+        changed_files: Sequence[str],
+        brain_root: Path | None = None,
+    ) -> str:
+        """Compile a ~160-token AST module dossier for downstream handoffs."""
+        return build_module_dossier(
+            repo_root,
+            module_title,
+            module_order,
+            changed_files,
+            brain_root=brain_root,
+        )
+
+    def handle_verification_failure(
+        self,
+        project_id: str,
+        module_id: str,
+        *,
+        worker_output: str,
+        failed_gates: Sequence[str],
+        allow_park_and_continue: bool = False,
+    ) -> tuple[str | None, list[str]]:
+        """Detect upstream contract defects (RFC) and optionally park stubborn modules."""
+        rfc = detect_contract_defect_rfc(worker_output, failed_gates)
+        remaining: list[str] = []
+        if allow_park_and_continue:
+            reason = f"Contract defect RFC: {rfc}" if rfc else f"Failed gates: {', '.join(failed_gates)}"
+            remaining = park_module_and_continue(
+                self._services.session_factory,
+                project_id,
+                module_id,
+                reason=reason,
+            )
+        return rfc, remaining
+
+    def select_quota_fallback(
+        self,
+        current_provider: str,
+        current_model: str,
+        candidates: Sequence[tuple[str, str]],
+    ) -> tuple[str, str] | None:
+        """Transparently select an explicit cross-family fallback model on quota wall."""
+        picked = select_cross_family_quota_fallback(current_provider, current_model, candidates)
+        if picked is not None:
+            logger.info(
+                "Cross-family quota fallback selected: %s/%s -> %s/%s",
+                current_provider,
+                current_model,
+                picked[0],
+                picked[1],
+            )
+        return picked
+
+    @contextlib.contextmanager
+    def system_awake_session(self) -> Iterator[bool]:
+        """Keep Windows awake during long orchestrator runs, always releasing on exit."""
+        with keep_system_awake() as active:
+            yield active
+
 
 def _paths_overlap(paths_a: Sequence[str], paths_b: Sequence[str]) -> bool:
     """Return True if two allowed_paths lists could touch overlapping files or directories."""
@@ -1359,16 +1493,14 @@ def _paths_overlap(paths_a: Sequence[str], paths_b: Sequence[str]) -> bool:
 
 
 def select_ready_wave(
-    session_factory: sessionmaker[Session],
+    session_factory: sessionmaker[Session] | Callable[[], Session],
     project_id: str,
     *,
     max_parallel: int = 2,
 ) -> list[str]:
     """Select up to max_parallel mutually independent READY modules (non-overlapping paths, deps PASSED)."""
-    from app.db.session import session_scope
-
     limit = max(1, min(4, max_parallel))
-    with session_scope(session_factory) as db:
+    with session_factory() as db:
         modules = (
             db.query(models_core.Module)
             .filter(models_core.Module.project_id == project_id)
@@ -1402,16 +1534,14 @@ def select_ready_wave(
 
 
 def park_module_and_continue(
-    session_factory: sessionmaker[Session],
+    session_factory: sessionmaker[Session] | Callable[[], Session],
     project_id: str,
     module_id: str,
     *,
     reason: str,
 ) -> list[str]:
     """Park a stubborn non-blocking module as HALTED and return remaining independent READY module IDs."""
-    from app.db.session import session_scope
-
-    with session_scope(session_factory) as db:
+    with session_factory() as db:
         mod = (
             db.query(models_core.Module)
             .filter(models_core.Module.project_id == project_id, models_core.Module.id == module_id)

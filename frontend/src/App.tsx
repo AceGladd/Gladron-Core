@@ -17,7 +17,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type FormEvent,
   type ReactElement,
 } from "react";
 
@@ -35,8 +34,10 @@ import {
   subscribeUiErrorEvents,
   subscribeUiEvents,
 } from "./api/uiLogger";
+import { AutomationsBuilderWorkspace } from "./components/builder/AutomationsBuilderWorkspace";
 import { ChatPane, PlanReviewPanel, type PlanDrawerTab } from "./components/chat/ChatPane";
 import { ChatWorkspace } from "./components/chat/ChatWorkspace";
+import { DeepScanPanel } from "./components/doctor/DeepScanPanel";
 import { ProjectHub } from "./components/project/ProjectHub";
 import {
   MiniWidget,
@@ -59,7 +60,7 @@ import { GladronLogo } from "./components/ui/BrandIcon";
 import { Button, Card, ErrorBoundary } from "./components/ui/primitives";
 import { CommandPalette, Modal, type CommandItem } from "./components/ui/primitives2";
 import { useChatsStore } from "./store/chats";
-import { brainCacheKey, useMemoryStore } from "./store/memory";
+import { useMemoryStore } from "./store/memory";
 import { usePlanningStore } from "./store/planning";
 import { isSelfUpdateProject, useProjectsStore } from "./store/projects";
 import { useRunStore } from "./store/run";
@@ -111,7 +112,8 @@ export type DrawerId =
   | "brain"
   | "codemap"
   | "radar"
-  | "logs";
+  | "logs"
+  | "deep-scan";
 
 const WORKFLOW_STAGES = [
   { id: 1, label: "1. Project", subtitle: "Attach workspace & scan context" },
@@ -487,39 +489,37 @@ function SelfUpdateWorkspace({
     }
   };
 
+  const [deepScanTrigger, setDeepScanTrigger] = useState(0);
+
   const handleDeepScan = async (): Promise<void> => {
     setDeepScanBusy(true);
     setScanStatus(null);
     try {
-      const refreshed = await onRefreshErrors();
-      const latestEvents = Array.isArray(refreshed) ? refreshed : errorEvents;
-      const currentUnresolved = latestEvents.filter((ev) => !ev.resolved);
-      if (!selfUpdateProject) {
-        setScanStatus(
-          "Deep system scan refreshed telemetry ledger. Register or attach gladron_core to dispatch self-healing chat.",
-        );
-        return;
-      }
-
-      const targetChatId = await ensureSelfUpdateChatId(
-        selfUpdateProject.id,
-        "Self-Heal System Scan",
+      await onRefreshErrors();
+      setDeepScanTrigger((prev) => prev + 1);
+      setScanStatus(
+        "Started Exhaustive 5-Tier Deep Scan (0 Tokens). Inspect results below or copy the Fix Prompt.",
       );
-      const { summaryLines, headerNote } = buildDeduplicatedErrorSummary(currentUnresolved);
-      const prompt = [
-        "Analyze & Deep System Scan for Gladron Core (`gladron_core`).",
-        summaryLines.length > 0
-          ? `Investigate these ${currentUnresolved.length} unresolved runtime error(s)${headerNote}, identify root causes in backend/frontend/launcher, propose fixes, and verify affected tests:\n${summaryLines.join("\n")}`
-          : "No unresolved ledger errors are currently open. Audit recent flight logs, launcher health, API endpoints, and regression tests for latent defects.",
-      ].join("\n\n");
-
-      await useChatsStore.getState().send(selfUpdateProject.id, targetChatId, prompt, "agent");
-      setScanStatus("Deep system scan dispatched to Self-Heal Agent.");
     } catch (err: unknown) {
       setScanStatus(err instanceof Error ? err.message : "Failed to start deep system scan");
     } finally {
       setDeepScanBusy(false);
     }
+  };
+
+  const handleSendDeepScanPromptToChat = async (fixPromptMarkdown: string): Promise<void> => {
+    if (!selfUpdateProject) {
+      setScanStatus(
+        "Register or attach gladron_core to dispatch broken Deep Scan items to Repair Chat.",
+      );
+      return;
+    }
+    const targetChatId = await ensureSelfUpdateChatId(
+      selfUpdateProject.id,
+      "Self-Heal Deep Scan Fix",
+    );
+    await useChatsStore.getState().send(selfUpdateProject.id, targetChatId, fixPromptMarkdown, "agent");
+    setScanStatus("Dispatched Deep Scan broken items prompt to Self-Heal Repair Chat.");
   };
 
   const handleFixAllErrors = async (): Promise<void> => {
@@ -642,6 +642,13 @@ function SelfUpdateWorkspace({
         </div>
       )}
 
+      <DeepScanPanel
+        projectId={selfUpdateProject?.id ?? null}
+        autoStartTrigger={deepScanTrigger}
+        onSendFixPromptToChat={handleSendDeepScanPromptToChat}
+        compact
+      />
+
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="flex min-h-0 flex-col gap-3 overflow-hidden rounded-xl border border-border bg-card/50 p-3 lg:col-span-5">
           <div className="flex items-center justify-between border-b border-border/70 pb-2">
@@ -759,8 +766,6 @@ export function App(): ReactElement {
   const chatBucket = useChatsStore((s) =>
     activeProjectId ? s.byProject[activeProjectId] : undefined,
   );
-  const rules = useMemoryStore((s) => s.rules);
-  const fileCache = useMemoryStore((s) => s.fileCache);
 
   const [splashVisible, setSplashVisible] = useState<boolean>(!isTestMode && !isMini);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("chat");
@@ -779,11 +784,6 @@ export function App(): ReactElement {
   const [isOnboardingActive, setIsOnboardingActive] = useState<boolean | null>(null);
   const [dismissedHaltedState, setDismissedHaltedState] = useState<string | null>(null);
   const [inspectorModuleId, setInspectorModuleId] = useState<string | null>(null);
-  const [ruleDraftText, setRuleDraftText] = useState<string>("");
-  const [ruleDraftScope, setRuleDraftScope] = useState<string>("global");
-  const [ruleDraftReason, setRuleDraftReason] = useState<string>("");
-  const [ruleSaving, setRuleSaving] = useState<boolean>(false);
-  const [ruleError, setRuleError] = useState<string | null>(null);
   const [selfUpdateNotice, setSelfUpdateNotice] = useState<string | null>(null);
   const [rebuildingApp, setRebuildingApp] = useState<boolean>(false);
 
@@ -1554,37 +1554,7 @@ export function App(): ReactElement {
     Boolean(plan && (plan.modules?.length ?? 0) > 0 && plan.state !== "APPROVED" && plan.state !== "LOCKED") ||
     activeProject?.onboarding_status === "pending_approval";
 
-  const rulesFileContent =
-    (activeProjectId
-      ? fileCache[brainCacheKey(activeProjectId, ".gladron_brain/Rules.md")]?.content
-      : undefined) ??
-    (Array.isArray(rules) && rules.length > 0
-      ? rules.map((r) => `- [${r.rule_id}] (${r.scope ?? "global"}) ${r.text}`).join("\n")
-      : "# .gladron_brain/Rules.md\nNo persisted rules recorded for this project yet.");
-
-  const handleAddRule = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (!activeProjectId || !ruleDraftText.trim() || ruleSaving) {
-      return;
-    }
-    setRuleSaving(true);
-    setRuleError(null);
-    try {
-      const trimmedReason = ruleDraftReason.trim();
-      await useMemoryStore.getState().saveRule(activeProjectId, {
-        text: ruleDraftText.trim(),
-        scope: ruleDraftScope.trim() || "global",
-        ...(trimmedReason ? { reason: trimmedReason } : {}),
-      });
-      await useMemoryStore.getState().loadRules(activeProjectId).catch(() => undefined);
-      setRuleDraftText("");
-      setRuleDraftReason("");
-    } catch (err: unknown) {
-      setRuleError(err instanceof Error ? err.message : "Failed to save rule");
-    } finally {
-      setRuleSaving(false);
-    }
-  };
+  const [deepScanHealth, setDeepScanHealth] = useState<"unknown" | "pass" | "warn" | "fail">("unknown");
 
   const drawerTitleMap: Record<Exclude<DrawerId, "plan">, string> = {
     pipeline: "Pipeline",
@@ -1592,6 +1562,7 @@ export function App(): ReactElement {
     codemap: "Code Map",
     radar: "Radar",
     logs: "Logs",
+    "deep-scan": "Deep Scan",
   };
 
   return (
@@ -1797,7 +1768,7 @@ export function App(): ReactElement {
               }}
               onBackToChat={() => {
                 if (selfUpdateProjectId) {
-                  select(selfUpdateProjectId);
+                  void select(selfUpdateProjectId);
                 }
                 handleSelectWorkspaceView("chat");
               }}
@@ -1805,185 +1776,16 @@ export function App(): ReactElement {
           </ErrorBoundary>
         ) : workspaceView === "automations" ? (
           <ErrorBoundary>
-            <div
-              data-testid="automations-brain-workspace"
-              className="flex h-full min-h-0 flex-col gap-3 p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    Automations &amp; Brain
-                  </h2>
-                  <p className="text-[0.6875rem] text-muted">
-                    Workflow pipeline visualizer, persistent `.gladron_brain/Rules.md` guardrails,
-                    and project-aware meta-planning chat.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {activeProjectId && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => openProjectDrawer("brain")}
-                    >
-                      Open Brain Drawer
-                    </Button>
-                  )}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleSelectWorkspaceView("chat")}
-                  >
-                    Back to Chat
-                  </Button>
-                </div>
-              </div>
-
-              <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* Left column: Workflow Visualizer + Rules Editor + BrainView */}
-                <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 lg:col-span-7">
-                  <Card className="p-3">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                        Workflow Pipeline Stages
-                      </span>
-                      <span className="font-mono text-[0.6875rem] text-muted">
-                        {activeProject ? `${activeProject.name} · ${runState}` : "No project active"}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
-                      {WORKFLOW_STAGES.map((st) => {
-                        const isCurrent = Boolean(activeProjectId) && st.id === progress.stage;
-                        return (
-                          <div
-                            key={st.id}
-                            data-testid={`workflow-stage-${st.id}`}
-                            data-active={isCurrent ? "true" : "false"}
-                            className={`rounded-lg border p-2 text-left transition-colors ${
-                              isCurrent
-                                ? activeStageStyle.pill
-                                : "border-border/70 bg-background/40 text-muted"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 text-[0.6875rem] font-semibold">
-                              <span
-                                className={`h-2 w-2 rounded-full ${
-                                  isCurrent ? activeStageStyle.dot : "bg-zinc-600"
-                                }`}
-                              />
-                              <span className="truncate">{st.label}</span>
-                            </div>
-                            <p className="mt-1 text-[0.625rem] leading-snug opacity-80">
-                              {st.subtitle}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </Card>
-
-                  <Card className="p-3">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                        .gladron_brain/Rules.md
-                      </span>
-                      <span className="text-[0.6875rem] text-muted">{rules.length} active rule(s)</span>
-                    </div>
-
-                    <pre
-                      data-testid="rules-markdown-viewer"
-                      className="max-h-40 overflow-auto rounded-lg border border-border bg-background/70 p-2.5 font-mono text-[0.6875rem] leading-relaxed text-foreground whitespace-pre-wrap"
-                    >
-                      {rulesFileContent}
-                    </pre>
-
-                    {activeProjectId ? (
-                      <form onSubmit={(e) => void handleAddRule(e)} className="mt-3 space-y-2">
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          <input
-                            type="text"
-                            aria-label="New rule text"
-                            placeholder="Add rule (e.g. Always run ruff before commit)..."
-                            value={ruleDraftText}
-                            onChange={(e) => setRuleDraftText(e.target.value)}
-                            className="sm:col-span-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                          <input
-                            type="text"
-                            aria-label="Rule scope"
-                            placeholder="Scope (global)"
-                            value={ruleDraftScope}
-                            onChange={(e) => setRuleDraftScope(e.target.value)}
-                            className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            aria-label="Rule rationale"
-                            placeholder="Optional rationale..."
-                            value={ruleDraftReason}
-                            onChange={(e) => setRuleDraftReason(e.target.value)}
-                            className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                          <Button
-                            type="submit"
-                            variant="primary"
-                            size="sm"
-                            disabled={!ruleDraftText.trim() || ruleSaving}
-                          >
-                            {ruleSaving ? "Saving..." : "Add Rule"}
-                          </Button>
-                        </div>
-                        {ruleError && (
-                          <p role="alert" className="text-[0.6875rem] text-danger">
-                            {ruleError}
-                          </p>
-                        )}
-                      </form>
-                    ) : (
-                      <p className="mt-2 text-xs text-muted">
-                        Select a project in the sidebar to edit project rules.
-                      </p>
-                    )}
-                  </Card>
-
-                  {activeProjectId && (
-                    <Card className="p-3">
-                      <Suspense fallback={<ViewSkeleton />}>
-                        <BrainView projectId={activeProjectId} />
-                      </Suspense>
-                    </Card>
-                  )}
-                </div>
-
-                {/* Right column: Project-aware Meta-Planning Chat */}
-                <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card/50 lg:col-span-5">
-                  <div className="border-b border-border px-3 py-2 text-xs font-semibold text-foreground">
-                    Meta-Planning &amp; Rule Assistant
-                  </div>
-                  {activeProjectId ? (
-                    <ChatWorkspace
-                      projectId={activeProjectId}
-                      defaultMode="ask"
-                      hideRunControls
-                      composerPlaceholder="Discuss architecture, automation rules, or brain files for this project..."
-                      onOpenSettings={openSettings}
-                      onOpenPlanDrawer={(tab) => {
-                        setPlanDrawerTab(tab ?? "plan");
-                        openProjectDrawer("plan");
-                      }}
-                      className="min-h-0 flex-1"
-                    />
-                  ) : (
-                    <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted">
-                      Select or create a project from the sidebar to chat about its brain rules and
-                      workflow automations.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+            <AutomationsBuilderWorkspace
+              projects={projects}
+              activeProjectId={activeProjectId}
+              onBackToChat={() => handleSelectWorkspaceView("chat")}
+              onOpenSettings={openSettings}
+              onHandoffComplete={(projectId) => {
+                void select(projectId);
+                handleSelectWorkspaceView("chat");
+              }}
+            />
           </ErrorBoundary>
         ) : !activeProjectId ? (
           <ProjectHub />
@@ -2054,6 +1856,33 @@ export function App(): ReactElement {
                   data-testid="header-drawer-triggers"
                   className="flex flex-wrap items-center gap-1"
                 >
+                  <button
+                    type="button"
+                    data-testid="header-deep-scan-btn"
+                    aria-pressed={activeDrawer === "deep-scan"}
+                    onClick={() => handleToggleDrawer("deep-scan")}
+                    title="Open Exhaustive 5-Tier Full-System Deep Scan"
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      activeDrawer === "deep-scan"
+                        ? "border-primary/50 bg-primary/15 text-foreground"
+                        : "border-border bg-background/60 text-muted hover:bg-raised hover:text-foreground"
+                    }`}
+                  >
+                    <span
+                      data-testid="header-deep-scan-dot"
+                      className={`h-2 w-2 rounded-full ${
+                        deepScanHealth === "fail"
+                          ? "bg-rose-500"
+                          : deepScanHealth === "warn"
+                            ? "bg-amber-400"
+                            : deepScanHealth === "pass"
+                              ? "bg-emerald-500"
+                              : "bg-zinc-500"
+                      }`}
+                    />
+                    <span>Deep Scan</span>
+                  </button>
+
                   <button
                     type="button"
                     data-testid="reanalyze-project-button"
@@ -2304,6 +2133,28 @@ export function App(): ReactElement {
                           <div>
                             <h2 className="sr-only">Logs &amp; Telemetry Screen</h2>
                             <TelemetryDock projectId={activeProjectId} />
+                          </div>
+                        </ErrorBoundary>
+                      )}
+
+                      {activeDrawer === "deep-scan" && (
+                        <ErrorBoundary>
+                          <div>
+                            <h2 className="sr-only">Deep Scan Screen</h2>
+                            <DeepScanPanel
+                              projectId={activeProjectId}
+                              onScanUpdate={(view) => {
+                                if (!view) {
+                                  setDeepScanHealth("unknown");
+                                } else if (view.counts.fail > 0) {
+                                  setDeepScanHealth("fail");
+                                } else if (view.counts.warn > 0) {
+                                  setDeepScanHealth("warn");
+                                } else if (view.status === "completed") {
+                                  setDeepScanHealth("pass");
+                                }
+                              }}
+                            />
                           </div>
                         </ErrorBoundary>
                       )}

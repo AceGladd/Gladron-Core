@@ -1535,3 +1535,70 @@ export interface ApplyAllProposalsResponse {
   files_changed: string[];
   summary: string;
 }
+
+// ============================================================================
+// V8-P7: Exhaustive 5-Tier Full-System Deep Scan
+// ============================================================================
+
+export type DeepScanTier =
+  | "T1_WIRING"
+  | "T2_SUBSYSTEMS"
+  | "T3_LIBRARIES_TOOLS"
+  | "T4_CLI_HOOKS"
+  | "T5_LIVE_MODELS";
+
+export type DeepScanItemStatus = "PASS" | "WARN" | "FAIL" | "SKIPPED";
+
+export interface DeepScanItemResult {
+  id: string;
+  tier: DeepScanTier;
+  category: string;
+  title: string;
+  status: DeepScanItemStatus;
+  duration_ms: number;
+  input_summary: string;
+  output_summary: string;
+  error_detail: string | null;
+  source_file: string | null;
+  fix_hint: string | null;
+  safe_auto_fixable: boolean;
+}
+
+export interface DeepScanCounts {
+  pass: number;
+  warn: number;
+  fail: number;
+  skipped: number;
+}
+
+export interface DeepScanRunView {
+  scan_id: string;
+  status: "running" | "completed" | "cancelled" | "failed";
+  started_at: string;
+  finished_at: string | null;
+  elapsed_ms: number;
+  completed_count: number;
+  total_count: number;
+  current_item: string;
+  counts: DeepScanCounts;
+  results: DeepScanItemResult[];
+  fix_prompt_markdown: string;
+}
+
+export interface DeepScanStartRequest {
+  project_id?: string | null | undefined;
+  include_live_models?: boolean | undefined;
+  tiers?: DeepScanTier[] | undefined;
+}
+
+export interface DeepScanStartResponse {
+  scan_id: string;
+  status: string;
+  total_planned: number;
+}
+
+export interface DeepScanFixSafeResponse {
+  scan_id: string;
+  applied: string[];
+  rerun_scan_id: string | null;
+}

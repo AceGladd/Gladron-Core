@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Final, Literal, Protocol
 
 from pydantic import Field, model_validator
@@ -16,13 +18,18 @@ from app.core.types import FrozenModel, Section
 from app.llm.types import LLMMessage
 
 __all__ = [
+    "CACHE_BREAK_MULTIPLIER",
     "PRIORITY",
+    "REFOLD_CADENCE_K",
+    "ROOT_RULES_MAX_TOKENS",
     "SECTION_ORDER",
     "SECTION_TITLES",
     "TRUNCATION_MARKER",
     "ZONE_A_SECTION_ORDER",
     "BatchCompactionPolicy",
     "BuiltContext",
+    "CacheLintError",
+    "CacheLintReport",
     "CacheStablePrompt",
     "CompactionState",
     "ContextBuilder",
@@ -35,9 +42,29 @@ __all__ = [
     "compile_zone_a",
     "estimate_tokens",
     "fence_untrusted",
+    "lint_zone_a_prefix",
+    "load_glob_scoped_rules",
+    "mask_old_observations",
+    "mask_turn_observations",
     "render_canonical_mapping",
     "sanitize_volatile_zone_a",
 ]
+
+REFOLD_CADENCE_K: Final[int] = 8
+CACHE_BREAK_MULTIPLIER: Final[float] = 11.5
+ROOT_RULES_MAX_TOKENS: Final[int] = 400
+_LEARNED_COMMENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*<!--\s*(?:learned|gladron):[^>]*-->",
+    re.IGNORECASE,
+)
+_RULES_SECTION_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\n)##?\s+(?:Active rules|Rules)\s*\n(.*?)(?=\n##\s+|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+_FRONTMATTER_GLOBS_RE: Final[re.Pattern[str]] = re.compile(
+    r"^---\s*\n(.*?)\n---\s*\n",
+    re.DOTALL,
+)
 
 PRIORITY: Final[Mapping[str, int]] = {
     "INVARIANTS": 0,
@@ -352,7 +379,69 @@ _VOLATILE_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 )
 
 _FENCED_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+_DIFF_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)(^diff --git .+?)(?=\n(?:### |## |# |\Z)|\Z)",
+    re.DOTALL,
+)
+_TRACEBACK_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)(^(?:Traceback \(most recent call last\):|===+ FAILURES ===+|FAILED [^\n]+).+?)"
+    r"(?=\n\n(?:### |## |# |[A-Z][a-z])|\Z)",
+    re.DOTALL,
+)
 _CHECKPOINT_HEADER: Final[str] = "[Compacted conversation checkpoint]"
+
+
+def mask_turn_observations(
+    text: str,
+    *,
+    min_fence_chars: int = 300,
+    min_fence_lines: int = 6,
+    min_log_chars: int = 250,
+) -> str:
+    """Deterministically mask verbose code fences, diffs, and tool logs (0 LLM calls)."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    def _mask_fence(match: re.Match[str]) -> str:
+        full = match.group(0)
+        body = match.group(2)
+        line_count = len(body.splitlines()) if body else 0
+        if len(body) >= min_fence_chars or line_count > min_fence_lines:
+            return f"[observation masked — {len(full)} chars]"
+        return full
+
+    masked = _FENCED_BLOCK_RE.sub(_mask_fence, normalized)
+
+    def _mask_block(match: re.Match[str]) -> str:
+        block = match.group(1)
+        if len(block) >= min_log_chars:
+            return f"[observation masked — {len(block)} chars]"
+        return block
+
+    masked = _DIFF_BLOCK_RE.sub(_mask_block, masked)
+    return _TRACEBACK_BLOCK_RE.sub(_mask_block, masked)
+
+
+def mask_old_observations(
+    turns: Sequence[HistoryTurn],
+    *,
+    keep_recent_turns: int = 3,
+) -> list[HistoryTurn]:
+    """Keep recent 2-4 turns verbatim and mask verbose observations in older turns (0 LLM calls)."""
+    if not turns:
+        return []
+    keep = max(0, keep_recent_turns)
+    cutoff = max(0, len(turns) - keep)
+    result: list[HistoryTurn] = []
+    for idx, turn in enumerate(turns):
+        if idx < cutoff:
+            masked_content = mask_turn_observations(turn.content).strip() or turn.content
+            if masked_content != turn.content:
+                result.append(turn.model_copy(update={"content": masked_content}))
+            else:
+                result.append(turn)
+        else:
+            result.append(turn)
+    return result
 
 
 def assert_no_volatile_tokens(zone_a: str) -> None:
@@ -416,12 +505,119 @@ class HistoryTurn(FrozenModel):
     message_id: str | None = None
 
 
+class CacheLintError(ValidationFailure):
+    """Raised when strict Zone A CacheLint detects cache-busting dynamic tokens."""
+
+    code = "CACHE_LINT_ERROR"
+
+
+class CacheLintReport(FrozenModel):
+    """Deterministic Zone A prefix cache purity inspection result."""
+
+    ok: bool
+    warnings: list[str] = Field(default_factory=list)
+    zone_a_tokens: int = Field(default=0, ge=0)
+    rules_tokens: int = Field(default=0, ge=0)
+    sanitized_text: str = ""
+
+
+def lint_zone_a_prefix(
+    zone_a_text: str,
+    *,
+    max_rules_tokens: int = ROOT_RULES_MAX_TOKENS,
+) -> CacheLintReport:
+    """Audit Zone A for timestamps, UUIDs, counters, learned markers, and rule token bloat."""
+    normalized = zone_a_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    warnings: list[str] = []
+
+    if _LEARNED_COMMENT_RE.search(normalized):
+        warnings.append("learned_metadata_comment: Zone A contains volatile HTML learned comment")
+
+    for label, pattern in _VOLATILE_PATTERNS:
+        m = pattern.search(normalized)
+        if m is not None:
+            warnings.append(f"{label}: volatile token {m.group(0)!r} found in Zone A")
+
+    rules_tokens = 0
+    m_rules = _RULES_SECTION_RE.search(normalized)
+    if m_rules is not None:
+        rules_tokens = estimate_tokens(m_rules.group(1).strip())
+    elif normalized.startswith("# Rules"):
+        rules_tokens = estimate_tokens(normalized)
+
+    if rules_tokens > max_rules_tokens:
+        warnings.append(
+            f"rules_token_overflow: Zone A rules ({rules_tokens} tok) exceed {max_rules_tokens} tok"
+        )
+
+    cleaned = _LEARNED_COMMENT_RE.sub("", normalized)
+    cleaned = sanitize_volatile_zone_a(cleaned)
+    return CacheLintReport(
+        ok=len(warnings) == 0,
+        warnings=warnings,
+        zone_a_tokens=estimate_tokens(cleaned),
+        rules_tokens=rules_tokens,
+        sanitized_text=cleaned,
+    )
+
+
+def load_glob_scoped_rules(
+    repo_root: Path,
+    target_files: Sequence[str],
+) -> str:
+    """Load matching `<repo_root>/.agents/rules/*.md` files for Zone C dynamic injection."""
+    rules_dir = repo_root / ".agents" / "rules"
+    if not target_files or not rules_dir.is_dir():
+        return ""
+    norm_targets = [f.replace("\\", "/").lstrip("./") for f in target_files if f.strip()]
+    if not norm_targets:
+        return ""
+
+    matched_blocks: list[str] = []
+    for md_file in sorted(rules_dir.glob("*.md")):
+        try:
+            raw = md_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        globs: list[str] = []
+        body = raw
+        fm = _FRONTMATTER_GLOBS_RE.match(raw)
+        if fm is not None:
+            body = raw[fm.end() :].strip()
+            for line in fm.group(1).splitlines():
+                stripped = line.strip()
+                if stripped.lower().startswith("globs:"):
+                    val = stripped.split(":", 1)[1].strip()
+                    if val.startswith("[") and val.endswith("]"):
+                        for part in val[1:-1].split(","):
+                            tok = part.strip().strip("\"'")
+                            if tok:
+                                globs.append(tok)
+                    elif val:
+                        globs.append(val.strip("\"'"))
+                elif stripped.startswith("- "):
+                    tok = stripped[2:].strip().strip("\"'")
+                    if tok:
+                        globs.append(tok)
+        if not globs or not body:
+            continue
+        if any(
+            fnmatch.fnmatch(t, g) or fnmatch.fnmatch(t, g.replace("**/", "*"))
+            for t in norm_targets
+            for g in globs
+        ):
+            matched_blocks.append(f"### Scoped Rule ({md_file.stem})\n{body}")
+    return "\n\n".join(matched_blocks).strip()
+
+
 class BatchCompactionPolicy(FrozenModel):
-    """Infrequent batch compaction thresholds that keep Zone B append-only between events."""
+    """Infrequent ReFold (K=8) batch compaction thresholds that preserve KV prefix stability."""
 
     trigger_tokens: int = Field(default=12_000, ge=100)
     target_tokens: int = Field(default=4_000, ge=50)
     keep_recent_turns: int = Field(default=4, ge=0)
+    fold_cadence_k: int = Field(default=REFOLD_CADENCE_K, ge=2)
+    expected_remaining_turns: int = Field(default=REFOLD_CADENCE_K, ge=1)
 
     @model_validator(mode="after")
     def _validate_thresholds(self) -> BatchCompactionPolicy:
@@ -431,11 +627,12 @@ class BatchCompactionPolicy(FrozenModel):
 
 
 class CompactionState(FrozenModel):
-    """Persisted boundary of the latest immutable Zone B batch compaction checkpoint."""
+    """Persisted boundary of the latest immutable Zone B ReFold compaction checkpoint."""
 
     compacted_up_to_message_id: str | None = None
     compacted_up_to_index: int = Field(default=0, ge=0)
     compacted_summary: str | None = None
+    fold_count: int = Field(default=0, ge=0)
 
 
 class CacheStablePrompt(FrozenModel):
@@ -446,6 +643,9 @@ class CacheStablePrompt(FrozenModel):
     zone_b_history: list[LLMMessage] = Field(default_factory=list)
     zone_c_tail: LLMMessage
     compaction_performed: bool = False
+    fold_count: int = 0
+    prefix_stable: bool = True
+    cache_lint_warnings: list[str] = Field(default_factory=list)
 
     def to_messages(self) -> list[LLMMessage]:
         """Serialize zones A, B, and C into ordered LLMMessage turns with cache breakpoints."""
@@ -548,35 +748,69 @@ def compile_cache_stable_prompt(
     strict_zone_a: bool = True,
     summarizer: Callable[[Sequence[HistoryTurn], str | None, int], str] | None = None,
 ) -> tuple[CacheStablePrompt, CompactionState]:
-    """Compile a 3-zone cache-stable prompt using infrequent batch compaction."""
+    """Compile a 3-zone cache-stable prompt using ReFold (K=8) + R*d > 11.5*A guard."""
     active_policy = policy if policy is not None else BatchCompactionPolicy()
     normalized_zone_a = zone_a_system.replace("\r\n", "\n").replace("\r", "\n").strip()
+    lint_report = lint_zone_a_prefix(normalized_zone_a)
     if strict_zone_a:
+        volatile_warnings = [
+            w for w in lint_report.warnings if not w.startswith("rules_token_overflow:")
+        ]
+        if volatile_warnings:
+            raise CacheLintError(f"CacheLint rejected Zone A: {volatile_warnings[0]}")
         assert_no_volatile_tokens(normalized_zone_a)
     else:
-        normalized_zone_a = sanitize_volatile_zone_a(normalized_zone_a)
+        normalized_zone_a = lint_report.sanitized_text
     zone_a_hash = sha256_hex(normalized_zone_a)
 
     uncompacted, existing_summary, start_idx = _locate_uncompacted_slice(history, prior_state)
+    prior_fold_count = prior_state.fold_count if prior_state is not None else 0
 
+    # ReFold K=8: Turns 1..K-1 append strictly monotonically with ZERO in-place mutations!
     candidate_zone_b: list[LLMMessage] = []
     if existing_summary:
         candidate_zone_b.append(
             LLMMessage(role="user", content=f"{_CHECKPOINT_HEADER}\n{existing_summary}")
         )
-    candidate_zone_b.extend(LLMMessage(role=turn.role, content=turn.content) for turn in uncompacted)
+    candidate_zone_b.extend(
+        LLMMessage(role=turn.role, content=turn.content) for turn in uncompacted
+    )
 
     history_tokens = sum(estimate_tokens(msg.content) for msg in candidate_zone_b)
     compaction_performed = False
+    prefix_stable = True
     next_state = (
         prior_state
         if (prior_state is not None and existing_summary is not None)
-        else CompactionState()
+        else CompactionState(fold_count=prior_fold_count)
     )
 
-    if history_tokens >= active_policy.trigger_tokens and len(uncompacted) > active_policy.keep_recent_turns:
+    can_fold = len(uncompacted) > active_policy.keep_recent_turns
+    cadence_hit = len(uncompacted) >= active_policy.fold_cadence_k and can_fold
+    trigger_hit = history_tokens >= active_policy.trigger_tokens and can_fold
+
+    should_fold = False
+    if cadence_hit or trigger_hit:
         split_count = len(uncompacted) - active_policy.keep_recent_turns
-        to_compact = uncompacted[:split_count]
+        to_compact_preview = uncompacted[:split_count]
+        kept_recent_preview = uncompacted[split_count:]
+        compact_tok = sum(estimate_tokens(t.content) for t in to_compact_preview)
+        reclaimed_d = max(0, compact_tok - min(active_policy.target_tokens, compact_tok // 3))
+        retained_a = max(
+            1,
+            estimate_tokens(normalized_zone_a)
+            + sum(estimate_tokens(t.content) for t in kept_recent_preview),
+        )
+        cache_break_worth_it = (
+            active_policy.expected_remaining_turns * reclaimed_d
+            > CACHE_BREAK_MULTIPLIER * retained_a
+        )
+        if cadence_hit or cache_break_worth_it or history_tokens >= active_policy.trigger_tokens:
+            should_fold = True
+
+    if should_fold:
+        split_count = len(uncompacted) - active_policy.keep_recent_turns
+        to_compact = mask_old_observations(uncompacted[:split_count], keep_recent_turns=0)
         kept_recent = uncompacted[split_count:]
 
         recent_tokens = sum(estimate_tokens(t.content) for t in kept_recent)
@@ -586,17 +820,20 @@ def compile_cache_stable_prompt(
         if not new_summary:
             new_summary = _deterministic_batch_summary(to_compact, existing_summary, summary_budget)
 
-        last_compacted = to_compact[-1]
+        last_compacted = uncompacted[split_count - 1]
+        next_fold_count = prior_fold_count + 1
         next_state = CompactionState(
             compacted_up_to_message_id=last_compacted.message_id,
             compacted_up_to_index=start_idx + split_count,
             compacted_summary=new_summary,
+            fold_count=next_fold_count,
         )
         candidate_zone_b = [
             LLMMessage(role="user", content=f"{_CHECKPOINT_HEADER}\n{new_summary}"),
             *(LLMMessage(role=turn.role, content=turn.content) for turn in kept_recent),
         ]
         compaction_performed = True
+        prefix_stable = False
 
     tail_clean = current_tail.model_copy(update={"cache_control": None})
     prompt = CacheStablePrompt(
@@ -605,5 +842,8 @@ def compile_cache_stable_prompt(
         zone_b_history=_apply_zone_b_breakpoint(candidate_zone_b),
         zone_c_tail=tail_clean,
         compaction_performed=compaction_performed,
+        fold_count=next_state.fold_count,
+        prefix_stable=prefix_stable,
+        cache_lint_warnings=list(lint_report.warnings),
     )
     return prompt, next_state

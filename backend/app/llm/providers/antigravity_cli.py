@@ -15,11 +15,15 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
+
+from pydantic import ConfigDict
 
 from app.core.errors import ExecError, GladronError
 from app.core.safe_exec import DEFAULT_ENV_ALLOWLIST, ExecResult, build_env, safe_run
+from app.core.types import FrozenModel
 from app.core.winapi import JobObject, is_windows
 from app.llm.types import (
     CompletionRequest,
@@ -37,6 +41,11 @@ from app.llm.types import (
     infer_model_family,
 )
 
+if TYPE_CHECKING:
+    from app.workers.acp_adapter import AcpPermissionPolicy, AcpWorkerAdapter
+    from app.workers.session_pool import WarmSessionPool
+    from app.workers.stream_watchdog import WatchdogConfig
+
 __all__ = [
     "DEFAULT_AGY_AGENT_TIMEOUT_S",
     "DEFAULT_AGY_HEALTH_TIMEOUT_S",
@@ -46,18 +55,41 @@ __all__ = [
     "DEFAULT_AGY_RETRY_BASE_DELAY_S",
     "DEFAULT_AGY_TIMEOUT_S",
     "MAX_INLINE_PROMPT_CHARS",
+    "AgyEffort",
     "AntigravityCliProvider",
+    "QuotaSnapshot",
     "TaskCancelledError",
+    "WorkerWriteDeniedError",
     "active_cli_process_count",
+    "build_agy_command",
     "cancel_cli_processes",
     "get_cli_execution_scope",
     "infer_agy_model_metadata",
     "infer_model_family",
+    "map_tier_to_effort",
     "parse_agy_models_output",
+    "probe_agy_quota",
     "reset_cli_execution_scope",
     "resolve_agy_binary",
     "set_cli_execution_scope",
 ]
+
+AgyEffort = Literal["low", "medium", "high", "xhigh", "max"]
+_WRITE_ACTION_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "write_file",
+        "write_to_file",
+        "edit_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "patch_file",
+        "fs/write_text_file",
+        "fs/edit_file",
+        "delete_file",
+    }
+)
+_QUOTA_STALE_MINUTES: Final[float] = 45.0
+_HANDOFF_RESERVE_PCT: Final[float] = 5.0
 
 DEFAULT_AGY_TIMEOUT_S: Final[float] = 120.0
 DEFAULT_AGY_AGENT_TIMEOUT_S: Final[float] = 7200.0
@@ -88,6 +120,199 @@ class TaskCancelledError(GladronError):
     """Raised when an active CLI execution is cancelled by user pause/stop."""
 
     code = "TASK_CANCELLED"
+
+
+class WorkerWriteDeniedError(GladronError):
+    """Raised when headless agy returns exit 0 / SUCCESS but silently denied write actions."""
+
+    code = "WORKER_WRITE_DENIED"
+
+    def __init__(self, denied_actions: Sequence[Mapping[str, object]]) -> None:
+        self.denied_actions = [dict(a) for a in denied_actions]
+        names = [
+            str(a.get("tool") or a.get("tool_name") or a.get("name") or "write")
+            for a in self.denied_actions
+        ]
+        super().__init__(
+            f"Antigravity CLI silently denied write action(s): {', '.join(names)}",
+            details={"denied_actions": self.denied_actions},
+        )
+
+
+class QuotaSnapshot(FrozenModel):
+    """Strict limit-style quota snapshot distinguishing ok, exhausted, and unknown."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: Literal["ok", "exhausted", "unknown"] = "unknown"
+    stale: bool = False
+    used_5h_pct: float | None = None
+    used_7d_pct: float | None = None
+    binding_window: Literal["5h", "7d", "none"] = "none"
+    reset_in_minutes: float | None = None
+    recommendation: str = ""
+    handoff_reserve_warning: bool = False
+    warning: str = ""
+
+
+def map_tier_to_effort(tier: str | None) -> AgyEffort:
+    """Map Gladron 4-tier routing keys to verified `agy --effort` levels."""
+    low = (tier or "").strip().lower()
+    if low in ("tier1_architect", "architect", "xhigh"):
+        return "high"
+    if low in ("tier4_fast", "small_fast", "fast", "low"):
+        return "low"
+    if low in ("max",):
+        return "max"
+    return "medium"
+
+
+def build_agy_command(
+    *,
+    binary: str,
+    model: str | None,
+    mode: Literal["plan", "accept-edits", "auto"] = "auto",
+    repo_root: Path | None = None,
+    effort: AgyEffort | None = None,
+    tier: str | None = None,
+    output_format: Literal["stream-json", "json"] = "stream-json",
+    settings_path: Path | None = None,
+    timeout_s: float = DEFAULT_AGY_AGENT_TIMEOUT_S,
+    conversation_id: str | None = None,
+    json_schema_path: Path | None = None,
+    unsafe_skip_permissions: bool = False,
+    disable_slash_commands: bool = False,
+    prompt_arg: str | None = None,
+) -> list[str]:
+    """Build a verified `agy.EXE 1.5.14+` command with mandatory `--add-dir` hook binding."""
+    eff_mode = "auto" if mode in ("accept-edits", "auto") else "plan"
+    eff_level = effort if effort is not None else map_tier_to_effort(tier)
+
+    argv: list[str] = [
+        binary,
+        "--output-format",
+        output_format,
+        "--mode",
+        eff_mode,
+        "--effort",
+        eff_level,
+        "--print-timeout",
+        f"{max(1, int(timeout_s))}s",
+    ]
+    if disable_slash_commands and eff_mode == "plan":
+        argv.append("--disable-slash-commands")
+    if repo_root is not None:
+        argv.extend(["--add-dir", str(repo_root)])
+    if model and model.strip():
+        argv.extend(["--model", model.strip()])
+    if settings_path is not None and eff_mode == "auto":
+        argv.extend(["--settings", str(settings_path)])
+    if unsafe_skip_permissions and eff_mode == "auto":
+        argv.append("--dangerously-skip-permissions")
+    if conversation_id and conversation_id.strip():
+        argv.extend(["--conversation", conversation_id.strip()])
+    if json_schema_path is not None:
+        argv.extend(["--json-schema", str(json_schema_path)])
+    if prompt_arg is not None:
+        argv.extend(["-p", prompt_arg])
+    return argv
+
+
+def probe_agy_quota(
+    snapshot: Mapping[str, object] | None = None,
+    *,
+    last_http_status: int | None = None,
+    now: datetime | None = None,
+) -> QuotaSnapshot:
+    """Evaluate Antigravity quota with limit-style Unknown-Not-Empty strict honesty."""
+    ref = now if now is not None else datetime.now(UTC)
+    if snapshot is None:
+        return QuotaSnapshot(
+            status="unknown",
+            stale=True,
+            warning="Quota unreadable/stale — treated as UNKNOWN, not empty",
+        )
+
+    if bool(snapshot.get("error")) or bool(snapshot.get("stale")):
+        return QuotaSnapshot(
+            status="unknown",
+            stale=True,
+            warning="Quota unreadable/stale — treated as UNKNOWN, not empty",
+        )
+
+    raw_updated = snapshot.get("updated_at")
+    if isinstance(raw_updated, str) and raw_updated.strip():
+        iso = raw_updated.strip()
+        if iso.endswith("Z"):
+            iso = iso[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            if (ref - dt).total_seconds() > _QUOTA_STALE_MINUTES * 60.0:
+                return QuotaSnapshot(
+                    status="unknown",
+                    stale=True,
+                    warning="Quota unreadable/stale — treated as UNKNOWN, not empty",
+                )
+        except ValueError:
+            return QuotaSnapshot(
+                status="unknown",
+                stale=True,
+                warning="Quota unreadable/stale — treated as UNKNOWN, not empty",
+            )
+
+    def _flt(val: object) -> float | None:
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+        return None
+
+    u5 = _flt(snapshot.get("used_5h_pct"))
+    u7 = _flt(snapshot.get("used_7d_pct"))
+    reset_min = _flt(snapshot.get("reset_in_minutes"))
+
+    if (
+        (u5 is None or u5 == 0.0)
+        and (u7 is None or u7 == 0.0)
+        and (last_http_status == 429 or str(snapshot.get("status") or "").lower() != "ok")
+    ):
+        return QuotaSnapshot(
+            status="unknown",
+            stale=True,
+            used_5h_pct=u5,
+            used_7d_pct=u7,
+            warning="Quota unreadable/stale — treated as UNKNOWN, not empty",
+        )
+
+    valid_5h = u5 if u5 is not None else -1.0
+    valid_7d = u7 if u7 is not None else -1.0
+    binding: Literal["5h", "7d", "none"] = (
+        "none"
+        if (u5 is None and u7 is None)
+        else ("5h" if valid_5h >= valid_7d else "7d")
+    )
+    peak = max(valid_5h, valid_7d, 0.0)
+    status: Literal["ok", "exhausted", "unknown"] = "exhausted" if peak >= 100.0 else "ok"
+    recommendation = ""
+    if u5 is not None and u5 >= 98.0 and reset_min is not None and reset_min <= 30.0:
+        recommendation = "pause_and_wait_for_reset"
+
+    handoff_warn = (100.0 - peak) < _HANDOFF_RESERVE_PCT
+    return QuotaSnapshot(
+        status=status,
+        stale=False,
+        used_5h_pct=u5,
+        used_7d_pct=u7,
+        binding_window=binding,
+        reset_in_minutes=reset_min,
+        recommendation=recommendation,
+        handoff_reserve_warning=handoff_warn,
+        warning=(
+            "Remaining quota below 5% handoff reserve — run session checkpoint soon."
+            if handoff_warn
+            else ""
+        ),
+    )
 
 
 _CLI_EXEC_SCOPE: ContextVar[tuple[str, str] | None] = ContextVar(
@@ -241,6 +466,8 @@ def _run_cancellable_subprocess(
         raise TaskCancelledError("Execution cancelled by user")
 
     env = build_env(DEFAULT_ENV_ALLOWLIST)
+    env["GLADRON_INVOKED_BY"] = "gladron_core"
+    env["GLADRON_PROJECT_ROOT"] = str(cwd)
     exe = shutil.which(args[0], path=env.get("PATH")) or args[0]
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200) | getattr(
         subprocess, "CREATE_NO_WINDOW", 0x08000000
@@ -558,6 +785,10 @@ class AntigravityCliProvider(ProviderClient):
         retry_base_delay_s: float = DEFAULT_AGY_RETRY_BASE_DELAY_S,
         max_total_backoff_s: float = DEFAULT_AGY_MAX_BACKOFF_S,
         sleep_fn: Callable[[float], Awaitable[None]] | None = None,
+        transport: Literal["stream_json", "acp"] = "stream_json",
+        unsafe_skip_permissions: bool = False,
+        watchdog_config: WatchdogConfig | None = None,
+        session_pool: WarmSessionPool | None = None,
     ) -> None:
         self._fixed_binary = binary_path
         self._binary_resolver = binary_resolver
@@ -571,7 +802,41 @@ class AntigravityCliProvider(ProviderClient):
         self._retry_base_delay_s = max(0.0, retry_base_delay_s)
         self._max_total_backoff_s = max(0.0, max_total_backoff_s)
         self._sleep_fn = sleep_fn
+        self._transport = transport
+        self._unsafe_skip_permissions = unsafe_skip_permissions
+        self._watchdog_config = watchdog_config
+        self._session_pool = session_pool
         self.key_getter: Callable[[], str | None] = lambda: None
+
+    @property
+    def transport(self) -> Literal["stream_json", "acp"]:
+        """Active CLI transport mode (`stream_json` default, or `acp`)."""
+        return self._transport
+
+    @property
+    def session_pool(self) -> WarmSessionPool:
+        """Warm persistent stream-json session pool."""
+        if self._session_pool is None:
+            from app.workers.session_pool import WarmSessionPool
+
+            self._session_pool = WarmSessionPool()
+        return self._session_pool
+
+    def create_acp_adapter(
+        self,
+        *,
+        policy: AcpPermissionPolicy | None = None,
+        warm_session_id: str | None = None,
+    ) -> AcpWorkerAdapter:
+        """Instantiate an AcpWorkerAdapter backed by the resolved `agy acp` binary."""
+        from app.workers.acp_adapter import AcpWorkerAdapter
+
+        binary = self.resolve_binary() or "agy"
+        return AcpWorkerAdapter(
+            [binary, "acp"],
+            policy=policy,
+            warm_session_id=warm_session_id,
+        )
 
     def __repr__(self) -> str:
         return f"AntigravityCliProvider(name={self.name!r}, keyless={self.keyless!r})"
@@ -779,30 +1044,36 @@ class AntigravityCliProvider(ProviderClient):
                     LLMBadRequest,
                     LLMTimeout,
                     TaskCancelledError,
+                    WorkerWriteDeniedError,
                 ):
                     raise
-                except (LLMRateLimited, LLMProviderDown) as exc:
-                    if attempt >= self._max_transient_retries:
+                except GladronError as exc:
+                    if exc.code == "WATCHDOG_ABORTED":
                         raise
-                    remaining_budget = self._max_total_backoff_s - total_slept
-                    if self._max_total_backoff_s > 0.0 and remaining_budget <= 0.0:
-                        raise
+                    if isinstance(exc, (LLMRateLimited, LLMProviderDown)):
+                        if attempt >= self._max_transient_retries:
+                            raise
+                        remaining_budget = self._max_total_backoff_s - total_slept
+                        if self._max_total_backoff_s > 0.0 and remaining_budget <= 0.0:
+                            raise
 
-                    healthy = await asyncio.to_thread(self._probe_health, binary)
-                    logger.warning(
-                        "Antigravity CLI transient failure on attempt %d/%d (health_ok=%s): %s",
-                        attempt + 1,
-                        self._max_transient_retries + 1,
-                        healthy,
-                        exc.code,
-                    )
-                    delay = self._retry_base_delay_s * (3**attempt)
-                    if isinstance(exc, LLMRateLimited) and exc.retry_after_s is not None:
-                        delay = max(delay, float(exc.retry_after_s))
-                    if self._max_total_backoff_s > 0.0:
-                        delay = min(delay, remaining_budget)
-                    await self._sleep_interruptible(delay, entry.cancel_event)
-                    total_slept += delay
+                        healthy = await asyncio.to_thread(self._probe_health, binary)
+                        logger.warning(
+                            "Antigravity CLI transient failure on attempt %d/%d (health_ok=%s): %s",
+                            attempt + 1,
+                            self._max_transient_retries + 1,
+                            healthy,
+                            exc.code,
+                        )
+                        delay = self._retry_base_delay_s * (3**attempt)
+                        if isinstance(exc, LLMRateLimited) and exc.retry_after_s is not None:
+                            delay = max(delay, float(exc.retry_after_s))
+                        if self._max_total_backoff_s > 0.0:
+                            delay = min(delay, remaining_budget)
+                        await self._sleep_interruptible(delay, entry.cancel_event)
+                        total_slept += delay
+                    else:
+                        raise
 
             raise LLMProviderDown("Antigravity CLI exhausted retries without a completion")
         finally:
@@ -832,50 +1103,20 @@ class AntigravityCliProvider(ProviderClient):
             temp_dir = Path(tmp_dir)
             work_cwd = request.cwd if use_repo_cwd and request.cwd is not None else temp_dir
 
+            settings_path: Path | None = None
             if effective_mode == "accept-edits":
-                # Do NOT pass --disable-slash-commands here; `agy` warns that --mode has no effect with it.
-                argv: list[str] = [
-                    binary,
-                    "--output-format",
-                    "json",
-                    "--mode",
-                    "accept-edits",
-                    "--dangerously-skip-permissions",
-                    "--print-timeout",
-                    f"{max(1, int(timeout_s))}s",
-                ]
-            elif request.json_schema is not None:
-                argv = [
-                    binary,
-                    "--output-format",
-                    "json",
-                    "--disable-slash-commands",
-                    "--mode",
-                    "plan",
-                    "--print-timeout",
-                    f"{max(1, int(timeout_s))}s",
-                ]
-            else:
-                # Interactive Ask / Plan mode: omit --disable-slash-commands so --mode plan takes effect!
-                argv = [
-                    binary,
-                    "--output-format",
-                    "json",
-                    "--mode",
-                    "plan",
-                    "--print-timeout",
-                    f"{max(1, int(timeout_s))}s",
-                ]
-            if request.model and request.model.strip():
-                argv.extend(["--model", request.model.strip()])
-            if request.conversation_id and request.conversation_id.strip():
-                argv.extend(["--conversation", request.conversation_id.strip()])
+                settings_path = temp_dir / "ephemeral_settings.json"
+                settings_path.write_text(
+                    json.dumps({"gladron_managed": True, "mode": "auto"}, indent=2) + "\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
 
+            schema_path: Path | None = None
             if request.json_schema is not None:
                 schema_path = temp_dir / "schema.json"
                 schema_json = json.dumps(dict(request.json_schema), ensure_ascii=False)
                 schema_path.write_text(schema_json + "\n", encoding="utf-8", newline="\n")
-                argv.extend(["--json-schema", str(schema_path)])
 
             if len(prompt) > self._max_inline_prompt_chars:
                 prompt_file = temp_dir / "prompt.md"
@@ -897,7 +1138,20 @@ class AntigravityCliProvider(ProviderClient):
             else:
                 arg_prompt = f"\n{prompt}" if prompt.startswith("-") else prompt
 
-            argv.extend(["-p", arg_prompt])
+            argv = build_agy_command(
+                binary=binary,
+                model=request.model,
+                mode="auto" if effective_mode == "accept-edits" else "plan",
+                repo_root=work_cwd,
+                output_format="stream-json",
+                settings_path=settings_path,
+                timeout_s=timeout_s,
+                conversation_id=request.conversation_id,
+                json_schema_path=schema_path,
+                unsafe_skip_permissions=self._unsafe_skip_permissions,
+                disable_slash_commands=(request.json_schema is not None),
+                prompt_arg=arg_prompt,
+            )
 
             try:
                 res = await self._run_cli_with_entry(
@@ -912,12 +1166,36 @@ class AntigravityCliProvider(ProviderClient):
         if res.timed_out:
             raise LLMTimeout(f"Antigravity CLI timed out after {timeout_s:.1f}s")
 
-        payload = _extract_json_object(res.stdout)
+        # Supervise NDJSON stream output (also handles single-JSON fallback seamlessly)
+        from app.workers.stream_watchdog import StreamJsonWatchdog
+
+        watchdog = StreamJsonWatchdog(self._watchdog_config)
+        for raw_line in res.stdout.splitlines():
+            watchdog.feed_line(raw_line, mode=effective_mode)
+        wd_tel = watchdog.telemetry()
+
+        payload = wd_tel.raw_final_payload or _extract_json_object(res.stdout)
         combined_err = f"{res.stderr}\n{res.stdout}".strip()
         if payload is None:
             if res.returncode != 0:
                 raise _classify_cli_failure(res.returncode, combined_err)
-            raise LLMBadRequest("Antigravity CLI returned non-JSON response")
+            if wd_tel.final_text:
+                payload = {"status": "SUCCESS", "response": wd_tel.final_text}
+            else:
+                raise LLMBadRequest("Antigravity CLI returned non-JSON response")
+
+        # Audit denied_actions even on exit 0 / SUCCESS in agent/accept-edits mode!
+        if effective_mode == "accept-edits" and wd_tel.denied_actions:
+            write_denials = [
+                a
+                for a in wd_tel.denied_actions
+                if str(a.get("tool") or a.get("tool_name") or a.get("name") or "").lower()
+                in _WRITE_ACTION_NAMES
+                or "write" in str(a.get("tool") or a.get("reason") or "").lower()
+                or "edit" in str(a.get("tool") or a.get("reason") or "").lower()
+            ]
+            if write_denials:
+                raise WorkerWriteDeniedError(write_denials)
 
         raw_status = payload.get("status")
         status = str(raw_status).strip() if raw_status is not None else ""

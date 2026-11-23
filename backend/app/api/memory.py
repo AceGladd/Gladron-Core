@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Callable
-from typing import Final
+from pathlib import Path
+from typing import Final, Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,6 +17,7 @@ from app.core.auth import TokenAuth
 from app.core.enums import AdrStatus, ProposalKind, ProposalStatus
 from app.core.errors import (
     ConfigError,
+    GladronError,
     NotFoundError,
     ValidationFailure,
 )
@@ -30,6 +35,46 @@ from app.memory.rules import Rule, RuleSource, RulesStore
 from app.memory.telemetry import TelemetryStore
 
 MAX_FILE_PREVIEW_BYTES: Final[int] = 200 * 1024
+logger = logging.getLogger(__name__)
+
+
+def _has_meaningful_markdown(text: str, empty_headings: frozenset[str]) -> bool:
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") and stripped.lstrip("#").strip().lower() in empty_headings:
+            continue
+        return True
+    return False
+
+
+def _merge_missing_lines(base_text: str, incoming_text: str, empty_headings: frozenset[str]) -> str:
+    """Append non-duplicate lines from incoming_text into base_text."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in base_text.splitlines():
+        stripped = raw.strip()
+        if stripped:
+            seen.add(" ".join(stripped.split()))
+        result.append(raw.rstrip())
+
+    added = False
+    for raw in incoming_text.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") and stripped.lstrip("#").strip().lower() in empty_headings:
+            continue
+        key = " ".join(stripped.split())
+        if key not in seen:
+            seen.add(key)
+            result.append(raw.rstrip())
+            added = True
+
+    if not added:
+        return base_text
+    return "\n".join(result).rstrip() + "\n"
 
 
 def _actor() -> UserActor:
@@ -74,6 +119,45 @@ class ProposeArchiveRequest(FrozenModel):
 class CorrectionRequest(FrozenModel):
     text: str
     source_event: str
+
+
+BrainOperatingProfile = Literal["normal", "economical", "manual"]
+
+
+class BrainProfileRequest(FrozenModel):
+    profile: BrainOperatingProfile
+
+
+class BrainProfileResponse(FrozenModel):
+    profile: BrainOperatingProfile
+
+
+class BrainLessonCountsView(FrozenModel):
+    confirmed: int = 0
+    candidates: int = 0
+    dormant: int = 0
+
+
+class BrainAuditSummaryView(FrozenModel):
+    checked_files: int = 0
+    contradictions: int = 0
+    duplicates: int = 0
+    broken_links: int = 0
+    findings_count: int = 0
+
+
+class BrainSelfTestSummaryView(FrozenModel):
+    passed: bool = True
+    total_cases: int = 0
+    passed_cases: int = 0
+    controls_missed: int = 0
+
+
+class BrainHealthResponse(FrozenModel):
+    profile: BrainOperatingProfile = "normal"
+    lessons: BrainLessonCountsView = Field(default_factory=BrainLessonCountsView)
+    last_audit: BrainAuditSummaryView | None = None
+    last_selftest: BrainSelfTestSummaryView | None = None
 
 
 class CorrectionHitModel(FrozenModel):
@@ -163,9 +247,86 @@ def build_memory_router(
         store = brain_for(project_id)
         return BrainTreeResponse(files=store.tree())
 
+    def _repo_path_for(project_id: str) -> Path | None:
+        with session_scope(session_factory) as s:
+            proj = s.get(models_core.Project, project_id)
+            if proj is None or not proj.target_repo_path:
+                return None
+            return Path(proj.target_repo_path)
+
+    def _sync_rules_from_repo(project_id: str, brain: BrainStore) -> None:
+        repo = _repo_path_for(project_id)
+        if repo is None:
+            return
+        repo_rules = repo / ".gladron_brain" / "Rules.md"
+        if not repo_rules.is_file():
+            return
+        try:
+            repo_text = repo_rules.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        empty_titles = frozenset({"rules", "active rules"})
+        if not _has_meaningful_markdown(repo_text, empty_titles):
+            return
+
+        internal_text = brain.read_text("Rules.md") if brain.exists("Rules.md") else ""
+        if not _has_meaningful_markdown(internal_text, empty_titles):
+            try:
+                brain.write_protected("Rules.md", repo_text, actor=_actor())
+            except (OSError, GladronError) as exc:
+                logger.debug("Skipping repo Rules.md import for %s: %s", project_id, exc)
+            return
+
+        try:
+            internal_path = brain.resolve("Rules.md")
+            if internal_path.is_file() and repo_rules.stat().st_mtime > internal_path.stat().st_mtime:
+                merged = _merge_missing_lines(internal_text, repo_text, empty_titles)
+                if merged != internal_text:
+                    brain.write_protected("Rules.md", merged, actor=_actor())
+        except (OSError, GladronError) as exc:
+            logger.debug("Skipping repo Rules.md merge for %s: %s", project_id, exc)
+
+    def _sync_conventions_from_repo(project_id: str, brain: BrainStore) -> None:
+        repo = _repo_path_for(project_id)
+        if repo is None:
+            return
+        repo_conv = repo / ".gladron_brain" / "CONVENTIONS.md"
+        if not repo_conv.is_file():
+            return
+        try:
+            repo_text = repo_conv.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        empty_titles = frozenset({"conventions"})
+        if not _has_meaningful_markdown(repo_text, empty_titles):
+            return
+        internal_text = brain.read_text("CONVENTIONS.md") if brain.exists("CONVENTIONS.md") else ""
+        if not _has_meaningful_markdown(internal_text, empty_titles):
+            try:
+                brain.write_text("CONVENTIONS.md", repo_text)
+            except (OSError, GladronError) as exc:
+                logger.debug("Skipping repo CONVENTIONS.md import for %s: %s", project_id, exc)
+
+    def _mirror_rules_to_repo(project_id: str, brain: BrainStore) -> None:
+        repo = _repo_path_for(project_id)
+        if repo is None:
+            return
+        repo_brain_dir = repo / ".gladron_brain"
+        if not repo_brain_dir.is_dir() or not brain.exists("Rules.md"):
+            return
+        try:
+            internal_text = brain.read_text("Rules.md")
+            BrainStore(repo_brain_dir).write_protected("Rules.md", internal_text, actor=_actor())
+        except (OSError, GladronError) as exc:
+            logger.debug("Skipping Rules.md mirror to repo for %s: %s", project_id, exc)
+
     @router.get("/brain/file", response_model=BrainFileResponse)
     async def get_brain_file(project_id: str, path: str = Query(...)) -> BrainFileResponse:
         store = brain_for(project_id)
+        if path == "Rules.md":
+            _sync_rules_from_repo(project_id, store)
+        elif path == "CONVENTIONS.md":
+            _sync_conventions_from_repo(project_id, store)
         p = store.resolve(path)
         if not p.is_file():
             raise NotFoundError(f"file not found: {path}")
@@ -180,7 +341,9 @@ def build_memory_router(
 
     @router.get("/brain/rules", response_model=RulesResponse)
     async def get_brain_rules(project_id: str) -> RulesResponse:
-        store = RulesStore(brain_for(project_id))
+        brain = brain_for(project_id)
+        _sync_rules_from_repo(project_id, brain)
+        store = RulesStore(brain)
         return RulesResponse(
             rules=store.list_active(),
             malformed=store.malformed_lines(),
@@ -188,14 +351,18 @@ def build_memory_router(
 
     @router.post("/brain/rules", response_model=Rule)
     async def add_brain_rule(project_id: str, body: CreateRuleRequest) -> Rule:
-        store = RulesStore(brain_for(project_id))
-        return store.add(
+        brain = brain_for(project_id)
+        _sync_rules_from_repo(project_id, brain)
+        store = RulesStore(brain)
+        rule = store.add(
             body.text,
             reason=body.reason,
             scope=body.scope,
             source=RuleSource.USER,
             actor=_actor(),
         )
+        _mirror_rules_to_repo(project_id, brain)
+        return rule
 
     @router.get("/proposals", response_model=list[ProposalView])
     async def list_proposals(
@@ -226,12 +393,14 @@ def build_memory_router(
         existing = proposals.get(proposal_id)
         if existing.project_id != project_id:
             raise NotFoundError(f"proposal {proposal_id} not found in project {project_id}")
-        return proposals.approve(
+        approved = proposals.approve(
             proposal_id,
             actor=_actor(),
             edited_text=body.text,
             edited_scope=body.scope,
         )
+        _mirror_rules_to_repo(project_id, brain_for(project_id))
+        return approved
 
     @router.post("/proposals/{proposal_id}/reject", response_model=ProposalView)
     async def reject_proposal(
@@ -418,5 +587,116 @@ def build_memory_router(
                     for lvl in bl
                 ],
             )
+
+    def _project_repo_root(project_id: str, brain: BrainStore) -> Path:
+        with session_scope(session_factory) as s:
+            proj = s.scalar(
+                select(models_core.Project).where(models_core.Project.id == project_id)
+            )
+            if proj is not None and proj.target_repo_path:
+                cand = Path(proj.target_repo_path)
+                if cand.is_dir():
+                    return cand
+        return brain.root.parent
+
+    @router.get("/brain/health", response_model=BrainHealthResponse)
+    async def get_brain_health(project_id: str) -> BrainHealthResponse:
+        """Return V8 Brain operating profile, LessonStore counts, and latest audit/self-test."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.brain_selftest import SELFTEST_LAST_FILE
+        from app.memory.lesson_store import LessonStore, load_brain_profile
+
+        cfg = load_brain_profile(brain)
+        store = LessonStore(brain.root / "lessons.sqlite3", repo_root=repo_root)
+        all_lessons = store.list_lessons()
+        counts = BrainLessonCountsView(
+            confirmed=sum(1 for r in all_lessons if r.status == "confirmed"),
+            candidates=sum(1 for r in all_lessons if r.status == "candidate"),
+            dormant=sum(1 for r in all_lessons if r.status == "dormant"),
+        )
+        last_audit: BrainAuditSummaryView | None = None
+        if brain.exists("audit-last.json"):
+            try:
+                raw_a = json.loads(brain.read_text("audit-last.json"))
+                if isinstance(raw_a, dict):
+                    last_audit = BrainAuditSummaryView.model_validate(raw_a)
+            except Exception as exc:
+                logger.debug("Ignoring corrupt audit-last.json: %s", exc)
+
+        last_st: BrainSelfTestSummaryView | None = None
+        if brain.exists(SELFTEST_LAST_FILE):
+            try:
+                raw_s = json.loads(brain.read_text(SELFTEST_LAST_FILE))
+                if isinstance(raw_s, dict):
+                    last_st = BrainSelfTestSummaryView(
+                        passed=bool(raw_s.get("passed", True)),
+                        total_cases=int(raw_s.get("total_cases", 0)),
+                        passed_cases=int(raw_s.get("passed_cases", 0)),
+                        controls_missed=int(raw_s.get("controls_missed", 0)),
+                    )
+            except Exception as exc:
+                logger.debug("Ignoring corrupt selftest-last.json: %s", exc)
+
+        return BrainHealthResponse(
+            profile=cfg.profile,
+            lessons=counts,
+            last_audit=last_audit,
+            last_selftest=last_st,
+        )
+
+    @router.put("/brain/profile", response_model=BrainProfileResponse)
+    async def put_brain_profile(
+        project_id: str,
+        body: BrainProfileRequest,
+    ) -> BrainProfileResponse:
+        """Persist the Brain operating profile (normal / economical / manual)."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        from app.memory.lesson_store import save_brain_profile
+
+        cfg = save_brain_profile(brain, body.profile)
+        return BrainProfileResponse(profile=cfg.profile)
+
+    @router.post("/brain/audit", response_model=BrainAuditSummaryView)
+    async def post_brain_audit(project_id: str) -> BrainAuditSummaryView:
+        """Run deterministic 0-token Memory Audit (contradictions, duplicates, broken links)."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.memory_audit import audit_brain_memory
+
+        report = audit_brain_memory(repo_root, brain)
+        summary = BrainAuditSummaryView(
+            checked_files=report.files_scanned,
+            contradictions=sum(
+                1 for f in report.findings if f.kind == "status_contradiction"
+            ),
+            duplicates=sum(1 for f in report.findings if f.kind == "near_duplicate"),
+            broken_links=sum(1 for f in report.findings if f.kind == "broken_reference"),
+            findings_count=len(report.findings),
+        )
+        brain.write_text(
+            "audit-last.json",
+            json.dumps(summary.model_dump(mode="json"), indent=2) + "\n",
+        )
+        return summary
+
+    @router.post("/brain/selftest", response_model=BrainSelfTestSummaryView)
+    async def post_brain_selftest(project_id: str) -> BrainSelfTestSummaryView:
+        """Run deterministic 0-token Brain Retrieval Self-Test with negative controls."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.brain_selftest import run_brain_selftest
+
+        rep = run_brain_selftest(brain=brain, repo_root=repo_root)
+        return BrainSelfTestSummaryView(
+            passed=rep.passed,
+            total_cases=rep.total_cases,
+            passed_cases=rep.passed_cases,
+            controls_missed=rep.controls_missed,
+        )
 
     return router

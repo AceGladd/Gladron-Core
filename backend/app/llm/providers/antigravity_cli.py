@@ -465,9 +465,14 @@ def _run_cancellable_subprocess(
     if entry is not None and entry.cancel_event.is_set():
         raise TaskCancelledError("Execution cancelled by user")
 
-    env = build_env(DEFAULT_ENV_ALLOWLIST)
+    from app.workers.output_proxy import build_worker_proxy_env, detect_rtk_binary
+
+    env = build_worker_proxy_env(build_env(DEFAULT_ENV_ALLOWLIST))
     env["GLADRON_INVOKED_BY"] = "gladron_core"
     env["GLADRON_PROJECT_ROOT"] = str(cwd)
+    rtk_bin = detect_rtk_binary()
+    if rtk_bin is not None:
+        env["GLADRON_RTK_BINARY"] = str(rtk_bin)
     exe = shutil.which(args[0], path=env.get("PATH")) or args[0]
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200) | getattr(
         subprocess, "CREATE_NO_WINDOW", 0x08000000
@@ -1153,6 +1158,21 @@ class AntigravityCliProvider(ProviderClient):
                 prompt_arg=arg_prompt,
             )
 
+            hook_policy_written = False
+            if effective_mode == "accept-edits" and use_repo_cwd and request.cwd is not None:
+                from app.workers.acp_adapter import AcpPermissionPolicy
+                from app.workers.hook_policies import (
+                    cleanup_transient_hook_policy,
+                    write_transient_hook_policy,
+                )
+
+                write_transient_hook_policy(
+                    work_cwd,
+                    tool_id="antigravity",
+                    policy=AcpPermissionPolicy(),
+                )
+                hook_policy_written = True
+
             try:
                 res = await self._run_cli_with_entry(
                     argv,
@@ -1162,6 +1182,11 @@ class AntigravityCliProvider(ProviderClient):
                 )
             except ExecError as exc:
                 raise LLMProviderDown(f"Failed executing agy CLI: {exc.message}") from exc
+            finally:
+                if hook_policy_written:
+                    from app.workers.hook_policies import cleanup_transient_hook_policy
+
+                    cleanup_transient_hook_policy(work_cwd)
 
         if res.timed_out:
             raise LLMTimeout(f"Antigravity CLI timed out after {timeout_s:.1f}s")

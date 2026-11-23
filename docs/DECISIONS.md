@@ -90,6 +90,30 @@ Decision: Register built-in declarative `CliManifest` defaults in `backend/app/w
 Alternatives: Require every user to hand-author a TOML manifest for well-known coding CLIs (rejected: breaks zero-config onboarding).
 Consequences: Selecting any installed coding CLI in Settings immediately resolves to a real `WorkerAdapter` in `AdapterRegistry` without manual manifest authoring.
 
+## D-020 Antigravity CLI native stream-json, watchdog, and PreToolUse firewall
+Context: Silent runaway tool loops, unbounded file reads, and coarse-grained timeouts wasted Antigravity quota without structured visibility.
+Decision: Standardize `AntigravityCliProvider` on native `agy.EXE` `--output-format stream-json --add-dir ... --effort ...`, attach `StreamJsonWatchdog` for real-time loop/thrash/stall/output-cap termination, and enforce `.agents/hooks.json` via `agy_pre_tool_guard.py`, `agy_invocation_breaker.py` (CORVUS 3-denial cap), and `cmd_filter.py`. Quota reporting follows `limit` honesty: unreadable/stale telemetry is explicitly reported as `Quota: Unknown`, never `0%`.
+Alternatives: Rely on outer wall-clock timeouts only (rejected: burns tokens before timeout).
+Consequences: Deterministic 0-token protection against loops, subagent token explosions, and blind quota exhaustion.
+
+## D-021 Fail-closed zero-token pre-flight and Hard-Stop retry approval
+Context: Automatic multi-attempt retries on broken environments or verification failures silently burned user token budgets.
+Decision: Every task execution runs deterministic 0-token `run_preflight_check()` before any LLM call (`PREFLIGHT_BLOCKED` on broken hooks/MCP/worktree/binary), and `AutonomousTaskLoop` defaults to `require_retry_approval=True` — halting on failure (`halted_awaiting_retry_approval`) with full error summary until the user explicitly approves via `POST /api/projects/{project_id}/chats/{chat_id}/tasks/{task_id}/retry-approval`.
+Alternatives: Keep automatic 3-attempt retry loops enabled by default (rejected: violates user budget sovereignty).
+Consequences: Zero unapproved retry token spend while preserving explicit one-click retry/abort control.
+
+## D-022 Brain V3.15 mastery, ReFold K=8 cache stability, and 5-tool eager MCP split
+Context: Per-turn context rewrites broke 5-minute provider prefix caches, large MCP schemas bloated system prompts, and stale/unverified lessons degraded retrieval precision.
+Decision: Adopt ReFold K=8 monotonic prefix compilation with `CacheLint`, TR+EN FTS5 `PassageRetriever` (ACK gate + SHA-256 freshness), `LessonStore` (fail-closed secret rejection, 3-session confirmation, dead-weight demotion), 0-token `memory_audit.py` + `brain_selftest.py`, and a 5-tool eager MCP surface (`<=2,200` tokens) with model-routed `gladron_edit` (automatic syntax-error revert) and SQLite FTS5 `OutputExternalizer`.
+Alternatives: Full-context rewrites and 15+ eager MCP tools (rejected: destroys prefix cache hit rate and bloats every turn).
+Consequences: Stable prefix cache reuse, surgical self-reverting edits, and measurable offline Brain hygiene.
+
+## D-023 Exhaustive unlimited-time 5-Tier Deep Scan replacing blind AI-dispatching scans
+Context: The previous Self-Update "Deep System Scan" button immediately dispatched an AI chat prompt without running deterministic structural or functional probes first.
+Decision: Implement an asynchronous, cancellable, unlimited-time 5-Tier `DeepScanManager` (`T1_WIRING` AST + routes + stubcheck, `T2_SUBSYSTEMS` 16 real-input→real-output sandbox probes, `T3_LIBRARIES_TOOLS` every locked package + binary, `T4_CLI_HOOKS` `agy.EXE` + hooks/MCP, `T5_LIVE_MODELS` opt-in canary per model) exposed via `/api/doctor/deep-scan/*` and mounted directly in the Main Panel, Self-Update Workspace, and Settings Doctor tab. AI repair dispatch requires explicit user confirmation.
+Alternatives: Keep 120s synchronous doctor checks or blind AI prompts (rejected: misses wiring/runtime defects and wastes tokens).
+Consequences: Deterministic 0-token proof of full-system health with copyable targeted Fix Prompts for any failure.
+
 
 
 

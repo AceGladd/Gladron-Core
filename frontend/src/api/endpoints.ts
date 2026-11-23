@@ -29,7 +29,11 @@ import {
   type AttemptView,
   type AutoBuildStartRequest,
   type AutoBuildStatus,
+  type BrainAuditSummary,
   type BrainFileResponse,
+  type BrainHealthResponse,
+  type BrainOperatingProfile,
+  type BrainSelfTestSummary,
   type BrainTreeResponse,
   type BudgetStatus,
   type BuilderHandoffResponse,
@@ -704,6 +708,42 @@ export const memory = {
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/brain/file`,
       { query: { path } },
+    );
+  },
+
+  // GET /api/projects/{project_id}/brain/health
+  async brainHealth(projectId: string): Promise<BrainHealthResponse> {
+    return request<BrainHealthResponse>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/health`,
+    );
+  },
+
+  // PUT /api/projects/{project_id}/brain/profile
+  async setBrainProfile(
+    projectId: string,
+    profile: BrainOperatingProfile,
+  ): Promise<{ profile: BrainOperatingProfile }> {
+    return request<{ profile: BrainOperatingProfile }>(
+      "PUT",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/profile`,
+      { body: { profile } },
+    );
+  },
+
+  // POST /api/projects/{project_id}/brain/audit
+  async runBrainAudit(projectId: string): Promise<BrainAuditSummary> {
+    return request<BrainAuditSummary>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/audit`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/brain/selftest
+  async runBrainSelftest(projectId: string): Promise<BrainSelfTestSummary> {
+    return request<BrainSelfTestSummary>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/selftest`,
     );
   },
 

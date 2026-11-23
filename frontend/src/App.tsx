@@ -770,6 +770,7 @@ export function App(): ReactElement {
   const [splashVisible, setSplashVisible] = useState<boolean>(!isTestMode && !isMini);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("chat");
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(null);
+  const [deepScanHealth, setDeepScanHealth] = useState<"unknown" | "pass" | "warn" | "fail">("unknown");
   const [planDrawerTab, setPlanDrawerTab] = useState<PlanDrawerTab>("plan");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [bottomTrafficOpen, setBottomTrafficOpen] = useState<boolean>(false);
@@ -1553,8 +1554,6 @@ export function App(): ReactElement {
     unansweredForksCount > 0 ||
     Boolean(plan && (plan.modules?.length ?? 0) > 0 && plan.state !== "APPROVED" && plan.state !== "LOCKED") ||
     activeProject?.onboarding_status === "pending_approval";
-
-  const [deepScanHealth, setDeepScanHealth] = useState<"unknown" | "pass" | "warn" | "fail">("unknown");
 
   const drawerTitleMap: Record<Exclude<DrawerId, "plan">, string> = {
     pipeline: "Pipeline",

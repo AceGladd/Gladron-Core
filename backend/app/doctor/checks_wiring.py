@@ -24,8 +24,11 @@ __all__ = [
 
 _ENTRY_PREFIXES: Final[tuple[str, ...]] = (
     "app.main",
+    "app.__main__",
+    "app.launcher",
     "app.bootstrap",
     "app.cli",
+    "app.benchmark.cli",
     "app.api.",
     "app.mcp_server.server",
     "app.doctor.deep_scan",

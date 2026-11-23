@@ -21,6 +21,8 @@ import {
 import type {
   AdrDoc,
   BrainFileResponse,
+  BrainHealthResponse,
+  BrainOperatingProfile,
   ProposalKind,
   ProposalView,
 } from "../../api/types";
@@ -425,10 +427,10 @@ export function BrainExplorer({
     <div
       role="region"
       aria-label="Brain Explorer"
-      className={`grid grid-cols-1 gap-6 lg:grid-cols-4 ${className ?? ""}`.trim()}
+      className={`flex flex-col gap-4 ${className ?? ""}`.trim()}
     >
-      {/* Left File Tree Sidebar */}
-      <Card title="Brain Files" className="lg:col-span-1">
+      {/* Vertical File Tree Section */}
+      <Card title="Brain Files" className="w-full">
         {loadingTree ? (
           <div className="py-4 text-center text-xs text-[var(--color-fg-muted)]">
             Loading file tree...
@@ -438,7 +440,7 @@ export function BrainExplorer({
             No files in .gladron_brain
           </div>
         ) : (
-          <div className="max-h-[600px] overflow-y-auto">
+          <div className="max-h-[220px] overflow-y-auto">
             {renderTreeNodes(fileTree)}
           </div>
         )}
@@ -458,7 +460,7 @@ export function BrainExplorer({
             </Button>
           ) : undefined
         }
-        className="lg:col-span-3"
+        className="w-full min-w-0"
       >
         <div className="space-y-4">
           {/* Truncation notice */}
@@ -505,7 +507,7 @@ export function BrainExplorer({
                   <p className="font-semibold">
                     Warning: {parsedRules.malformed.length} malformed rule line(s) detected
                   </p>
-                  <pre className="mt-2 overflow-x-auto rounded bg-black/40 p-2 font-mono text-[11px] text-[var(--color-fg)]">
+                  <pre className="mt-2 whitespace-pre-wrap break-words rounded bg-black/40 p-2 font-mono text-[0.6875rem] text-[var(--color-fg)]">
                     {parsedRules.malformed.join("\n")}
                   </pre>
                 </div>
@@ -544,7 +546,7 @@ export function BrainExplorer({
                           <td className="px-3 py-2">
                             <span className="font-medium">{r.rule}</span>
                             {r.reason && (
-                              <p className="text-[11px] text-[var(--color-fg-muted)]">
+                              <p className="text-[0.6875rem] text-[var(--color-fg-muted)]">
                                 {r.reason}
                               </p>
                             )}
@@ -577,7 +579,7 @@ export function BrainExplorer({
             </div>
           ) : (
             /* Markdown view */
-            <div className="prose prose-invert max-w-none">
+            <div className="prose prose-invert max-w-none break-words whitespace-pre-wrap [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
               <SafeMarkdown source={fileContent} />
             </div>
           )}
@@ -724,10 +726,10 @@ export function AdrBrowser({
     <div
       role="region"
       aria-label="ADR Browser"
-      className={`grid grid-cols-1 gap-6 lg:grid-cols-4 ${className ?? ""}`.trim()}
+      className={`flex flex-col gap-4 ${className ?? ""}`.trim()}
     >
-      {/* ADR List Column */}
-      <Card title="Architecture Decisions" className="lg:col-span-1">
+      {/* ADR List Section */}
+      <Card title="Architecture Decisions" className="w-full">
         {loading ? (
           <div className="py-6 text-center text-xs text-[var(--color-fg-muted)]">
             Loading ADRs...
@@ -737,7 +739,7 @@ export function AdrBrowser({
             No ADRs recorded.
           </div>
         ) : (
-          <div className="max-h-[600px] space-y-1.5 overflow-y-auto">
+          <div className="max-h-[220px] space-y-1.5 overflow-y-auto">
             {adrList.map((adr) => {
               const isSelected = selectedAdr?.key === adr.key;
               return (
@@ -754,7 +756,7 @@ export function AdrBrowser({
                 >
                   <div className="truncate">
                     <span className="font-mono font-bold">{adr.key}</span>
-                    <p className="truncate text-[11px] text-[var(--color-fg-muted)]">
+                    <p className="truncate text-[0.6875rem] text-[var(--color-fg-muted)]">
                       {adr.title}
                     </p>
                   </div>
@@ -802,7 +804,7 @@ export function AdrBrowser({
             </div>
           )
         }
-        className="lg:col-span-3"
+        className="w-full min-w-0"
       >
         {actionMessage && (
           <div
@@ -1475,6 +1477,80 @@ export function BrainView({
   className,
 }: BrainViewProps): ReactElement {
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const [health, setHealth] = useState<BrainHealthResponse | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [runningAudit, setRunningAudit] = useState(false);
+  const [runningSelftest, setRunningSelftest] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void memoryApi
+      .brainHealth(projectId)
+      .then((res) => {
+        if (active) setHealth(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  const handleProfileChange = async (profile: BrainOperatingProfile): Promise<void> => {
+    setSavingProfile(true);
+    try {
+      const updated = await memoryApi.setBrainProfile(projectId, profile);
+      setHealth((prev) =>
+        prev
+          ? { ...prev, profile: updated.profile }
+          : {
+              profile: updated.profile,
+              lessons: { confirmed: 0, candidates: 0, dormant: 0 },
+              last_audit: null,
+              last_selftest: null,
+            },
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleRunAudit = async (): Promise<void> => {
+    setRunningAudit(true);
+    try {
+      const audit = await memoryApi.runBrainAudit(projectId);
+      setHealth((prev) =>
+        prev
+          ? { ...prev, last_audit: audit }
+          : {
+              profile: "normal",
+              lessons: { confirmed: 0, candidates: 0, dormant: 0 },
+              last_audit: audit,
+              last_selftest: null,
+            },
+      );
+    } finally {
+      setRunningAudit(false);
+    }
+  };
+
+  const handleRunSelftest = async (): Promise<void> => {
+    setRunningSelftest(true);
+    try {
+      const st = await memoryApi.runBrainSelftest(projectId);
+      setHealth((prev) =>
+        prev
+          ? { ...prev, last_selftest: st }
+          : {
+              profile: "normal",
+              lessons: { confirmed: 0, candidates: 0, dormant: 0 },
+              last_audit: null,
+              last_selftest: st,
+            },
+      );
+    } finally {
+      setRunningSelftest(false);
+    }
+  };
 
   const mainTabs: TabItem[] = [
     { id: "explorer", label: "File Explorer" },
@@ -1482,12 +1558,94 @@ export function BrainView({
     { id: "proposals", label: "Proposals Inbox" },
   ];
 
+  const activeProfile: BrainOperatingProfile = health?.profile ?? "normal";
+
   return (
     <div
       role="region"
       aria-label="Brain Hub"
-      className={`space-y-6 ${className ?? ""}`.trim()}
+      className={`space-y-4 ${className ?? ""}`.trim()}
     >
+      {/* V8-P8 Brain Operating Profile & Health/Hygiene Panel */}
+      <div
+        data-testid="brain-health-panel"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/70 p-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-foreground">Profile:</span>
+            {(["normal", "economical", "manual"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                data-testid={`brain-profile-${p}`}
+                aria-pressed={activeProfile === p}
+                disabled={savingProfile}
+                onClick={() => void handleProfileChange(p)}
+                className={`cursor-pointer rounded border px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                  activeProfile === p
+                    ? "border-primary bg-primary/20 text-foreground"
+                    : "border-border bg-background/60 text-muted hover:text-foreground"
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted" data-testid="brain-lesson-counts">
+            <span>
+              Lessons: <strong className="text-emerald-400">{health?.lessons.confirmed ?? 0}</strong> Confirmed ·{" "}
+              <strong className="text-sky-400">{health?.lessons.candidates ?? 0}</strong> Candidates ·{" "}
+              <strong className="text-amber-300">{health?.lessons.dormant ?? 0}</strong> Dormant
+            </span>
+          </div>
+
+          {health?.last_audit && (
+            <Badge
+              tone={health.last_audit.findings_count === 0 ? "success" : "warning"}
+              data-testid="brain-audit-badge"
+            >
+              Audit: {health.last_audit.contradictions} contradictions · {health.last_audit.duplicates} dup · {health.last_audit.broken_links} broken
+            </Badge>
+          )}
+
+          {health?.last_selftest && (
+            <Badge
+              tone={
+                health.last_selftest.passed && health.last_selftest.controls_missed === 0
+                  ? "success"
+                  : "danger"
+              }
+              data-testid="brain-selftest-badge"
+            >
+              Self-Test: {health.last_selftest.passed_cases}/{health.last_selftest.total_cases} ({health.last_selftest.controls_missed} missed)
+            </Badge>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="brain-run-audit-btn"
+            loading={runningAudit}
+            onClick={() => void handleRunAudit()}
+          >
+            Run Audit (0 Tokens)
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="brain-run-selftest-btn"
+            loading={runningSelftest}
+            onClick={() => void handleRunSelftest()}
+          >
+            Run Self-Test (0 Tokens)
+          </Button>
+        </div>
+      </div>
+
       <Tabs tabs={mainTabs} activeId={activeTab} onChange={setActiveTab}>
         <div className="pt-4">
           {activeTab === "explorer" && <BrainExplorer projectId={projectId} />}

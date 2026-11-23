@@ -55,23 +55,24 @@ DeepScanStatus = Literal["PASS", "WARN", "FAIL", "SKIPPED"]
 _PKG_IMPORT_MAP: Final[dict[str, str]] = {
     "fastapi": "fastapi",
     "uvicorn": "uvicorn",
+    "websockets": "websockets",
     "pydantic": "pydantic",
-    "pydantic-settings": "pydantic_settings",
     "sqlalchemy": "sqlalchemy",
     "alembic": "alembic",
     "httpx": "httpx",
-    "anyio": "anyio",
-    "websockets": "websockets",
-    "jsonschema": "jsonschema",
-    "psutil": "psutil",
+    "watchdog": "watchdog",
+    "keyring": "keyring",
+    "windows-toasts": "windows_toasts",
+    "pystray": "pystray",
+    "pillow": "PIL",
     "mcp": "mcp",
     "tree-sitter": "tree_sitter",
     "tree-sitter-python": "tree_sitter_python",
     "tree-sitter-typescript": "tree_sitter_typescript",
-    "cryptography": "cryptography",
-    "keyring": "keyring",
-    "pyyaml": "yaml",
-    "python-multipart": "multipart",
+    "playwright": "playwright",
+    "psutil": "psutil",
+    "packaging": "packaging",
+    "jsonschema": "jsonschema",
 }
 
 _REQUIRED_BINARIES: Final[tuple[str, ...]] = ("git", "node", "npm", "ruff", "mypy", "pytest")
@@ -390,10 +391,12 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
 
     # 6. t2.retrieval.hybrid_eval
     def _p6() -> tuple[DeepScanStatus, str, str | None]:
+        import gc
+
         from app.benchmark.retrieval_eval import evaluate_git_retrieval
         from app.codemap.hybrid_retriever import HybridRetriever
 
-        with tempfile.TemporaryDirectory(prefix="gs_p6_") as td:
+        with tempfile.TemporaryDirectory(prefix="gs_p6_", ignore_cleanup_errors=True) as td:
             root = Path(td)
             (root / "auth_service.py").write_text(
                 "def verify_jwt_token(tok: str) -> bool:\n    return bool(tok)\n",
@@ -404,6 +407,8 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
             hits = hr.retrieve("verify_jwt_token", top_k=5)
             found = any("auth_service.py" in h.path for h in hits)
             ev = evaluate_git_retrieval(root, hr, limit=5, k=5)
+            del hr
+            gc.collect()
             if found and ev.indexed_files >= 1:
                 return "PASS", f"hits={len(hits)}, indexed={ev.indexed_files}", None
             return "FAIL", f"found={found}, indexed={ev.indexed_files}", "HybridRetriever miss"
@@ -501,9 +506,9 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
     def _p9() -> tuple[DeepScanStatus, str, str | None]:
         from app.core.output_externalizer import OutputExternalizer
 
-        with tempfile.TemporaryDirectory(prefix="gs_p9_") as td:
+        with tempfile.TemporaryDirectory(prefix="gs_p9_", ignore_cleanup_errors=True) as td:
             ext = OutputExternalizer(Path(td) / "out.sqlite3")
-            lines = [f"line {i} ok" for i in range(250)]
+            lines = [f"line {i:04d} status=ok payload_padding=abcdefghij" for i in range(250)]
             lines[140] = "NEEDLE_TOKEN_9981 failed in worker"
             res = ext.maybe_externalize("\n".join(lines), label="probe")
             q = ext.query(res.output_id or "", "NEEDLE_TOKEN_9981")

@@ -118,5 +118,18 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | V7-P5 | 2026-11-22 | 5ffab82 | PASS | Anti-reward-hacking diff audit (`detect_reward_hacking`, `scrub_test_env`, diff-line coverage, diff-scoped micro-mutation, executable ADR import boundaries, flake quarantine, `StagnationTracker`), graph-grounded cross-family diff review, Windows `WorktreeHydrator`, `<=160`-tok AST `ModuleDossier`, Walking Skeleton, parallel ready-wave scheduling, Park-Don't-Halt, quota cross-family fallback, and Contract RFC escalation |
 | V7-P6 | 2026-11-22 | pending | PASS | Live `TokenEconomicsBar`, upgraded `TaskVerificationCard` & `AnalysisApproval`, full V7 Backend + Playwright E2E proof, live V7 self-analysis on `gladron_core` (**579 indexed files, 1,217 co-change edges, 545-tok `REPO_MAP.md`, MRR=0.808, Recall@5=0.6513, avg 195.6ms**), OpenAPI sync, and `GladronCore.exe` release build |
 
+## V8 — Antigravity-Native Optimization, Brain V3.15 Mastery, Hard-Stop Budget Protection & Exhaustive 5-Tier Deep Scan
+
+| Phase | Date | Commit | Status | Summary |
+|---|---|---|---|---|
+| V8-P1 | 2026-11-24 | 82afa21 | PASS | Zero-token fail-closed `preflight.py`, `require_retry_approval=True` Hard-Stop retry gate, `/retry-approval` endpoint, and explicit `TaskVerificationCard` approval UI |
+| V8-P2 | 2026-11-24 | 3e08ebe | PASS | ReFold K=8 + CacheLint, TR+EN FTS5 `PassageRetriever` (ACK gate + SHA-256 freshness), `LessonStore` (secret block + 3-session promotion + dead-weight demotion), `memory_audit.py`, idempotent `checkpoint.py`, and `brain_selftest.py` |
+| V8-P3 | 2026-11-24 | 0934420 | PASS | `agy.EXE` `stream-json` + `--add-dir` + `--effort` protocol, `StreamJsonWatchdog` (loop/thrash/stall/output-cap/token-budget aborts), `WarmSessionPool` integration, and `limit`-honest `probe_agy_quota()` |
+| V8-P4 | 2026-11-24 | 703a9ba | PASS | `agy_pre_tool_guard.py` (UTF-8 BOM, subagent ban, view clamping, read dedup), `agy_invocation_breaker.py` (CORVUS 3-denial cap), `cmd_filter.py` (pytest/ruff/mypy/vitest/git compression), and managed ignore sync |
+| V8-P5 | 2026-11-24 | af03a89 | PASS | 5-tool eager MCP split (`<=2,200` tok), model-routed `gladron_edit` (Hashline/AST/str_replace + syntax auto-revert), wired `LspBridge`, FTS5 `OutputExternalizer`, `.agents/mcp_config.json` writer, and 2-tier `HARD`/`SOFT` secret scanner |
+| V8-P6 | 2026-11-24 | 23ce594 | PASS | 2–3 file topological `TaskBatcher`, `<4.5`-min `CacheTTLScheduler`, and full orchestrator wiring (`select_ready_wave`, `WorktreeHydrator`, `build_module_dossier`, `detect_contract_defect_rfc`, `park_module_and_continue`, `select_cross_family_quota_fallback`, `keep_system_awake`) |
+| V8-P7 | 2026-11-24 | fbdc272 | PASS | AST wiring & route contract auditor (`checks_wiring.py`), unlimited-time 5-Tier `DeepScanManager` (16 sandbox probes + all locked libs/binaries + CLI/hooks + opt-in live model canaries), `/api/doctor/deep-scan/*`, and Main Panel `DeepScanPanel` UI |
+| V8-P8 | 2026-11-24 | pending | PASS | V8 `TokenEconomicsBar` (ReFold/CacheLint/Watchdog/honest Quota Pill), `BrainView` health/profile/audit/selftest panel, live 5-Tier Deep Scan self-proof (`0 FAIL`), OpenAPI sync, full regression verification, and `GladronCore.exe` release build |
+
 
 

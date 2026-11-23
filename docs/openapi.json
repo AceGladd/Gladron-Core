@@ -277,6 +277,156 @@
         "title": "Answer",
         "type": "object"
       },
+      "AppliedPackageOutcome": {
+        "additionalProperties": false,
+        "description": "Result record for a single package processed by apply-all.",
+        "properties": {
+          "component_id": {
+            "title": "Component Id",
+            "type": "string"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "applied",
+              "skipped_vulnerable",
+              "rolled_back"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "component_id",
+          "to_version",
+          "status"
+        ],
+        "title": "AppliedPackageOutcome",
+        "type": "object"
+      },
+      "ApplyAllProposalsRequest": {
+        "additionalProperties": false,
+        "description": "Payload to apply all pending update proposals with auto-verification and rollback.",
+        "properties": {
+          "max_fix_attempts": {
+            "default": 2,
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Max Fix Attempts",
+            "type": "integer"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "title": "ApplyAllProposalsRequest",
+        "type": "object"
+      },
+      "ApplyAllProposalsResponse": {
+        "additionalProperties": false,
+        "description": "Structured outcome of Radar's one-click Update All (Auto-Verify).",
+        "properties": {
+          "applied": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedPackageOutcome"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "files_changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files Changed",
+            "type": "array"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/GateCheckSummary"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "llm_tokens_used": {
+            "default": 0,
+            "title": "Llm Tokens Used",
+            "type": "integer"
+          },
+          "rolled_back": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedPackageOutcome"
+            },
+            "title": "Rolled Back",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedPackageOutcome"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "up_to_date",
+              "verified_zero_token",
+              "verified_self_healed",
+              "rolled_back",
+              "no_eligible_updates"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ApplyAllProposalsResponse",
+        "type": "object"
+      },
       "ApproveAnalysisRequest": {
         "additionalProperties": false,
         "properties": {
@@ -581,6 +731,160 @@
         "title": "AttemptView",
         "type": "object"
       },
+      "AutoBuildStartRequest": {
+        "additionalProperties": false,
+        "description": "Payload to start a zero-touch autonomous greenfield or multi-module build.",
+        "properties": {
+          "autonomy_mode": {
+            "default": "silent_autopilot",
+            "enum": [
+              "silent_autopilot",
+              "collaborative_partner"
+            ],
+            "title": "Autonomy Mode",
+            "type": "string"
+          },
+          "spec": {
+            "maxLength": 40000,
+            "minLength": 10,
+            "title": "Spec",
+            "type": "string"
+          },
+          "unlimited_modules": {
+            "default": true,
+            "title": "Unlimited Modules",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "title": "AutoBuildStartRequest",
+        "type": "object"
+      },
+      "AutoBuildStatus": {
+        "additionalProperties": false,
+        "description": "Live status snapshot of an autonomous build run.",
+        "properties": {
+          "autonomy_mode": {
+            "default": "silent_autopilot",
+            "title": "Autonomy Mode",
+            "type": "string"
+          },
+          "current_attempt": {
+            "default": 0,
+            "title": "Current Attempt",
+            "type": "integer"
+          },
+          "current_module_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Module Id"
+          },
+          "current_module_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Module Title"
+          },
+          "failed_or_halted_modules": {
+            "default": 0,
+            "title": "Failed Or Halted Modules",
+            "type": "integer"
+          },
+          "passed_modules": {
+            "default": 0,
+            "title": "Passed Modules",
+            "type": "integer"
+          },
+          "phase": {
+            "enum": [
+              "idle",
+              "inception",
+              "decomposing",
+              "building",
+              "quota_paused",
+              "awaiting_decision",
+              "completed",
+              "halted"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "recent_milestones": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recent Milestones",
+            "type": "array"
+          },
+          "resume_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume At Utc"
+          },
+          "run_state": {
+            "title": "Run State",
+            "type": "string"
+          },
+          "started_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At Utc"
+          },
+          "token_totals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Token Totals",
+            "type": "object"
+          },
+          "total_modules": {
+            "default": 0,
+            "title": "Total Modules",
+            "type": "integer"
+          },
+          "unlimited_modules": {
+            "default": true,
+            "title": "Unlimited Modules",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "run_state",
+          "phase"
+        ],
+        "title": "AutoBuildStatus",
+        "type": "object"
+      },
       "AutonomyMode": {
         "enum": [
           "strict_architect",
@@ -623,6 +927,38 @@
         "title": "AxisAssessment",
         "type": "object"
       },
+      "BrainAuditSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "broken_links": {
+            "default": 0,
+            "title": "Broken Links",
+            "type": "integer"
+          },
+          "checked_files": {
+            "default": 0,
+            "title": "Checked Files",
+            "type": "integer"
+          },
+          "contradictions": {
+            "default": 0,
+            "title": "Contradictions",
+            "type": "integer"
+          },
+          "duplicates": {
+            "default": 0,
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          }
+        },
+        "title": "BrainAuditSummaryView",
+        "type": "object"
+      },
       "BrainFileResponse": {
         "additionalProperties": false,
         "properties": {
@@ -645,6 +981,133 @@
           "truncated"
         ],
         "title": "BrainFileResponse",
+        "type": "object"
+      },
+      "BrainHealthResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "last_audit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainAuditSummaryView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_selftest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainSelfTestSummaryView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lessons": {
+            "$ref": "#/components/schemas/BrainLessonCountsView"
+          },
+          "profile": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "economical",
+              "manual"
+            ],
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "title": "BrainHealthResponse",
+        "type": "object"
+      },
+      "BrainLessonCountsView": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "default": 0,
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "confirmed": {
+            "default": 0,
+            "title": "Confirmed",
+            "type": "integer"
+          },
+          "dormant": {
+            "default": 0,
+            "title": "Dormant",
+            "type": "integer"
+          }
+        },
+        "title": "BrainLessonCountsView",
+        "type": "object"
+      },
+      "BrainProfileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "enum": [
+              "normal",
+              "economical",
+              "manual"
+            ],
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "title": "BrainProfileRequest",
+        "type": "object"
+      },
+      "BrainProfileResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "enum": [
+              "normal",
+              "economical",
+              "manual"
+            ],
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "title": "BrainProfileResponse",
+        "type": "object"
+      },
+      "BrainSelfTestSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "controls_missed": {
+            "default": 0,
+            "title": "Controls Missed",
+            "type": "integer"
+          },
+          "passed": {
+            "default": true,
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "passed_cases": {
+            "default": 0,
+            "title": "Passed Cases",
+            "type": "integer"
+          },
+          "total_cases": {
+            "default": 0,
+            "title": "Total Cases",
+            "type": "integer"
+          }
+        },
+        "title": "BrainSelfTestSummaryView",
         "type": "object"
       },
       "BrainTreeResponse": {
@@ -696,6 +1159,432 @@
           }
         },
         "title": "BudgetUpdateRequest",
+        "type": "object"
+      },
+      "BuilderInitRequest": {
+        "additionalProperties": false,
+        "description": "Step 1 request: project name, description, and target folder.",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Description",
+            "type": "string"
+          },
+          "folder_path": {
+            "minLength": 1,
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "folder_path"
+        ],
+        "title": "BuilderInitRequest",
+        "type": "object"
+      },
+      "BuilderPacingRequest": {
+        "additionalProperties": false,
+        "description": "Switch builder pacing mode.",
+        "properties": {
+          "pacing_mode": {
+            "enum": [
+              "pause_each",
+              "auto_quota_guard"
+            ],
+            "title": "Pacing Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pacing_mode"
+        ],
+        "title": "BuilderPacingRequest",
+        "type": "object"
+      },
+      "BuilderPromptItem": {
+        "additionalProperties": false,
+        "description": "Single ordered prompt in the Project Builder queue.",
+        "properties": {
+          "attempts": {
+            "default": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "files_changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files Changed",
+            "type": "array"
+          },
+          "gate_results": {
+            "items": {
+              "$ref": "#/components/schemas/GateCheckSummary"
+            },
+            "title": "Gate Results",
+            "type": "array"
+          },
+          "index": {
+            "minimum": 1.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "source_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File"
+          },
+          "status": {
+            "default": "PENDING",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "PASSED",
+              "PAUSED_APPROVAL",
+              "PAUSED_QUOTA",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "used_fallback": {
+            "default": false,
+            "title": "Used Fallback",
+            "type": "boolean"
+          },
+          "worker_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Tool"
+          }
+        },
+        "required": [
+          "index",
+          "title",
+          "content"
+        ],
+        "title": "BuilderPromptItem",
+        "type": "object"
+      },
+      "BuilderQueuePathRequest": {
+        "additionalProperties": false,
+        "description": "Step 3b request: local file (.md/.txt) or folder of ordered prompt files.",
+        "properties": {
+          "path": {
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "BuilderQueuePathRequest",
+        "type": "object"
+      },
+      "BuilderQueueTextRequest": {
+        "additionalProperties": false,
+        "description": "Step 3a request: direct text or markdown containing 1..N prompts.",
+        "properties": {
+          "text": {
+            "maxLength": 500000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "BuilderQueueTextRequest",
+        "type": "object"
+      },
+      "BuilderRunRequest": {
+        "additionalProperties": false,
+        "description": "Step 4 execution trigger.",
+        "properties": {
+          "action": {
+            "default": "next",
+            "enum": [
+              "next",
+              "next_5",
+              "all_until_quota",
+              "retry_current"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "pacing_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pause_each",
+                  "auto_quota_guard"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pacing Mode"
+          }
+        },
+        "title": "BuilderRunRequest",
+        "type": "object"
+      },
+      "BuilderSessionState": {
+        "additionalProperties": false,
+        "description": "Persistent disposable Zero-to-Done Project Builder state.",
+        "properties": {
+          "active_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Model"
+          },
+          "active_prompt_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Prompt Index"
+          },
+          "active_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Provider"
+          },
+          "active_tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Tool Id"
+          },
+          "deep_analysis": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deep Analysis"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "folder_path": {
+            "default": "",
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "inspection": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection"
+          },
+          "last_completed_index": {
+            "default": 0,
+            "title": "Last Completed Index",
+            "type": "integer"
+          },
+          "pacing_mode": {
+            "default": "pause_each",
+            "enum": [
+              "pause_each",
+              "auto_quota_guard"
+            ],
+            "title": "Pacing Mode",
+            "type": "string"
+          },
+          "pause_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Message"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "default": "",
+            "title": "Project Name",
+            "type": "string"
+          },
+          "prompts": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderPromptItem"
+            },
+            "title": "Prompts",
+            "type": "array"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaGuardStatus"
+          },
+          "rules_confirmed": {
+            "default": false,
+            "title": "Rules Confirmed",
+            "type": "boolean"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "ready",
+              "running",
+              "paused_approval",
+              "paused_quota",
+              "failed",
+              "completed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "default": 1,
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "title": "BuilderSessionState",
         "type": "object"
       },
       "ChangeResult": {
@@ -1033,7 +1922,7 @@
       },
       "CompactionState": {
         "additionalProperties": false,
-        "description": "Persisted boundary of the latest immutable Zone B batch compaction checkpoint.",
+        "description": "Persisted boundary of the latest immutable Zone B ReFold compaction checkpoint.",
         "properties": {
           "compacted_summary": {
             "anyOf": [
@@ -1062,6 +1951,12 @@
               }
             ],
             "title": "Compacted Up To Message Id"
+          },
+          "fold_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Fold Count",
+            "type": "integer"
           }
         },
         "title": "CompactionState",
@@ -1670,6 +2565,289 @@
           "analyzed_at"
         ],
         "title": "DeepAnalysisReport",
+        "type": "object"
+      },
+      "DeepScanFixSafeResponse": {
+        "additionalProperties": false,
+        "description": "Result of applying zero-token safe reversible fixes from a Deep Scan.",
+        "properties": {
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "rerun_scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerun Scan Id"
+          },
+          "scan_id": {
+            "title": "Scan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scan_id",
+          "applied"
+        ],
+        "title": "DeepScanFixSafeResponse",
+        "type": "object"
+      },
+      "DeepScanItemResult": {
+        "additionalProperties": false,
+        "description": "Single real input->output verification result inside a 5-Tier Deep Scan.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "duration_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "fix_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix Hint"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_summary": {
+            "default": "",
+            "title": "Input Summary",
+            "type": "string"
+          },
+          "output_summary": {
+            "default": "",
+            "title": "Output Summary",
+            "type": "string"
+          },
+          "safe_auto_fixable": {
+            "default": false,
+            "title": "Safe Auto Fixable",
+            "type": "boolean"
+          },
+          "source_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File"
+          },
+          "status": {
+            "enum": [
+              "PASS",
+              "WARN",
+              "FAIL",
+              "SKIPPED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "T1_WIRING",
+              "T2_SUBSYSTEMS",
+              "T3_LIBRARIES_TOOLS",
+              "T4_CLI_HOOKS",
+              "T5_LIVE_MODELS"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tier",
+          "category",
+          "title",
+          "status"
+        ],
+        "title": "DeepScanItemResult",
+        "type": "object"
+      },
+      "DeepScanRunView": {
+        "additionalProperties": false,
+        "description": "Live or persisted snapshot of an asynchronous 5-Tier Deep Scan run.",
+        "properties": {
+          "completed_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "current_item": {
+            "default": "",
+            "title": "Current Item",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "fix_prompt_markdown": {
+            "default": "",
+            "title": "Fix Prompt Markdown",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/DeepScanItemResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "scan_id": {
+            "title": "Scan Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "default": "running",
+            "enum": [
+              "running",
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scan_id"
+        ],
+        "title": "DeepScanRunView",
+        "type": "object"
+      },
+      "DeepScanStartRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for starting an unlimited-time 5-Tier Deep Scan.",
+        "properties": {
+          "include_live_models": {
+            "default": false,
+            "title": "Include Live Models",
+            "type": "boolean"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "tiers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiers"
+          }
+        },
+        "title": "DeepScanStartRequest",
+        "type": "object"
+      },
+      "DeepScanStartResponse": {
+        "additionalProperties": false,
+        "description": "HTTP 202 acknowledgement returned immediately on Deep Scan start.",
+        "properties": {
+          "scan_id": {
+            "title": "Scan Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "running",
+            "title": "Status",
+            "type": "string"
+          },
+          "total_planned": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Planned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scan_id"
+        ],
+        "title": "DeepScanStartResponse",
         "type": "object"
       },
       "DeleteChatResponse": {
@@ -2716,6 +3894,86 @@
         "title": "Fork",
         "type": "object"
       },
+      "FormatAndSaveRuleRequest": {
+        "additionalProperties": false,
+        "description": "Payload to normalize, format, deduplicate, and save a rule to Global or Project scope.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 48,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "raw_text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Raw Text",
+            "type": "string"
+          },
+          "target": {
+            "default": "global",
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "raw_text"
+        ],
+        "title": "FormatAndSaveRuleRequest",
+        "type": "object"
+      },
+      "FormatAndSaveRuleResponse": {
+        "additionalProperties": false,
+        "description": "Result of formatting and persisting a new rule bullet.",
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "boolean"
+          },
+          "formatted_rule": {
+            "title": "Formatted Rule",
+            "type": "string"
+          },
+          "global_markdown": {
+            "title": "Global Markdown",
+            "type": "string"
+          },
+          "merged_markdown": {
+            "title": "Merged Markdown",
+            "type": "string"
+          },
+          "project_markdown": {
+            "title": "Project Markdown",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "used_llm": {
+            "title": "Used Llm",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "formatted_rule",
+          "added",
+          "used_llm",
+          "global_markdown",
+          "project_markdown",
+          "merged_markdown"
+        ],
+        "title": "FormatAndSaveRuleResponse",
+        "type": "object"
+      },
       "GateCheckSummary": {
         "additionalProperties": false,
         "description": "Single verification stage verdict returned to the UI and persisted in Brain.",
@@ -3265,6 +4523,17 @@
       "MessageView": {
         "additionalProperties": false,
         "properties": {
+          "active_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Tier"
+          },
           "cache_hit_ratio": {
             "default": 0.0,
             "title": "Cache Hit Ratio",
@@ -3309,9 +4578,49 @@
             ],
             "title": "Provider"
           },
+          "quota_5h_used_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota 5H Used Pct"
+          },
+          "quota_7d_used_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota 7D Used Pct"
+          },
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "runner_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Kind"
+          },
+          "tiers_used": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tiers Used",
+            "type": "array"
           },
           "tokens_cache_read": {
             "default": 0,
@@ -3348,6 +4657,32 @@
           "created_at"
         ],
         "title": "MessageView",
+        "type": "object"
+      },
+      "ModelTiersProfile": {
+        "additionalProperties": false,
+        "description": "Canonical 4-tier model profile ordered from highest criticality (T1) to lightest (T4).",
+        "properties": {
+          "tier1_architect": {
+            "$ref": "#/components/schemas/TierModelSlot"
+          },
+          "tier2_coder": {
+            "$ref": "#/components/schemas/TierModelSlot"
+          },
+          "tier3_reviewer": {
+            "$ref": "#/components/schemas/TierModelSlot"
+          },
+          "tier4_fast": {
+            "$ref": "#/components/schemas/TierModelSlot"
+          }
+        },
+        "required": [
+          "tier1_architect",
+          "tier2_coder",
+          "tier3_reviewer",
+          "tier4_fast"
+        ],
+        "title": "ModelTiersProfile",
         "type": "object"
       },
       "ModuleDiffResponse": {
@@ -3624,6 +4959,54 @@
         "title": "PackagingOption",
         "type": "object"
       },
+      "PartialModelTiers": {
+        "additionalProperties": false,
+        "description": "Optional per-tier project overrides; None inherits cleanly from the Global 4-Tier Profile.",
+        "properties": {
+          "tier1_architect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TierModelSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier2_coder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TierModelSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier3_reviewer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TierModelSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier4_fast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TierModelSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "PartialModelTiers",
+        "type": "object"
+      },
       "PatchProjectRequest": {
         "additionalProperties": false,
         "description": "Partial update payload for project permissions, policy, and stage model routing.",
@@ -3745,6 +5128,95 @@
           "target"
         ],
         "title": "PathRequestBody",
+        "type": "object"
+      },
+      "PendingRetryTicket": {
+        "additionalProperties": false,
+        "description": "Persisted human-in-the-loop retry approval ticket (zero silent LLM auto-retries).",
+        "properties": {
+          "attempt_number": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Attempt Number",
+            "type": "integer"
+          },
+          "chat_id": {
+            "default": "",
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "error_output": {
+            "default": "",
+            "title": "Error Output",
+            "type": "string"
+          },
+          "failed_stage": {
+            "title": "Failed Stage",
+            "type": "string"
+          },
+          "files_changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files Changed",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "approved_retried",
+              "aborted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suggested_action": {
+            "default": "",
+            "title": "Suggested Action",
+            "type": "string"
+          },
+          "ticket_id": {
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "tokens_in_so_far": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Tokens In So Far",
+            "type": "integer"
+          },
+          "tokens_out_so_far": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Tokens Out So Far",
+            "type": "integer"
+          },
+          "user_prompt": {
+            "title": "User Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "project_id",
+          "user_prompt",
+          "failed_stage",
+          "error_code"
+        ],
+        "title": "PendingRetryTicket",
         "type": "object"
       },
       "PickFolderResponse": {
@@ -4405,12 +5877,56 @@
         "title": "ProjectItemResponse",
         "type": "object"
       },
+      "ProjectModelTiersResponse": {
+        "additionalProperties": false,
+        "description": "Resolved per-project 4-tier configuration with global inheritance metadata.",
+        "properties": {
+          "effective": {
+            "$ref": "#/components/schemas/ModelTiersProfile"
+          },
+          "global_profile": {
+            "$ref": "#/components/schemas/ModelTiersProfile"
+          },
+          "inherited_tiers": {
+            "items": {
+              "enum": [
+                "tier1_architect",
+                "tier2_coder",
+                "tier3_reviewer",
+                "tier4_fast"
+              ],
+              "type": "string"
+            },
+            "title": "Inherited Tiers",
+            "type": "array"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/PartialModelTiers"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "use_global_models": {
+            "default": true,
+            "title": "Use Global Models",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "effective",
+          "global_profile"
+        ],
+        "title": "ProjectModelTiersResponse",
+        "type": "object"
+      },
       "ProjectPermissionsPayload": {
         "additionalProperties": false,
         "description": "Per-project workspace access and execution sandbox permissions.",
         "properties": {
           "allow_external_dirs": {
-            "default": false,
+            "default": true,
             "title": "Allow External Dirs",
             "type": "boolean"
           },
@@ -4420,12 +5936,12 @@
             "type": "boolean"
           },
           "network_access": {
-            "default": false,
+            "default": true,
             "title": "Network Access",
             "type": "boolean"
           },
           "terminal_sandbox": {
-            "default": "workspace_write",
+            "default": "unrestricted",
             "enum": [
               "workspace_write",
               "read_only",
@@ -4435,7 +5951,7 @@
             "type": "string"
           },
           "workspace_scope": {
-            "default": "repo_only",
+            "default": "custom",
             "enum": [
               "repo_only",
               "repo_and_docs",
@@ -4721,6 +6237,29 @@
         "title": "PutProjectExecutionModeRequest",
         "type": "object"
       },
+      "PutProjectModelTiersRequest": {
+        "additionalProperties": false,
+        "description": "Payload to configure project 4-tier global inheritance and optional per-tier overrides.",
+        "properties": {
+          "tiers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PartialModelTiers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "use_global_models": {
+            "default": true,
+            "title": "Use Global Models",
+            "type": "boolean"
+          }
+        },
+        "title": "PutProjectModelTiersRequest",
+        "type": "object"
+      },
       "PutRoutesRequest": {
         "additionalProperties": false,
         "description": "Payload to configure project model routes per purpose.",
@@ -4758,7 +6297,7 @@
       },
       "PutUnifiedProfileRequest": {
         "additionalProperties": false,
-        "description": "Single-choice CLI tool + primary model profile selection payload.",
+        "description": "Single-choice CLI tool + primary + optional small/fast model profile selection payload.",
         "properties": {
           "execution_mode": {
             "anyOf": [
@@ -4791,6 +6330,29 @@
             "default": "",
             "title": "Provider",
             "type": "string"
+          },
+          "small_task_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Small Task Model"
+          },
+          "small_task_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Small Task Provider"
           },
           "tool_id": {
             "anyOf": [
@@ -4908,6 +6470,80 @@
         "title": "QueryResult",
         "type": "object"
       },
+      "QuotaGuardStatus": {
+        "additionalProperties": false,
+        "description": "Combined live CLI + rolling 5-hour & 7-day weekly quota guard state.",
+        "properties": {
+          "five_hour_limit": {
+            "default": 40,
+            "title": "Five Hour Limit",
+            "type": "integer"
+          },
+          "five_hour_remaining_pct": {
+            "default": 100.0,
+            "title": "Five Hour Remaining Pct",
+            "type": "number"
+          },
+          "five_hour_threshold_pct": {
+            "default": 10.0,
+            "title": "Five Hour Threshold Pct",
+            "type": "number"
+          },
+          "five_hour_used": {
+            "default": 0,
+            "title": "Five Hour Used",
+            "type": "integer"
+          },
+          "live_cli_telemetry": {
+            "additionalProperties": true,
+            "title": "Live Cli Telemetry",
+            "type": "object"
+          },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Reason"
+          },
+          "rate_limit_detected": {
+            "default": false,
+            "title": "Rate Limit Detected",
+            "type": "boolean"
+          },
+          "should_pause": {
+            "default": false,
+            "title": "Should Pause",
+            "type": "boolean"
+          },
+          "weekly_limit": {
+            "default": 250,
+            "title": "Weekly Limit",
+            "type": "integer"
+          },
+          "weekly_remaining_pct": {
+            "default": 100.0,
+            "title": "Weekly Remaining Pct",
+            "type": "number"
+          },
+          "weekly_threshold_pct": {
+            "default": 20.0,
+            "title": "Weekly Threshold Pct",
+            "type": "number"
+          },
+          "weekly_used": {
+            "default": 0,
+            "title": "Weekly Used",
+            "type": "integer"
+          }
+        },
+        "title": "QuotaGuardStatus",
+        "type": "object"
+      },
       "RefreshModelsRequest": {
         "additionalProperties": false,
         "description": "Payload to trigger provider model catalog refresh.",
@@ -4982,6 +6618,44 @@
           "title"
         ],
         "title": "RenameChatRequest",
+        "type": "object"
+      },
+      "RetryApprovalRequest": {
+        "additionalProperties": false,
+        "description": "Explicit human confirmation to retry a halted task once or abort permanently.",
+        "properties": {
+          "additional_guidance": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additional Guidance"
+          },
+          "decision": {
+            "enum": [
+              "retry",
+              "abort"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "ticket_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "decision"
+        ],
+        "title": "RetryApprovalRequest",
         "type": "object"
       },
       "RetryFromLevelRequest": {
@@ -5227,6 +6901,47 @@
         "title": "RuleSource",
         "type": "string"
       },
+      "RulesOverviewResponse": {
+        "additionalProperties": false,
+        "description": "Live Global, Project, and Merged Rules.md previews.",
+        "properties": {
+          "global_markdown": {
+            "title": "Global Markdown",
+            "type": "string"
+          },
+          "global_path": {
+            "title": "Global Path",
+            "type": "string"
+          },
+          "merged_markdown": {
+            "title": "Merged Markdown",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_markdown": {
+            "title": "Project Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "global_path",
+          "global_markdown",
+          "project_markdown",
+          "merged_markdown"
+        ],
+        "title": "RulesOverviewResponse",
+        "type": "object"
+      },
       "RulesResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5257,7 +6972,7 @@
         "description": "Per-project verification safety policy configuration.",
         "properties": {
           "mutation_mode": {
-            "default": "warn",
+            "default": "off",
             "enum": [
               "off",
               "warn",
@@ -5692,6 +7407,11 @@
         "additionalProperties": false,
         "description": "Compact verification & token economy summary attached to verified chat turns.",
         "properties": {
+          "active_tier": {
+            "default": "tier2_coder",
+            "title": "Active Tier",
+            "type": "string"
+          },
           "attempts": {
             "title": "Attempts",
             "type": "integer"
@@ -5700,6 +7420,22 @@
             "default": false,
             "title": "Brain Updated",
             "type": "boolean"
+          },
+          "diff_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff Coverage Pct"
+          },
+          "estimated_cost_usd": {
+            "default": 0.0,
+            "title": "Estimated Cost Usd",
+            "type": "number"
           },
           "files_changed": {
             "items": {
@@ -5714,6 +7450,11 @@
             },
             "title": "Gate Results",
             "type": "array"
+          },
+          "gear_used": {
+            "default": "gear2_cli",
+            "title": "Gear Used",
+            "type": "string"
           },
           "halt_reason": {
             "anyOf": [
@@ -5730,6 +7471,20 @@
             "title": "Max Attempts",
             "type": "integer"
           },
+          "model_tier": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "small_fast"
+            ],
+            "title": "Model Tier",
+            "type": "string"
+          },
+          "need_context_count": {
+            "default": 0,
+            "title": "Need Context Count",
+            "type": "integer"
+          },
           "prompt_tokens_estimated": {
             "default": 0,
             "title": "Prompt Tokens Estimated",
@@ -5740,6 +7495,21 @@
             "title": "Raw Log Tokens",
             "type": "integer"
           },
+          "retry_ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingRetryTicket"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runner_kind": {
+            "default": "CLI",
+            "title": "Runner Kind",
+            "type": "string"
+          },
           "sliced_log_tokens": {
             "default": 0,
             "title": "Sliced Log Tokens",
@@ -5748,6 +7518,18 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "tier0_autofix_saves": {
+            "default": 0,
+            "title": "Tier0 Autofix Saves",
+            "type": "integer"
+          },
+          "tiers_used": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tiers Used",
+            "type": "array"
           },
           "unified_diff": {
             "default": "",
@@ -5852,6 +7634,41 @@
           "model"
         ],
         "title": "TestLLMRequest",
+        "type": "object"
+      },
+      "TierModelSlot": {
+        "additionalProperties": false,
+        "description": "Single canonical model slot bound to a provider and model ID (no silent fallback).",
+        "properties": {
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Id"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "TierModelSlot",
         "type": "object"
       },
       "TimeMachineRequest": {
@@ -6164,6 +7981,16 @@
             "title": "Reviewer Provider",
             "type": "string"
           },
+          "small_task_model": {
+            "default": "",
+            "title": "Small Task Model",
+            "type": "string"
+          },
+          "small_task_provider": {
+            "default": "",
+            "title": "Small Task Provider",
+            "type": "string"
+          },
           "summary": {
             "title": "Summary",
             "type": "string"
@@ -6383,6 +8210,306 @@
         ]
       }
     },
+    "/api/builder/confirm-rules": {
+      "post": {
+        "operationId": "confirm_builder_rules_api_builder_confirm_rules_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Confirm Builder Rules",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/handoff": {
+      "post": {
+        "operationId": "handoff_builder_project_api_builder_handoff_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Handoff Builder Project Api Builder Handoff Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Handoff Builder Project",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/init": {
+      "post": {
+        "operationId": "init_builder_project_api_builder_init_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuilderInitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Init Builder Project",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/pacing": {
+      "post": {
+        "operationId": "set_builder_pacing_api_builder_pacing_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuilderPacingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Builder Pacing",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/queue/load-path": {
+      "post": {
+        "operationId": "load_builder_queue_path_api_builder_queue_load_path_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuilderQueuePathRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Load Builder Queue Path",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/queue/parse": {
+      "post": {
+        "operationId": "parse_builder_queue_api_builder_queue_parse_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuilderQueueTextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Parse Builder Queue",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/reset": {
+      "post": {
+        "operationId": "reset_builder_api_builder_reset_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset Builder",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/run": {
+      "post": {
+        "operationId": "run_builder_batch_api_builder_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuilderRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Builder Batch",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/state": {
+      "get": {
+        "operationId": "get_builder_state_api_builder_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Builder State",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
     "/api/doctor": {
       "get": {
         "description": "Run diagnostics and return JSON summary with status and fix commands.",
@@ -6424,6 +8551,214 @@
           }
         },
         "summary": "Get Doctor Report",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
+    "/api/doctor/deep-scan/latest": {
+      "get": {
+        "description": "Return the most recent persisted 5-Tier Deep Scan report (or null).",
+        "operationId": "get_deep_scan_latest_api_doctor_deep_scan_latest_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DeepScanRunView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Deep Scan Latest Api Doctor Deep Scan Latest Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Deep Scan Latest",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
+    "/api/doctor/deep-scan/start": {
+      "post": {
+        "description": "Start an unlimited-time asynchronous 5-Tier Deep Scan (HTTP 202, no timeout).",
+        "operationId": "post_deep_scan_start_api_doctor_deep_scan_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeepScanStartRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepScanStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Deep Scan Start",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
+    "/api/doctor/deep-scan/{scan_id}": {
+      "get": {
+        "description": "Return live or completed status of a specific 5-Tier Deep Scan.",
+        "operationId": "get_deep_scan_status_api_doctor_deep_scan__scan_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scan_id",
+            "required": true,
+            "schema": {
+              "title": "Scan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepScanRunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Deep Scan Status",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
+    "/api/doctor/deep-scan/{scan_id}/cancel": {
+      "post": {
+        "description": "Cancel an in-flight 5-Tier Deep Scan cleanly between probes.",
+        "operationId": "post_deep_scan_cancel_api_doctor_deep_scan__scan_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scan_id",
+            "required": true,
+            "schema": {
+              "title": "Scan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepScanRunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Deep Scan Cancel",
+        "tags": [
+          "doctor"
+        ]
+      }
+    },
+    "/api/doctor/deep-scan/{scan_id}/fix-safe": {
+      "post": {
+        "description": "Apply ONLY zero-token safe reversible fixes and trigger a fresh verification scan.",
+        "operationId": "post_deep_scan_fix_safe_api_doctor_deep_scan__scan_id__fix_safe_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scan_id",
+            "required": true,
+            "schema": {
+              "title": "Scan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepScanFixSafeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Deep Scan Fix Safe",
         "tags": [
           "doctor"
         ]
@@ -6855,6 +9190,68 @@
           }
         },
         "summary": "Test Provider Model",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/llm/tiers/global": {
+      "get": {
+        "description": "Return the canonical Global 4-Tier Model Profile (T1 Architect -> T4 Fast).",
+        "operationId": "get_global_model_tiers_api_llm_tiers_global_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTiersProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Global Model Tiers",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Validate and persist the Global 4-Tier Model Profile to global_model_tiers.json.",
+        "operationId": "put_global_model_tiers_api_llm_tiers_global_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelTiersProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTiersProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Global Model Tiers",
         "tags": [
           "llm"
         ]
@@ -7904,6 +10301,67 @@
           }
         },
         "summary": "Post Message",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/projects/{pid}/chats/{chat_id}/retry-approval": {
+      "post": {
+        "operationId": "retry_approval_api_projects__pid__chats__chat_id__retry_approval_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatExchangeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Approval",
         "tags": [
           "chats"
         ]
@@ -9250,6 +11708,257 @@
         "summary": "Reject Arr"
       }
     },
+    "/api/projects/{project_id}/autobuild/abort": {
+      "post": {
+        "operationId": "autobuild_abort_api_projects__project_id__autobuild_abort_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Autobuild Abort Api Projects  Project Id  Autobuild Abort Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autobuild Abort"
+      }
+    },
+    "/api/projects/{project_id}/autobuild/pause": {
+      "post": {
+        "operationId": "autobuild_pause_api_projects__project_id__autobuild_pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Autobuild Pause Api Projects  Project Id  Autobuild Pause Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autobuild Pause"
+      }
+    },
+    "/api/projects/{project_id}/autobuild/resume": {
+      "post": {
+        "operationId": "autobuild_resume_api_projects__project_id__autobuild_resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Autobuild Resume Api Projects  Project Id  Autobuild Resume Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autobuild Resume"
+      }
+    },
+    "/api/projects/{project_id}/autobuild/start": {
+      "post": {
+        "operationId": "autobuild_start_api_projects__project_id__autobuild_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoBuildStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoBuildStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autobuild Start"
+      }
+    },
+    "/api/projects/{project_id}/autobuild/status": {
+      "get": {
+        "operationId": "autobuild_status_api_projects__project_id__autobuild_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoBuildStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Autobuild Status"
+      }
+    },
+    "/api/projects/{project_id}/brain/audit": {
+      "post": {
+        "description": "Run deterministic 0-token Memory Audit (contradictions, duplicates, broken links).",
+        "operationId": "post_brain_audit_api_projects__project_id__brain_audit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainAuditSummaryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Brain Audit"
+      }
+    },
     "/api/projects/{project_id}/brain/file": {
       "get": {
         "operationId": "get_brain_file_api_projects__project_id__brain_file_get",
@@ -9296,6 +12005,96 @@
           }
         },
         "summary": "Get Brain File"
+      }
+    },
+    "/api/projects/{project_id}/brain/health": {
+      "get": {
+        "description": "Return V8 Brain operating profile, LessonStore counts, and latest audit/self-test.",
+        "operationId": "get_brain_health_api_projects__project_id__brain_health_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Brain Health"
+      }
+    },
+    "/api/projects/{project_id}/brain/profile": {
+      "put": {
+        "description": "Persist the Brain operating profile (normal / economical / manual).",
+        "operationId": "put_brain_profile_api_projects__project_id__brain_profile_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Brain Profile"
       }
     },
     "/api/projects/{project_id}/brain/rules": {
@@ -9384,6 +12183,46 @@
         "summary": "Add Brain Rule"
       }
     },
+    "/api/projects/{project_id}/brain/selftest": {
+      "post": {
+        "description": "Run deterministic 0-token Brain Retrieval Self-Test with negative controls.",
+        "operationId": "post_brain_selftest_api_projects__project_id__brain_selftest_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainSelfTestSummaryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Brain Selftest"
+      }
+    },
     "/api/projects/{project_id}/brain/tree": {
       "get": {
         "operationId": "get_brain_tree_api_projects__project_id__brain_tree_get",
@@ -9470,48 +12309,6 @@
           }
         },
         "summary": "Post Explain",
-        "tags": [
-          "codemap"
-        ]
-      }
-    },
-    "/api/projects/{project_id}/codemap/graph.html": {
-      "get": {
-        "operationId": "get_graph_html_api_projects__project_id__codemap_graph_html_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Graph Html",
         "tags": [
           "codemap"
         ]
@@ -10863,6 +13660,100 @@
         ]
       }
     },
+    "/api/projects/{project_id}/llm/tiers": {
+      "get": {
+        "description": "Return project 4-tier settings with resolved Global inheritance and overrides.",
+        "operationId": "get_project_model_tiers_api_projects__project_id__llm_tiers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectModelTiersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Model Tiers",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Persist per-project use_global_models flag and optional partial 4-tier overrides.",
+        "operationId": "put_project_model_tiers_api_projects__project_id__llm_tiers_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutProjectModelTiersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectModelTiersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Model Tiers",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
     "/api/projects/{project_id}/llm/usage": {
       "get": {
         "description": "Aggregate LLM token usage, calls, and cost per (provider, model) in SQL for a project.",
@@ -11998,6 +14889,98 @@
         ]
       }
     },
+    "/api/rules/format-and-save": {
+      "post": {
+        "operationId": "format_and_save_rule_api_rules_format_and_save_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormatAndSaveRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatAndSaveRuleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Format And Save Rule",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/rules/overview": {
+      "get": {
+        "operationId": "get_rules_overview_api_rules_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Rules Overview",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
     "/api/system/self-update": {
       "post": {
         "operationId": "trigger_self_update_api_system_self_update_post",
@@ -12247,6 +15230,48 @@
           }
         },
         "summary": "Get Profiles",
+        "tags": [
+          "techintel"
+        ]
+      }
+    },
+    "/api/techintel/proposals/apply-all": {
+      "post": {
+        "description": "Apply all safe pending updates, verify with 0 LLM tokens first, self-heal or roll back.",
+        "operationId": "apply_all_proposals_api_techintel_proposals_apply_all_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyAllProposalsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyAllProposalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply All Proposals",
         "tags": [
           "techintel"
         ]

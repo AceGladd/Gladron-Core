@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import sys
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -10,12 +13,14 @@ from pathlib import Path
 from typing import Final
 
 from app.codemap.graphify_env import hardened_env
+from app.codemap.graphify_install import assert_safe_graphify_command
 from app.codemap.provider import (
     CodeGraph,
     Confidence,
     Edge,
     EdgeKind,
     GraphSummary,
+    ProbeResultTuple,
     QueryResult,
     Symbol,
     SymbolKind,
@@ -25,6 +30,104 @@ from app.core.redactor import get_redactor
 from app.core.safe_exec import safe_run
 
 REQUIRED_COMMANDS: Final[tuple[str, ...]] = ("build", "update", "query", "path", "explain")
+_GRAPHIFY_PROBE_CODE: Final[str] = (
+    "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('graphify') is not None else 1)"
+)
+
+
+def _is_graphify_candidate_runnable(cmd_prefix: Sequence[str], *, cwd: Path) -> bool:
+    """Return True if the candidate command prefix can import/run graphify."""
+    if not cmd_prefix:
+        return False
+    probe_cwd = cwd if cwd.is_dir() else Path.cwd()
+    if len(cmd_prefix) >= 3 and cmd_prefix[-2:] == ("-m", "graphify"):
+        probe_cmd = [cmd_prefix[0], "-c", _GRAPHIFY_PROBE_CODE]
+    else:
+        probe_cmd = [*cmd_prefix, "--help"]
+    try:
+        res = safe_run(probe_cmd, cwd=probe_cwd, timeout_s=10.0)
+    except Exception:
+        return False
+    return res.returncode == 0
+
+
+def _venv_python_candidates(venv_root: Path) -> tuple[Path, Path]:
+    return (
+        venv_root / "Scripts" / "python.exe",
+        venv_root / "bin" / "python",
+    )
+
+
+def resolve_graphify_command_prefix(
+    *,
+    tools_dir: Path | None = None,
+    repo_root: Path | None = None,
+    verify: bool = True,
+) -> tuple[str, ...]:
+    """Resolve the command prefix for running Graphify in priority order.
+
+    Priority:
+    1. ``GLADRON_GRAPHIFY_PYTHON`` environment variable (if set and file exists).
+    2. ``<tools_dir>/graphify-venv/{Scripts/python.exe, bin/python}``.
+    3. ``<repo_root>/.gladron/tools/graphify-venv/{Scripts/python.exe, bin/python}``
+       (or cwd / package repo root when ``repo_root`` is omitted).
+    4. ``shutil.which("graphify")`` direct CLI executable.
+    5. Fallback to ``(sys.executable, "-m", "graphify")``.
+    """
+    candidates: list[tuple[str, ...]] = []
+    seen: set[tuple[str, ...]] = set()
+
+    def _add_python(path: Path) -> None:
+        if not path.is_file():
+            return
+        cmd = (str(path), "-m", "graphify")
+        if cmd not in seen:
+            seen.add(cmd)
+            candidates.append(cmd)
+
+    # 1. Explicit env override
+    env_python = os.environ.get("GLADRON_GRAPHIFY_PYTHON", "").strip()
+    if env_python:
+        _add_python(Path(env_python))
+
+    # 2. DataDirs tools directory
+    if tools_dir is not None:
+        for py in _venv_python_candidates(tools_dir / "graphify-venv"):
+            _add_python(py)
+
+    # 3. Repo-local .gladron/tools/graphify-venv
+    repo_roots: list[Path]
+    if repo_root is not None:
+        repo_roots = [repo_root]
+    else:
+        repo_roots = [Path.cwd()]
+        inferred_root = Path(__file__).resolve().parents[3]
+        if inferred_root not in repo_roots:
+            repo_roots.append(inferred_root)
+
+    for root in repo_roots:
+        for py in _venv_python_candidates(root / ".gladron" / "tools" / "graphify-venv"):
+            _add_python(py)
+
+    # 4. Direct CLI on PATH
+    cli_bin = shutil.which("graphify")
+    if cli_bin and Path(cli_bin).is_file():
+        cli_cmd = (cli_bin,)
+        if cli_cmd not in seen:
+            seen.add(cli_cmd)
+            candidates.append(cli_cmd)
+
+    # Evaluate candidates in priority order
+    fallback: tuple[str, ...] = (sys.executable, "-m", "graphify")
+    if not verify:
+        return candidates[0] if candidates else fallback
+
+    for cmd in candidates:
+        cwd = Path(cmd[0]).parent
+        if _is_graphify_candidate_runnable(cmd, cwd=cwd):
+            return cmd
+
+    return fallback
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,11 +406,14 @@ class GraphifyProvider:
         self._allowed_schema_versions = allowed_schema_versions
         self._build_timeout_s = build_timeout_s
 
-    def probe(self) -> tuple[bool, str]:
+    def probe(self) -> ProbeResultTuple:
         """Verify graphify binary presence and facts completeness."""
         if not self._facts.is_complete:
             missing_str = ", ".join(self._facts.missing_commands)
-            return False, f"graphify facts missing required command(s): {missing_str}"
+            return ProbeResultTuple(
+                False,
+                f"graphify facts missing required command(s): {missing_str}",
+            )
 
         res = safe_run(
             [*self._command_prefix, "--help"],
@@ -317,8 +423,11 @@ class GraphifyProvider:
             timeout_s=30.0,
         )
         if res.returncode == 0:
-            return True, "graphify probe ok"
-        return False, f"graphify probe failed with exit code {res.returncode}: {res.stderr or res.stdout}"
+            return ProbeResultTuple(True, "graphify probe ok")
+        return ProbeResultTuple(
+            False,
+            f"graphify probe failed with exit code {res.returncode}: {res.stderr or res.stdout}",
+        )
 
     def _locate_graph_file(self, out_dir: Path, repo: Path | None = None) -> Path:
         candidate_paths = [
@@ -357,6 +466,7 @@ class GraphifyProvider:
             for arg in template
         ]
         full_cmd = [*self._command_prefix, *cmd]
+        assert_safe_graphify_command(full_cmd)
 
         res = safe_run(
             full_cmd,

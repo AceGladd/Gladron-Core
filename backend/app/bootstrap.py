@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 from fastapi import FastAPI
 from sqlalchemy.orm import Session, sessionmaker
@@ -261,11 +261,25 @@ class _DefaultHaltReporter(HaltReporter):
         brain = self._brain_for(project_id)
         ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
         rel_path = f"halt-reports/mod-{module_id}-{ts}.md"
+        from app.core.halt_report import default_suggestions_for
+
+        halt_kind: Literal["max_attempts", "stalled", "policy", "infra"] = (
+            "stalled"
+            if "stall" in reason.lower()
+            else "policy"
+            if "policy" in reason.lower()
+            else "infra"
+            if "infra" in reason.lower()
+            else "max_attempts"
+        )
+        suggestions = default_suggestions_for(halt_kind, has_repeated_fingerprints=False)
+        bullets = "\n".join(f"- {s}" for s in suggestions)
         content = (
             f"# Halt Report: Module {module_id}\n\n"
             f"- **Reason**: {reason}\n"
             f"- **Timestamp**: {datetime.now(UTC).isoformat()}\n"
-            f"- **Project**: {project_id}\n"
+            f"- **Project**: {project_id}\n\n"
+            f"## Suggested Next Steps\n\n{bullets}\n"
         )
         brain.write_text(rel_path, content)
         return rel_path
@@ -1310,21 +1324,31 @@ def build_runtime(
     )
 
     async def _publish_deep_scan_progress(view: DeepScanRunView) -> None:
+        from app.core.event_log import GLOBAL_PROJECT, EventRecord
+
+        now_ts = datetime.now(UTC)
+        payload: dict[str, object] = {
+            "scan_id": view.scan_id,
+            "status": view.status,
+            "completed_count": view.completed_count,
+            "total_count": view.total_count,
+            "current_item": view.current_item,
+            "counts": dict(view.counts),
+        }
         bus.publish(
-            "system",
-            {
-                "type": "deep_scan_progress",
-                "scan_id": view.scan_id,
-                "status": view.status,
-                "completed_count": view.completed_count,
-                "total_count": view.total_count,
-                "current_item": view.current_item,
-                "counts": dict(view.counts),
-            },
+            EventRecord(
+                project_id=GLOBAL_PROJECT,
+                seq=view.completed_count,
+                type="deep_scan_progress",
+                payload=payload,
+                prev_hash="",
+                hash="",
+                created_at=now_ts,
+            )
         )
 
     def _discover_live_models() -> list[str]:
-        return [m.id for m in llm_registry.list_models() if m.id]
+        return [m.id for m in llm_registry.list() if m.id]
 
     deep_scan_manager = DeepScanManager(
         repo_root=repo_root,

@@ -1602,3 +1602,37 @@ export interface DeepScanFixSafeResponse {
   applied: string[];
   rerun_scan_id: string | null;
 }
+
+// ============================================================================
+// V8-P8: Brain Health, Operating Profile, Audit & Self-Test
+// ============================================================================
+
+export type BrainOperatingProfile = "normal" | "economical" | "manual";
+
+export interface BrainLessonCounts {
+  confirmed: number;
+  candidates: number;
+  dormant: number;
+}
+
+export interface BrainAuditSummary {
+  checked_files: number;
+  contradictions: number;
+  duplicates: number;
+  broken_links: number;
+  findings_count: number;
+}
+
+export interface BrainSelfTestSummary {
+  passed: boolean;
+  total_cases: number;
+  passed_cases: number;
+  controls_missed: number;
+}
+
+export interface BrainHealthResponse {
+  profile: BrainOperatingProfile;
+  lessons: BrainLessonCounts;
+  last_audit: BrainAuditSummary | null;
+  last_selftest: BrainSelfTestSummary | null;
+}

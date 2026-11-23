@@ -61,9 +61,12 @@ from app.memory.context_builder import (
     HistoryTurn,
     compile_cache_stable_prompt,
     estimate_tokens,
+    lint_zone_a_prefix,
     mask_turn_observations,
 )
 from app.memory.global_rules import merge_global_and_project_rules, read_rules_file
+from app.memory.lesson_store import LessonStore, load_brain_profile
+from app.memory.passage_retriever import PASSAGE_INDEX_DB, PassageRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -1273,6 +1276,45 @@ def build_chats_router(
             live_codemap_summary=live_codemap_summary,
             global_rules_path=global_rules_path,
         )
+        # V8-P2: CacheLint Zone A + profile-aware PassageRetriever + LessonStore usage logging
+        zone_a_lint = lint_zone_a_prefix(context)
+        context = zone_a_lint.sanitized_text or context
+
+        tail_content = content
+        brain_profile = await asyncio.to_thread(load_brain_profile, brain)
+        if brain_profile.profile != "manual" and brain_profile.passage_budget_tokens > 0:
+            try:
+                roots = [brain.root]
+                repo_brain_dir = repo_path / ANALYSIS_DIR
+                if repo_brain_dir.is_dir() and repo_brain_dir.resolve() != brain.root.resolve():
+                    roots.append(repo_brain_dir)
+                retriever = PassageRetriever(brain.root / PASSAGE_INDEX_DB, roots)
+                if not (brain.root / PASSAGE_INDEX_DB).is_file():
+                    await asyncio.to_thread(retriever.index_all)
+                p_res = await asyncio.to_thread(
+                    retriever.retrieve,
+                    content,
+                    max_passages=brain_profile.max_passages,
+                    token_budget=brain_profile.passage_budget_tokens,
+                )
+                if p_res.passages:
+                    passage_block = "\n\n".join(
+                        f"[{p.source_path} § {p.heading}]\n{p.text}" for p in p_res.passages
+                    )
+                    tail_content = f"### Relevant Brain Passages\n{passage_block}\n\n{content}"
+                    try:
+                        lstore = LessonStore(brain.root, repo_path)
+                        for hit in p_res.passages:
+                            await asyncio.to_thread(
+                                lstore.record_usage,
+                                hit.source_path,
+                                "injected",
+                                detail=hit.heading,
+                            )
+                    except Exception as ls_exc:
+                        logger.debug("LessonStore usage logging skipped: %s", ls_exc)
+            except Exception as pr_exc:
+                logger.debug("PassageRetriever skipped for chat context: %s", pr_exc)
 
         chat_cache_state = await asyncio.to_thread(_load_chat_cache_state, brain, chat_id)
         prior_compaction = CompactionState(
@@ -1282,7 +1324,7 @@ def build_chats_router(
         stable_prompt, next_compaction = compile_cache_stable_prompt(
             zone_a_system=context,
             history=prior_turns,
-            current_tail=LLMMessage(role="user", content=content),
+            current_tail=LLMMessage(role="user", content=tail_content),
             policy=DEFAULT_CHAT_COMPACTION_POLICY,
             prior_state=prior_compaction,
             strict_zone_a=False,

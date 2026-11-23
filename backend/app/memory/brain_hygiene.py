@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import logging
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final
 
-from app.core.ids import sha256_hex, to_iso_z
+from app.core.ids import sha256_hex
 from app.memory.actor import UserActor
 from app.memory.brain_store import BrainStore
-from app.memory.context_builder import estimate_tokens
+from app.memory.context_builder import ROOT_RULES_MAX_TOKENS, estimate_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -21,11 +23,14 @@ __all__ = [
     "GRADUATED_RULES_FILE",
     "LESSONS_FILE",
     "LESSON_COUNTS_FILE",
+    "ROOT_RULES_MAX_TOKENS",
     "GraduatedLinterRule",
     "decay_stale_rules",
+    "evaluate_graduated_rules",
     "graduate_rule_to_linter",
     "prune_brain_files",
     "record_verified_lesson",
+    "write_scoped_agent_rule",
 ]
 
 LESSONS_FILE: Final[str] = "Lessons.md"
@@ -34,7 +39,7 @@ GRADUATED_RULES_FILE: Final[str] = "graduated_rules.json"
 
 BRAIN_TOKEN_CAPS: Final[dict[str, int]] = {
     "Core.md": 450,
-    "Rules.md": 900,
+    "Rules.md": ROOT_RULES_MAX_TOKENS,
     "CONVENTIONS.md": 400,
     "REPO_MAP.md": 600,
     "Lessons.md": 500,
@@ -238,6 +243,75 @@ def decay_stale_rules(brain: BrainStore, *, max_idle_tasks: int = 25) -> int:
     return len(evicted_fps)
 
 
+def write_scoped_agent_rule(
+    repo_root: Path,
+    *,
+    slug: str,
+    rule_text: str,
+    globs: Sequence[str],
+) -> Path:
+    """Write a glob-scoped rule file under `<repo_root>/.agents/rules/<slug>.md`."""
+    safe_slug = re.sub(r"[^a-z0-9_-]+", "-", slug.strip().lower()).strip("-") or "scoped-rule"
+    rules_dir = repo_root / ".agents" / "rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    target = rules_dir / f"{safe_slug}.md"
+    globs_json = json.dumps([g.strip() for g in globs if g.strip()])
+    bullet = rule_text.strip()
+    if not bullet.startswith("- "):
+        bullet = f"- {bullet}"
+    content = f"---\nglobs: {globs_json}\n---\n\n# Scoped Rules ({safe_slug})\n\n{bullet}\n"
+    if target.is_file():
+        existing = target.read_text(encoding="utf-8", errors="replace")
+        if bullet.lower() not in existing.lower():
+            content = existing.rstrip() + "\n" + bullet + "\n"
+        else:
+            return target
+    target.write_text(content, encoding="utf-8", newline="\n")
+    return target
+
+
+def evaluate_graduated_rules(
+    brain: BrainStore,
+    repo_root: Path,
+    changed_files: Sequence[str],
+) -> list[str]:
+    """Execute persisted `graduated_rules.json` regex checks over changed files (0 tokens)."""
+    if not brain.exists(GRADUATED_RULES_FILE) or not changed_files:
+        return []
+    try:
+        loaded = json.loads(brain.read_text(GRADUATED_RULES_FILE))
+    except (json.JSONDecodeError, ValueError):
+        return []
+    if not isinstance(loaded, list):
+        return []
+
+    violations: list[str] = []
+    for raw_rule in loaded:
+        if not isinstance(raw_rule, dict):
+            continue
+        rid = str(raw_rule.get("rule_id") or "graduated-rule")
+        pat_str = str(raw_rule.get("pattern") or "")
+        glob = str(raw_rule.get("path_glob") or "**")
+        msg = str(raw_rule.get("message") or rid)
+        if not pat_str:
+            continue
+        try:
+            pat = re.compile(pat_str, re.MULTILINE)
+        except re.error:
+            continue
+        for rel in changed_files:
+            norm = rel.replace("\\", "/").lstrip("./")
+            if glob != "**" and not fnmatch.fnmatch(norm, glob):
+                continue
+            fpath = repo_root / norm
+            if not fpath.is_file():
+                continue
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+            if pat.search(text):
+                violations.append(f"[{rid}] {norm}: {msg}")
+    return violations
+
+
 def record_verified_lesson(
     brain: BrainStore,
     *,
@@ -250,6 +324,7 @@ def record_verified_lesson(
     module_key: str | None = None,
     path_glob: str = "**",
     require_cross_module: bool = False,
+    repo_root: Path | None = None,
 ) -> tuple[bool, bool]:
     """Record a verified fix lesson in Lessons.md; promote/graduate on verified recurrence.
 
@@ -315,29 +390,29 @@ def record_verified_lesson(
             promoted = True
         rule_text = f"[{gate}] [scope:{path_glob}] {clean_fix} (learned: {clean_err})"
         if auto_promote_rule and graduated is None:
-            actor = UserActor(name="brain-auto-learner", channel="api")
-            rules_raw = brain.read_text("Rules.md") if brain.exists("Rules.md") else "# Rules\n"
-            bullet = f"- {rule_text}"
-            if bullet.lower() not in rules_raw.lower():
-                stamp = to_iso_z(datetime.now(UTC))
-                brain.write_protected(
-                    "Rules.md",
-                    rules_raw.rstrip() + f"\n{bullet} <!-- learned:{stamp} fp:{fp} -->\n",
-                    actor=actor,
+            if repo_root is not None and path_glob.strip() and path_glob.strip() != "**":
+                write_scoped_agent_rule(
+                    repo_root,
+                    slug=f"{gate}-{fp[:8]}",
+                    rule_text=rule_text,
+                    globs=[path_glob],
                 )
+            else:
+                actor = UserActor(name="brain-auto-learner", channel="api")
+                rules_raw = brain.read_text("Rules.md") if brain.exists("Rules.md") else "# Rules\n"
+                bullet = f"- {rule_text}"
+                if bullet.lower() not in rules_raw.lower():
+                    # NEVER write timestamps into Zone A Rules.md (preserves KV prefix cache purity)
+                    brain.write_protected(
+                        "Rules.md",
+                        rules_raw.rstrip() + f"\n{bullet}\n",
+                        actor=actor,
+                    )
             promoted = True
         elif auto_promote_rule and graduated is not None:
-            # Also record concise reference in Rules.md only if not already enforced
-            actor = UserActor(name="brain-auto-learner", channel="api")
-            rules_raw = brain.read_text("Rules.md") if brain.exists("Rules.md") else "# Rules\n"
-            bullet = f"- [{graduated.tool}:{graduated.rule_id}] {clean_fix} ({clean_err})"
-            if bullet.lower() not in rules_raw.lower():
-                stamp = to_iso_z(datetime.now(UTC))
-                brain.write_protected(
-                    "Rules.md",
-                    rules_raw.rstrip() + f"\n{bullet} <!-- learned:{stamp} fp:{fp} -->\n",
-                    actor=actor,
-                )
+            # Graduated rule is enforced deterministically via graduated_rules.json;
+            # never pollute Zone A Rules.md with volatile timestamps or duplicate prose.
+            promoted = True
         elif on_proposal is not None and not promoted:
             on_proposal(rule_text)
             promoted = True

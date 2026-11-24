@@ -287,6 +287,9 @@ def build_doctor_router(
         mgr = _get_manager()
         view = mgr.get_scan(scan_id)
         if view is None:
+            latest = await anyio.to_thread.run_sync(mgr.get_latest)
+            if latest is not None and latest.scan_id == scan_id:
+                return latest
             return Response(
                 content=error_body("DEEP_SCAN_NOT_FOUND", f"Deep scan '{scan_id}' not found"),
                 status_code=status.HTTP_404_NOT_FOUND,

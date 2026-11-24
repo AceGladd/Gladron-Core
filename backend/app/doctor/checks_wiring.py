@@ -259,15 +259,18 @@ def run_stubcheck_probe(repo_root: Path) -> tuple[bool, str]:
     script = repo_root / "scripts" / "check_stubs.py"
     if not script.is_file():
         return False, f"Stubcheck script not found: {script}"
+    creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
     proc = subprocess.run(  # noqa: S603  # nosec B603
         [sys.executable, str(script)],
         cwd=str(repo_root),
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
         timeout=60,
         check=False,
+        creationflags=creationflags,
     )
     out = f"{proc.stdout}\n{proc.stderr}".strip()
     ok = proc.returncode == 0 and "STUBCHECK OK" in out

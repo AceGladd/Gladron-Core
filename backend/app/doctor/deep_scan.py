@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import importlib.metadata
 import json
@@ -42,6 +43,9 @@ __all__ = [
 ]
 
 DEEP_SCAN_LATEST_FILE: Final[str] = "deep_scan_latest.json"
+_NO_WINDOW_FLAGS: Final[int] = (
+    int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
+)
 
 DeepScanTier = Literal[
     "T1_WIRING",
@@ -551,6 +555,7 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
                 env=env,
                 timeout=15,
                 check=False,
+                creationflags=_NO_WINDOW_FLAGS,
             )
             parsed = json.loads(proc.stdout.decode("utf-8")) if proc.stdout else {}
             comp = compress_command_output("pytest", ("." * 40 + "\n") * 25 + "FAILED t.py::x\n", "", 1)
@@ -784,9 +789,11 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
     return results
 
 
-def _run_t3_libraries_and_tools(repo_root: Path) -> list[DeepScanItemResult]:
-    """Probe every locked Python library and external CLI binary."""
-    results: list[DeepScanItemResult] = []
+def _build_t3_probes(
+    repo_root: Path,
+) -> list[tuple[str, Callable[[], DeepScanItemResult]]]:
+    """Build per-item probes for every locked Python library and external CLI binary."""
+    probes: list[tuple[str, Callable[[], DeepScanItemResult]]] = []
     lock_path = repo_root / "tech-lock.json"
     locked_pkgs: dict[str, str] = {}
     if lock_path.is_file():
@@ -803,107 +810,126 @@ def _run_t3_libraries_and_tools(repo_root: Path) -> list[DeepScanItemResult]:
 
     for pkg_name, import_name in sorted(_PKG_IMPORT_MAP.items()):
         pinned = locked_pkgs.get(pkg_name, "")
+        title = f"Python Library: {pkg_name}"
 
-        def _lib_probe(
-            p: str = pkg_name, mod: str = import_name, pin: str = pinned
-        ) -> tuple[DeepScanStatus, str, str | None]:
-            importlib.import_module(mod)
-            try:
-                ver = importlib.metadata.version(p)
-            except importlib.metadata.PackageNotFoundError:
-                ver = "installed"
-            ver_note = f"version={ver}" + (f" (locked={pin})" if pin else "")
-            return "PASS", ver_note, None
+        def _make_lib_runner(
+            p: str = pkg_name,
+            mod: str = import_name,
+            pin: str = pinned,
+            t: str = title,
+        ) -> DeepScanItemResult:
+            def _lib_probe() -> tuple[DeepScanStatus, str, str | None]:
+                importlib.import_module(mod)
+                try:
+                    ver = importlib.metadata.version(p)
+                except importlib.metadata.PackageNotFoundError:
+                    ver = "installed"
+                ver_note = f"version={ver}" + (f" (locked={pin})" if pin else "")
+                return "PASS", ver_note, None
 
-        results.append(
-            _timed_probe(
-                item_id=f"t3.lib.{pkg_name.replace('-', '_')}",
+            return _timed_probe(
+                item_id=f"t3.lib.{p.replace('-', '_')}",
                 tier="T3_LIBRARIES_TOOLS",
                 category="library",
-                title=f"Python Library: {pkg_name}",
+                title=t,
                 source_file="tech-lock.json",
-                input_summary=f"import {import_name} + version check",
-                fix_hint=f"Install or repair {pkg_name} inside backend/.venv.",
+                input_summary=f"import {mod} + version check",
+                fix_hint=f"Install or repair {p} inside backend/.venv.",
                 fn=_lib_probe,
             )
-        )
+
+        probes.append((title, _make_lib_runner))
 
     for bin_name, required in [
         *[(b, True) for b in _REQUIRED_BINARIES],
         *[(b, False) for b in _OPTIONAL_BINARIES],
     ]:
+        title = f"Binary Tool: {bin_name}" + (" (optional)" if not required else "")
 
-        def _bin_probe(b: str = bin_name, req: bool = required) -> tuple[DeepScanStatus, str, str | None]:
-            found = shutil.which(b)
-            if not found:
-                venv_cand = repo_root / "backend" / ".venv" / "Scripts" / f"{b}.exe"
-                if venv_cand.is_file():
-                    found = str(venv_cand)
-            if not found:
-                if req:
-                    return "FAIL", "not found on PATH", f"Required binary {b!r} not found"
-                return "WARN", "not installed (optional)", None
-            proc = subprocess.run(  # noqa: S603  # nosec B603
-                [found, "--version"],
+        def _make_bin_runner(
+            b: str = bin_name,
+            req: bool = required,
+            t: str = title,
+        ) -> DeepScanItemResult:
+            def _bin_probe() -> tuple[DeepScanStatus, str, str | None]:
+                found = shutil.which(b)
+                if not found:
+                    venv_cand = repo_root / "backend" / ".venv" / "Scripts" / f"{b}.exe"
+                    if venv_cand.is_file():
+                        found = str(venv_cand)
+                if not found:
+                    if req:
+                        return "FAIL", "not found on PATH", f"Required binary {b!r} not found"
+                    return "WARN", "not installed (optional)", None
+                proc = subprocess.run(  # noqa: S603  # nosec B603
+                    [found, "--version"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=15,
+                    check=False,
+                    creationflags=_NO_WINDOW_FLAGS,
+                )
+                first_line = (
+                    (proc.stdout or proc.stderr or "").splitlines()[0].strip()
+                    if (proc.stdout or proc.stderr)
+                    else ""
+                )
+                if proc.returncode == 0:
+                    return "PASS", first_line[:120] or f"resolved: {found}", None
+                return (
+                    ("FAIL" if req else "WARN"),
+                    first_line[:120],
+                    f"{b} --version exited {proc.returncode}",
+                )
+
+            return _timed_probe(
+                item_id=f"t3.bin.{b.replace('-', '_')}",
+                tier="T3_LIBRARIES_TOOLS",
+                category="binary",
+                title=t,
+                source_file="backend/app/doctor/checks_tools.py",
+                input_summary=f"{b} --version",
+                fix_hint=f"Install {b} and ensure it is on PATH.",
+                fn=_bin_probe,
+            )
+
+        probes.append((title, _make_bin_runner))
+    return probes
+
+
+def _build_t4_probes(
+    repo_root: Path,
+) -> list[tuple[str, Callable[[], DeepScanItemResult]]]:
+    """Tier 4: Antigravity CLI (agy.EXE) binary, flags, quota semantics, and hooks/MCP JSON."""
+    from app.llm.providers.antigravity_cli import probe_agy_quota, resolve_agy_binary
+
+    def _run_agy() -> DeepScanItemResult:
+        def _agy_probe() -> tuple[DeepScanStatus, str, str | None]:
+            binary = resolve_agy_binary()
+            if binary is None:
+                return "WARN", "agy.EXE not found on host", "Antigravity CLI not installed on PATH"
+            help_proc = subprocess.run(  # noqa: S603  # nosec B603
+                [binary, "--help"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=15,
+                timeout=20,
                 check=False,
+                creationflags=_NO_WINDOW_FLAGS,
             )
-            first_line = (
-                (proc.stdout or proc.stderr or "").splitlines()[0].strip()
-                if (proc.stdout or proc.stderr)
-                else ""
-            )
-            if proc.returncode == 0:
-                return "PASS", first_line[:120] or f"resolved: {found}", None
-            return ("FAIL" if req else "WARN"), first_line[:120], f"{b} --version exited {proc.returncode}"
+            help_text = f"{help_proc.stdout}\n{help_proc.stderr}"
+            needed = ("--add-dir", "--output-format", "--input-format", "--effort", "--mode", "--settings")
+            missing = [flag for flag in needed if flag not in help_text]
+            if missing:
+                return "FAIL", f"binary={binary}", f"Missing verified agy flags: {', '.join(missing)}"
+            return "PASS", f"binary={binary}; all 6 V8 flags verified", None
 
-        results.append(
-            _timed_probe(
-                item_id=f"t3.bin.{bin_name.replace('-', '_')}",
-                tier="T3_LIBRARIES_TOOLS",
-                category="binary",
-                title=f"Binary Tool: {bin_name}" + (" (optional)" if not required else ""),
-                source_file="backend/app/doctor/checks_tools.py",
-                input_summary=f"{bin_name} --version",
-                fix_hint=f"Install {bin_name} and ensure it is on PATH.",
-                fn=_bin_probe,
-            )
-        )
-    return results
-
-
-def _run_t4_cli_hooks(repo_root: Path) -> list[DeepScanItemResult]:
-    """Tier 4: Antigravity CLI (agy.EXE) binary, flags, quota semantics, and hooks/MCP JSON."""
-    from app.llm.providers.antigravity_cli import probe_agy_quota, resolve_agy_binary
-
-    results: list[DeepScanItemResult] = []
-
-    def _agy_probe() -> tuple[DeepScanStatus, str, str | None]:
-        binary = resolve_agy_binary()
-        if binary is None:
-            return "WARN", "agy.EXE not found on host", "Antigravity CLI not installed on PATH"
-        help_proc = subprocess.run(  # noqa: S603  # nosec B603
-            [binary, "--help"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=20,
-            check=False,
-        )
-        help_text = f"{help_proc.stdout}\n{help_proc.stderr}"
-        needed = ("--add-dir", "--output-format", "--input-format", "--effort", "--mode", "--settings")
-        missing = [flag for flag in needed if flag not in help_text]
-        if missing:
-            return "FAIL", f"binary={binary}", f"Missing verified agy flags: {', '.join(missing)}"
-        return "PASS", f"binary={binary}; all 6 V8 flags verified", None
-
-    results.append(
-        _timed_probe(
+        return _timed_probe(
             item_id="t4.cli.agy_protocol",
             tier="T4_CLI_HOOKS",
             category="cli",
@@ -913,16 +939,15 @@ def _run_t4_cli_hooks(repo_root: Path) -> list[DeepScanItemResult]:
             fix_hint="Install or update Antigravity CLI >= 1.5.14.",
             fn=_agy_probe,
         )
-    )
 
-    def _quota_probe() -> tuple[DeepScanStatus, str, str | None]:
-        q = probe_agy_quota(None)
-        if q.status == "unknown" and q.stale:
-            return "PASS", f"status={q.status} (Unknown-Not-Empty verified)", None
-        return "FAIL", f"status={q.status}", "Quota probe violated Unknown-Not-Empty contract"
+    def _run_quota() -> DeepScanItemResult:
+        def _quota_probe() -> tuple[DeepScanStatus, str, str | None]:
+            q = probe_agy_quota(None)
+            if q.status == "unknown" and q.stale:
+                return "PASS", f"status={q.status} (Unknown-Not-Empty verified)", None
+            return "FAIL", f"status={q.status}", "Quota probe violated Unknown-Not-Empty contract"
 
-    results.append(
-        _timed_probe(
+        return _timed_probe(
             item_id="t4.cli.quota_semantics",
             tier="T4_CLI_HOOKS",
             category="cli",
@@ -932,18 +957,17 @@ def _run_t4_cli_hooks(repo_root: Path) -> list[DeepScanItemResult]:
             fix_hint="Ensure probe_agy_quota reports unknown rather than 0% on missing data.",
             fn=_quota_probe,
         )
-    )
 
-    def _hooks_cfg_probe() -> tuple[DeepScanStatus, str, str | None]:
-        from app.core.preflight import _check_hooks_and_mcp_integrity
+    def _run_hooks_cfg() -> DeepScanItemResult:
+        def _hooks_cfg_probe() -> tuple[DeepScanStatus, str, str | None]:
+            from app.core.preflight import _check_hooks_and_mcp_integrity
 
-        chk = _check_hooks_and_mcp_integrity(repo_root)
-        if chk.ok:
-            return "PASS", chk.detail, None
-        return "FAIL", chk.detail, chk.fix_action
+            chk = _check_hooks_and_mcp_integrity(repo_root)
+            if chk.ok:
+                return "PASS", chk.detail, None
+            return "FAIL", chk.detail, chk.fix_action
 
-    results.append(
-        _timed_probe(
+        return _timed_probe(
             item_id="t4.hooks.config_integrity",
             tier="T4_CLI_HOOKS",
             category="hooks",
@@ -954,8 +978,12 @@ def _run_t4_cli_hooks(repo_root: Path) -> list[DeepScanItemResult]:
             fn=_hooks_cfg_probe,
             safe_auto_fixable=True,
         )
-    )
-    return results
+
+    return [
+        ("Antigravity CLI (agy.EXE) Binary & Native V8 Flags", _run_agy),
+        ("Zero-Quota Pre-Flight (limit Unknown-Not-Empty Semantics)", _run_quota),
+        ("Workspace .agents/hooks.json & mcp_config.json Integrity", _run_hooks_cfg),
+    ]
 
 
 def _classify_model_error(text: str) -> str:
@@ -992,6 +1020,7 @@ class DeepScanManager:
         self._live_model_prober = live_model_prober
         self._model_catalog_fn = model_catalog_fn
         self._lock = threading.Lock()
+        self._persist_lock = threading.Lock()
         self._runs: dict[str, DeepScanRunView] = {}
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -1005,13 +1034,25 @@ class DeepScanManager:
 
     def _persist_snapshot(self, view: DeepScanRunView) -> None:
         path = self._latest_path()
-        tmp = path.parent / f".{path.name}.tmp.{uuid.uuid4().hex}"
-        tmp.write_text(
-            json.dumps(view.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        tmp.replace(path)
+        payload = json.dumps(view.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
+        with self._persist_lock:
+            tmp = path.parent / f".{path.name}.tmp.{uuid.uuid4().hex}"
+            try:
+                tmp.write_text(payload, encoding="utf-8", newline="\n")
+                for attempt in range(5):
+                    try:
+                        tmp.replace(path)
+                        return
+                    except PermissionError:
+                        if attempt == 4:
+                            return
+                        time.sleep(0.02 * (attempt + 1))
+            except OSError:
+                return
+            finally:
+                if tmp.exists():
+                    with contextlib.suppress(OSError):
+                        tmp.unlink()
 
     def get_scan(self, scan_id: str) -> DeepScanRunView | None:
         with self._lock:
@@ -1023,9 +1064,23 @@ class DeepScanManager:
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            return DeepScanRunView.model_validate(raw)
+            view = DeepScanRunView.model_validate(raw)
         except Exception:
             return None
+        if view.status == "running":
+            with self._lock:
+                is_live = view.scan_id in self._runs and self._runs[view.scan_id].status == "running"
+            if not is_live:
+                recovered = view.model_copy(
+                    update={
+                        "status": "cancelled",
+                        "current_item": "Previous scan interrupted by app restart",
+                        "finished_at": to_iso_z(datetime.now(UTC)),
+                    }
+                )
+                self._persist_snapshot(recovered)
+                return recovered
+        return view
 
     def cancel_scan(self, scan_id: str) -> bool:
         with self._lock:
@@ -1075,45 +1130,48 @@ class DeepScanManager:
             if asyncio.iscoroutine(res):
                 await res
 
-    def _run_t1_wiring(self) -> list[DeepScanItemResult]:
-        out: list[DeepScanItemResult] = []
-        out.append(
-            _timed_probe(
-                item_id="t1.wiring.backend_ast",
-                tier="T1_WIRING",
-                category="wiring",
-                title="Backend AST Dead-Module & Production Wiring Audit",
-                source_file="backend/app/doctor/checks_wiring.py",
-                input_summary="AST import graph from production entry points",
-                fix_hint="Wire unreachable modules into runtime routers/services.",
-                fn=lambda: self._probe_backend_ast(),
-            )
-        )
-        out.append(
-            _timed_probe(
-                item_id="t1.wiring.frontend_routes",
-                tier="T1_WIRING",
-                category="wiring",
-                title="Frontend endpoints.ts <-> FastAPI Route Contract Audit",
-                source_file="frontend/src/api/endpoints.ts",
-                input_summary="Compare endpoints.ts paths against registered FastAPI routes",
-                fix_hint="Align frontend API path templates with backend router paths.",
-                fn=lambda: self._probe_routes(),
-            )
-        )
-        out.append(
-            _timed_probe(
-                item_id="t1.wiring.stubcheck",
-                tier="T1_WIRING",
-                category="wiring",
-                title="Zero-Stub Policy Enforcement (scripts/check_stubs.py)",
-                source_file="scripts/check_stubs.py",
-                input_summary="python scripts/check_stubs.py",
-                fix_hint="Remove any TODO/FIXME/pass/NotImplementedError stubs.",
-                fn=lambda: self._probe_stubs(),
-            )
-        )
-        return out
+    def _build_t1_probes(self) -> list[tuple[str, Callable[[], DeepScanItemResult]]]:
+        return [
+            (
+                "Backend AST Dead-Module & Production Wiring Audit",
+                lambda: _timed_probe(
+                    item_id="t1.wiring.backend_ast",
+                    tier="T1_WIRING",
+                    category="wiring",
+                    title="Backend AST Dead-Module & Production Wiring Audit",
+                    source_file="backend/app/doctor/checks_wiring.py",
+                    input_summary="AST import graph from production entry points",
+                    fix_hint="Wire unreachable modules into runtime routers/services.",
+                    fn=lambda: self._probe_backend_ast(),
+                ),
+            ),
+            (
+                "Frontend endpoints.ts <-> FastAPI Route Contract Audit",
+                lambda: _timed_probe(
+                    item_id="t1.wiring.frontend_routes",
+                    tier="T1_WIRING",
+                    category="wiring",
+                    title="Frontend endpoints.ts <-> FastAPI Route Contract Audit",
+                    source_file="frontend/src/api/endpoints.ts",
+                    input_summary="Compare endpoints.ts paths against registered FastAPI routes",
+                    fix_hint="Align frontend API path templates with backend router paths.",
+                    fn=lambda: self._probe_routes(),
+                ),
+            ),
+            (
+                "Zero-Stub Policy Enforcement (scripts/check_stubs.py)",
+                lambda: _timed_probe(
+                    item_id="t1.wiring.stubcheck",
+                    tier="T1_WIRING",
+                    category="wiring",
+                    title="Zero-Stub Policy Enforcement (scripts/check_stubs.py)",
+                    source_file="scripts/check_stubs.py",
+                    input_summary="python scripts/check_stubs.py",
+                    fix_hint="Remove any TODO/FIXME/pass/NotImplementedError stubs.",
+                    fn=lambda: self._probe_stubs(),
+                ),
+            ),
+        ]
 
     def _probe_backend_ast(self) -> tuple[DeepScanStatus, str, str | None]:
         res = scan_backend_wiring(self._repo_root)
@@ -1157,12 +1215,14 @@ class DeepScanManager:
                 proc = subprocess.run(  # noqa: S603  # nosec B603
                     cmd,
                     cwd=str(self._repo_root),
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=90,
                     check=False,
+                    creationflags=_NO_WINDOW_FLAGS,
                 )
                 rc = proc.returncode
                 text = f"{proc.stdout}\n{proc.stderr}".strip()
@@ -1234,38 +1294,34 @@ class DeepScanManager:
 
         with keep_system_awake():
             try:
-                stages: list[tuple[str, str, Callable[[], list[DeepScanItemResult]]]] = []
-                if "T1_WIRING" in active_tiers:
-                    stages.append(("T1_WIRING", "Tier 1: Wiring & Contracts", self._run_t1_wiring))
-                if "T2_SUBSYSTEMS" in active_tiers:
-                    stages.append(
-                        (
-                            "T2_SUBSYSTEMS",
-                            "Tier 2: 16 Functional Sandbox Probes",
-                            lambda: _run_t2_subsystems(self._repo_root),
-                        )
-                    )
-                if "T3_LIBRARIES_TOOLS" in active_tiers:
-                    stages.append(
-                        (
-                            "T3_LIBRARIES_TOOLS",
-                            "Tier 3: Locked Libraries & Binaries",
-                            lambda: _run_t3_libraries_and_tools(self._repo_root),
-                        )
-                    )
-                if "T4_CLI_HOOKS" in active_tiers:
-                    stages.append(
-                        (
-                            "T4_CLI_HOOKS",
-                            "Tier 4: Antigravity CLI & Hook Handshake",
-                            lambda: _run_t4_cli_hooks(self._repo_root),
-                        )
-                    )
-
                 est_total = (
                     3 + 16 + len(_PKG_IMPORT_MAP) + len(_REQUIRED_BINARIES) + len(_OPTIONAL_BINARIES) + 3 + 1
                 )
-                for _tier_name, label, runner_fn in stages:
+
+                async def _run_probe_list(
+                    probes: Sequence[tuple[str, Callable[[], DeepScanItemResult]]],
+                ) -> bool:
+                    for probe_title, probe_fn in probes:
+                        if cancel_ev.is_set():
+                            await self._publish(
+                                _make_view(
+                                    "cancelled",
+                                    "Cancelled by user",
+                                    est_total,
+                                    to_iso_z(datetime.now(UTC)),
+                                )
+                            )
+                            return False
+                        await self._publish(_make_view("running", f"Probing: {probe_title}", est_total))
+                        item = await asyncio.to_thread(probe_fn)
+                        collected.append(item)
+                        await self._publish(_make_view("running", item.title, est_total))
+                    return True
+
+                if "T1_WIRING" in active_tiers and not await _run_probe_list(self._build_t1_probes()):
+                    return
+
+                if "T2_SUBSYSTEMS" in active_tiers:
                     if cancel_ev.is_set():
                         await self._publish(
                             _make_view(
@@ -1273,18 +1329,33 @@ class DeepScanManager:
                             )
                         )
                         return
-                    await self._publish(_make_view("running", label, est_total))
-                    batch = await asyncio.to_thread(runner_fn)
+                    await self._publish(
+                        _make_view("running", "Tier 2: 16 Functional Sandbox Probes", est_total)
+                    )
+                    batch = await asyncio.to_thread(_run_t2_subsystems, self._repo_root)
                     for item in batch:
                         if cancel_ev.is_set():
                             await self._publish(
                                 _make_view(
-                                    "cancelled", "Cancelled by user", est_total, to_iso_z(datetime.now(UTC))
+                                    "cancelled",
+                                    "Cancelled by user",
+                                    est_total,
+                                    to_iso_z(datetime.now(UTC)),
                                 )
                             )
                             return
                         collected.append(item)
                         await self._publish(_make_view("running", item.title, est_total))
+
+                if "T3_LIBRARIES_TOOLS" in active_tiers and not await _run_probe_list(
+                    _build_t3_probes(self._repo_root)
+                ):
+                    return
+
+                if "T4_CLI_HOOKS" in active_tiers and not await _run_probe_list(
+                    _build_t4_probes(self._repo_root)
+                ):
+                    return
 
                 if "T5_LIVE_MODELS" in active_tiers:
                     if not include_live_models:

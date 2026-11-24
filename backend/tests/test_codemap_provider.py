@@ -422,3 +422,45 @@ def test_provider_registry_unknown_names() -> None:
     reg = ProviderRegistry({"builtin": prov}, preferred="builtin", fallback="builtin")
     with pytest.raises(ConfigError, match=r"provider 'nonexistent' is not registered"):
         reg.get("nonexistent")
+
+
+def test_builtin_provider_indexes_jsx_mjs_and_rust_symbols(tmp_path: Path) -> None:
+    """BuiltinAstProvider indexes JS/JSX/MJS, TS/TSX, and Rust symbols without git."""
+    from app.codemap.builtin_python import BuiltinAstProvider
+
+    repo = tmp_path / "polyglot_repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "helper.mjs").write_text(
+        "export function formatTitle(name) { return name.trim(); }\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "Card.jsx").write_text(
+        "import { formatTitle } from './helper.mjs';\n"
+        "export class CardWidget {}\n"
+        "export function renderCard() { return formatTitle('ok'); }\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "lib.rs").write_text(
+        "pub enum StatusKind { Ready, Busy }\n"
+        "pub trait Runner { fn step(&self); }\n"
+        "pub struct Engine;\n"
+        "impl Engine { pub fn start(&self) {} }\n"
+        "pub fn boot_engine() {}\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "codemap_out"
+    provider = BuiltinAstProvider()
+    summary = provider.build(repo, out_dir, commit=None)
+    assert summary.node_count > 0
+
+    graph = provider.load(out_dir)
+    names = {sym.name for sym in graph.symbols.values()}
+    assert "formatTitle" in names
+    assert "CardWidget" in names
+    assert "renderCard" in names
+    assert "StatusKind" in names
+    assert "Runner" in names
+    assert "Engine" in names
+    assert "boot_engine" in names
+    assert any(edge.kind == EdgeKind.IMPORTS for edge in graph.edges)

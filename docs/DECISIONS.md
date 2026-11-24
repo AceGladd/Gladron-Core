@@ -114,6 +114,8 @@ Decision: Implement an asynchronous, cancellable, unlimited-time 5-Tier `DeepSca
 Alternatives: Keep 120s synchronous doctor checks or blind AI prompts (rejected: misses wiring/runtime defects and wastes tokens).
 Consequences: Deterministic 0-token proof of full-system health with copyable targeted Fix Prompts for any failure.
 
+## D-024 Release sanitizer and asset provenance
 
+The browser build uses DOMPurify 3.5.0 for the workspace and Monaco. Vite replaces Monaco 0.57.0's bundled sanitizer with an isolated instance of the pinned package. The production build checks this substitution. The advisory fixes are documented in [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) and [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
 
-
+Original project source uses MIT. The public history retains the OFL font distributions. Generic Lucide icons and a newly generated completion cue replace the Zed graphics and audio in the current release. Asset terms are listed in [Third-party notices](../THIRD_PARTY_NOTICES.md).

@@ -9,7 +9,6 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-# [1/6] Locate repository root from script directory
 Write-Host "[1/6] Locating repository root..."
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ($DryRun) {
@@ -31,7 +30,6 @@ if ($env:GLADRON_API_PORT) {
     $Port = [int]$env:GLADRON_API_PORT
 }
 
-# [2/6] Verify backend virtual environment
 Write-Host "[2/6] Verifying backend virtual environment..."
 $lockFile = Join-Path $RepoRoot "backend\requirements.lock"
 if (-not (Test-Path $lockFile)) {
@@ -81,7 +79,6 @@ if (-not (Test-Path $venvDir)) {
     }
 }
 
-# [3/6] Verify frontend build artifacts
 Write-Host "[3/6] Verifying frontend build artifacts..."
 $frontendIndex = Join-Path $RepoRoot "frontend\dist\index.html"
 
@@ -108,7 +105,6 @@ if (-not (Test-Path $frontendIndex)) {
     }
 }
 
-# [4/6] Run system diagnostics (quick mode) and save the transcript
 Write-Host "[4/6] Running system diagnostics..."
 if (-not $SkipDoctor) {
     $docScript = Join-Path $RepoRoot ".gladron_brain\scripts\doctor.py"
@@ -135,7 +131,6 @@ if (-not $SkipDoctor) {
     }
 }
 
-# [5/6] Start Gladron Core application
 Write-Host "[5/6] Starting Gladron Core application..."
 $backendDir = Join-Path $RepoRoot "backend"
 $launcherArgs = @("-m", "app.launcher")
@@ -211,7 +206,6 @@ if ($Foreground) {
     }
 }
 
-# [6/6] Done
 Write-Host "[6/6] Application started."
 if ($DryRun) {
     Write-Host "[DryRun] Propagate exit code 0 after the 60 second health check"

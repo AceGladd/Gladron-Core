@@ -36,7 +36,6 @@ import {
   chats as chatsApi,
   control as controlApi,
   harness as harnessApi,
-  llm as llmApi,
   planning as planningApi,
   workers as workersApi,
 } from "../../api/endpoints";
@@ -45,7 +44,8 @@ import type {
   ChatMessage,
   CliToolEntry,
   HarnessUpdateResponse,
-  ProjectEconomicsSummary,
+  ModelTiersProfile,
+  PartialModelTiers,
   RetryApprovalRequest,
   RouteEntry,
 } from "../../api/types";
@@ -55,6 +55,11 @@ import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
+import {
+  filterVisibleCliTools,
+  filterVisibleModels,
+  isVisibleLlmProvider,
+} from "../../utils/providerVisibility";
 import { useVirtualList } from "../telemetry/useVirtualList";
 import { SafeMarkdown } from "../SafeMarkdown";
 import { Badge, Button } from "../ui/primitives";
@@ -64,7 +69,6 @@ import {
   type StagedLifecycleStatus,
 } from "./HarnessStagedCard";
 import { TaskVerificationCard } from "./TaskVerificationCard";
-import { TokenEconomicsBar } from "./TokenEconomicsBar";
 
 export const MAX_MESSAGE_CHARS = 32_000;
 export const VIRTUALIZE_AFTER = 80;
@@ -420,13 +424,22 @@ export function ChatWorkspace({
 
   const runSnapshot = useRunStore((s) => s.byProject[projectId]);
   const runState = runSnapshot?.runState ?? "IDLE";
-  const autoPilot = runSnapshot?.autoPilot ?? false;
+  const defaultExecutionPolicy = useSettingsStore((s) => s.defaultExecutionPolicy);
+  const autoPilot = runSnapshot?.autoPilot ?? (defaultExecutionPolicy === "turbo");
   const pendingDecisions = runSnapshot?.pendingDecisions ?? [];
 
   const inception = usePlanningStore((s) => s.inception);
   const answerFork = usePlanningStore((s) => s.answerFork);
 
   const catalog = useSettingsStore((s) => s.catalog);
+  const showExtraProviders = useSettingsStore((s) => s.showExtraProviders);
+  const advancedWorkspaceEnabled = useSettingsStore((s) => s.advancedWorkspaceEnabled);
+  const geminiQuotaOnlyModels = useSettingsStore((s) => s.geminiQuotaOnlyModels);
+  const globalModelTiers = useSettingsStore((s) => s.globalModelTiers);
+  const projectModelTiers = useSettingsStore((s) => s.projectModelTiers[projectId] ?? null);
+  const loadGlobalModelTiers = useSettingsStore((s) => s.loadGlobalModelTiers);
+  const loadProjectModelTiers = useSettingsStore((s) => s.loadProjectModelTiers);
+  const saveProjectModelTiers = useSettingsStore((s) => s.saveProjectModelTiers);
   const routesByProject = useSettingsStore((s) => s.routesByProject);
   const globalRoutes = useSettingsStore((s) => s.routes);
   const workersProbe = useSettingsStore((s) => s.workersProbe);
@@ -461,14 +474,11 @@ export function ChatWorkspace({
 
   const [autoBuildStatus, setAutoBuildStatus] = useState<AutoBuildStatus | null>(null);
   const [autoBuildBusy, setAutoBuildBusy] = useState(false);
-  const [economics, setEconomics] = useState<ProjectEconomicsSummary | null>(null);
 
   useEffect(() => {
     void loadUnifiedProfile(projectId).catch(() => undefined);
-    void llmApi
-      .economicsSummary(projectId)
-      .then((econ) => setEconomics(econ))
-      .catch(() => undefined);
+    void loadGlobalModelTiers().catch(() => undefined);
+    void loadProjectModelTiers(projectId).catch(() => undefined);
     void planningApi
       .getAutoBuildStatus(projectId)
       .then((st) => {
@@ -477,7 +487,7 @@ export function ChatWorkspace({
         }
       })
       .catch(() => undefined);
-  }, [projectId, loadUnifiedProfile]);
+  }, [projectId, loadUnifiedProfile, loadGlobalModelTiers, loadProjectModelTiers]);
 
   const handleStartAutoBuild = async (): Promise<void> => {
     const spec = draft.trim();
@@ -776,7 +786,9 @@ export function ChatWorkspace({
       }
     };
 
-    const catalogModels = catalog?.models ?? [];
+    const catalogModels = (catalog?.models ?? []).filter((m) =>
+      isVisibleLlmProvider(m.provider, showExtraProviders),
+    );
     const useAntigravityModels =
       normalizedChatProvider === "antigravity_cli" ||
       (!normalizedChatProvider && activeCliProvider === "antigravity_cli") ||
@@ -842,6 +854,7 @@ export function ChatWorkspace({
     cliTools,
     projectExecutionModes,
     projectId,
+    showExtraProviders,
     workersProbe,
   ]);
 
@@ -1294,17 +1307,28 @@ export function ChatWorkspace({
   return (
     <div
       data-testid="chat-workspace"
-      className={`flex min-h-0 flex-col overflow-visible bg-transparent text-foreground ${className ?? ""}`.trim()}
+      className={`relative flex min-h-0 flex-col overflow-visible bg-transparent text-foreground ${className ?? ""}`.trim()}
     >
+      {/* Subtle Crimson Watermark Background */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden select-none"
+      >
+        <img
+          src="/gladron_core_logo.png"
+          alt=""
+          className="w-[30vmin] min-w-[180px] max-w-[340px] object-contain opacity-[0.13] drop-shadow-[0_0_32px_rgba(225,29,72,0.55)]"
+        />
+      </div>
+
       {/* Full-Width Message History */}
       <div
         ref={listRef}
         data-testid="chat-messages"
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+        className="relative z-10 min-h-0 flex-1 overflow-y-auto px-4 py-3"
       >
         <div className="mx-auto flex w-full max-w-4xl flex-col">
-          {economics && <TokenEconomicsBar summary={economics} />}
           {hasMore && activeId !== null && (
             <div className="pb-2 text-center">
               <Button
@@ -1318,9 +1342,11 @@ export function ChatWorkspace({
           )}
 
           {messages.length === 0 ? (
-            <p className="p-8 text-center text-xs text-muted">
-              No messages yet. Instruct or ask anything about this project.
-            </p>
+            <div className="gladron-welcome-glow my-8 flex flex-col items-center justify-center rounded-2xl border border-border/60 px-6 py-12 text-center">
+              <p className="text-xs font-medium tracking-wide text-foreground/90">
+                No messages yet. Instruct or ask anything about this project.
+              </p>
+            </div>
           ) : messages.length > VIRTUALIZE_AFTER ? (
             <div style={{ height: `${virtual.totalHeight}px`, position: "relative" }}>
               <div style={{ transform: `translateY(${virtual.offsetTop}px)` }}>
@@ -1369,7 +1395,9 @@ export function ChatWorkspace({
             ))
           )}
 
-          {autoBuildStatus && autoBuildStatus.phase !== "idle" && (
+          {autoBuildStatus &&
+            autoBuildStatus.phase !== "idle" &&
+            autoBuildStatus.total_modules > 0 && (
             <div
               data-testid="autobuild-progress-strip"
               className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-card/90 px-3.5 py-2 text-xs shadow-sm"
@@ -1444,7 +1472,7 @@ export function ChatWorkspace({
               data-testid="chat-working-indicator"
               role="status"
               aria-live="polite"
-              className="mb-3 mr-auto flex max-w-[90%] items-center gap-2.5 rounded-xl border border-primary/30 bg-card/90 px-3.5 py-2.5 text-xs text-foreground shadow-sm"
+              className="mb-3 mr-auto flex max-w-[90%] items-center gap-2.5 rounded-xl border border-primary/30 bg-card px-3.5 py-2.5 font-mono text-[11px] text-foreground/90"
             >
               <span
                 aria-hidden="true"
@@ -1467,7 +1495,7 @@ export function ChatWorkspace({
         {!hideRunControls && (
           <div
             data-testid="composer-run-controls"
-            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/85 px-2.5 py-1.5 backdrop-blur-sm"
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -1714,7 +1742,7 @@ export function ChatWorkspace({
         {/* Antigravity Rounded Composer Box */}
         <div
           data-testid="chat-composer-box"
-          className="relative overflow-visible rounded-xl border border-border bg-card/90 p-2.5 shadow-lg transition-colors focus-within:border-primary/60"
+          className="gladron-composer-halo relative overflow-visible rounded-xl border border-border bg-card p-3 shadow-lg"
         >
           <textarea
             ref={textareaRef}
@@ -1730,7 +1758,7 @@ export function ChatWorkspace({
               (chatMode === "verified_update"
                 ? "Describe the verified change to stage & check… (Enter to send, Shift+Enter for newline)"
                 : chatMode === "agent"
-                  ? "Instruct the project agent… (Enter to send, Shift+Enter for newline)"
+                  ? "Describe what you want (Turkish or English)… Prompt Model prepares the prompt, Coding Model implements it (Enter to send, Shift+Enter for newline)"
                   : "Ask anything about this project… (Enter to send, Shift+Enter for newline)")
             }
             className="min-h-[40px] max-h-36 w-full resize-none bg-transparent px-1.5 py-1 text-xs text-foreground placeholder-muted focus:outline-none disabled:opacity-60"
@@ -1776,150 +1804,425 @@ export function ChatWorkspace({
                   }}
                   className="cursor-pointer rounded-md border border-border bg-raised px-2 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:border-primary/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                 >
-                  {(cliTools.filter((t) => t.installed).length > 0
-                    ? cliTools.filter((t) => t.installed)
-                    : [
-                        { tool_id: "antigravity", display_name: "Antigravity CLI" },
-                        { tool_id: "claude_code", display_name: "Claude Code" },
-                        { tool_id: "gemini_cli", display_name: "Gemini CLI" },
-                        { tool_id: "codex", display_name: "Codex CLI" },
-                        { tool_id: "opencode", display_name: "OpenCode" },
-                      ]
-                  ).map((tool) => (
-                    <option key={tool.tool_id} value={tool.tool_id}>
-                      {tool.display_name}
-                    </option>
-                  ))}
+                  {(() => {
+                    const visibleTools = filterVisibleCliTools(cliTools, showExtraProviders);
+                    const installedVisible = visibleTools.filter((t) => t.installed);
+                    const fallbackTools = showExtraProviders
+                      ? [
+                          { tool_id: "antigravity", display_name: "Antigravity CLI" },
+                          { tool_id: "gemini_cli", display_name: "Gemini CLI" },
+                          { tool_id: "claude_code", display_name: "Claude Code" },
+                          { tool_id: "codex", display_name: "Codex CLI" },
+                          { tool_id: "opencode", display_name: "OpenCode" },
+                        ]
+                      : [
+                          { tool_id: "antigravity", display_name: "Antigravity CLI" },
+                          { tool_id: "gemini_cli", display_name: "Gemini CLI" },
+                        ];
+                    return (installedVisible.length > 0 ? installedVisible : fallbackTools).map(
+                      (tool) => (
+                        <option key={tool.tool_id} value={tool.tool_id}>
+                          {tool.display_name}
+                        </option>
+                      ),
+                    );
+                  })()}
                 </select>
               </div>
 
-              {/* V6 One-Click Auto-Build Trigger */}
-              <button
-                type="button"
-                data-testid="composer-autobuild-trigger"
-                disabled={autoBuildBusy || draft.trim().length < 10}
-                onClick={() => void handleStartAutoBuild()}
-                title="Start zero-touch autonomous greenfield build from your prompt"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-1 text-[0.6875rem] font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <span>{autoBuildBusy ? "Starting…" : "Auto-Build"}</span>
-              </button>
-
-              {/* Base Model Popover */}
-              <div className="relative">
+              {/* V6 One-Click Auto-Build Trigger (Pro mode only; Sıfırdan Proje lives in Sidebar) */}
+              {advancedWorkspaceEnabled && (
                 <button
                   type="button"
-                  data-testid="composer-base-model-trigger"
-                  aria-haspopup="listbox"
-                  aria-expanded={openPopover === "model"}
-                  onClick={() =>
-                    setOpenPopover((prev) => (prev === "model" ? null : "model"))
-                  }
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-raised px-2.5 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:border-primary/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                  data-testid="composer-autobuild-trigger"
+                  disabled={autoBuildBusy || draft.trim().length < 10}
+                  onClick={() => void handleStartAutoBuild()}
+                  title="Start zero-touch autonomous greenfield build from your prompt"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-1 text-[0.6875rem] font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <span>{activeGroup ? activeGroup.baseLabel : "Configure Model"}</span>
-                  <ChevronUp size={11} className="text-muted" aria-hidden="true" />
+                  <span>{autoBuildBusy ? "Starting…" : "Auto-Build"}</span>
                 </button>
+              )}
 
-                {openPopover === "model" && (
-                  <div
-                    role="listbox"
-                    aria-label="Base Model"
-                    data-testid="composer-base-model-popover"
-                    className="absolute bottom-full left-0 z-50 mb-1.5 min-w-[200px] rounded-xl border border-border bg-card p-1 shadow-xl"
-                  >
-                    {modelGroups.length === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenPopover(null);
-                          onOpenSettings?.("models");
+              {/* Agent (Edit) Dual-Model Bar: Prompt Model + Coding Model with Use Defaults toggle */}
+              {chatMode === "agent" && (() => {
+                const useGlobalModels = projectModelTiers?.use_global_models ?? true;
+                const activeTiers: ModelTiersProfile | PartialModelTiers | null = useGlobalModels
+                  ? globalModelTiers
+                  : (projectModelTiers?.effective ?? projectModelTiers?.overrides ?? globalModelTiers);
+
+                const geminiModels = filterVisibleModels(
+                  catalog?.models ?? [],
+                  showExtraProviders,
+                  geminiQuotaOnlyModels,
+                )
+                  .filter((m) => m.provider === "gemini")
+                  .map((m) => m.id);
+                const fallbackGeminiModels = [
+                  "gemini-4-hydrogen",
+                  "gemini-3.8-flash",
+                  "gemini-3.6-flash",
+                  "gemini-3.5-flash-lite",
+                  "gemini-3.1-flash-lite",
+                  "gemini-3-flash-preview",
+                  "gemma-4-31b-it",
+                  "gemma-4-26b-a4b-it",
+                ];
+                const geminiChoices =
+                  geminiModels.length > 0 ? geminiModels : fallbackGeminiModels;
+
+                const agyRawModels = [
+                  ...(catalog?.models ?? [])
+                    .filter((m) => m.provider === "antigravity_cli")
+                    .map((m) => m.id),
+                  ...BUILTIN_ANTIGRAVITY_MODELS.map((m) => m.id),
+                ];
+                const agyGroupsMap = new Map<
+                  string,
+                  { baseId: string; label: string; variants: Partial<Record<EffortTier, string>>; fallback: string }
+                >();
+                for (const id of agyRawModels) {
+                  const lower = id.toLowerCase();
+                  let tier: EffortTier | null = null;
+                  let baseId = id;
+                  for (const t of EFFORT_TIER_ORDER) {
+                    if (lower.endsWith(`-${t}`)) {
+                      tier = t;
+                      baseId = id.slice(0, -(t.length + 1));
+                      break;
+                    }
+                  }
+                  const key = baseId.toLowerCase();
+                  const existing = agyGroupsMap.get(key) ?? {
+                    baseId,
+                    label: baseId,
+                    variants: {},
+                    fallback: id,
+                  };
+                  if (tier) {
+                    existing.variants[tier] = id;
+                  }
+                  agyGroupsMap.set(key, existing);
+                }
+                const agyGroups = Array.from(agyGroupsMap.values());
+
+                const splitAgyModel = (modelId: string): { baseId: string; tier: EffortTier } => {
+                  const lower = modelId.toLowerCase();
+                  for (const t of EFFORT_TIER_ORDER) {
+                    if (lower.endsWith(`-${t}`)) {
+                      return { baseId: modelId.slice(0, -(t.length + 1)), tier: t };
+                    }
+                  }
+                  return { baseId: modelId, tier: "high" };
+                };
+
+                const persistSlot = (
+                  slot: "prompt" | "coder",
+                  nextProvider: string,
+                  nextModel: string,
+                ): void => {
+                  const base: PartialModelTiers = {
+                    ...(projectModelTiers?.overrides ?? {}),
+                  };
+                  const entry = { provider: nextProvider, model: nextModel };
+                  if (slot === "prompt") {
+                    base.tier1_architect = entry;
+                    base.tier3_reviewer = entry;
+                  } else {
+                    base.tier2_coder = entry;
+                    base.tier4_fast = entry;
+                  }
+                  void saveProjectModelTiers(projectId, {
+                    use_global_models: false,
+                    tiers: base,
+                  }).catch(() => undefined);
+                };
+
+                const renderSlot = (
+                  slot: "prompt" | "coder",
+                  label: string,
+                  entry: { provider: string; model: string } | undefined,
+                ): ReactElement => {
+                  const rawProv = entry?.provider ?? "antigravity_cli";
+                  const provider = rawProv === "gemini" ? "gemini" : "antigravity_cli";
+                  const model =
+                    entry?.model ??
+                    (provider === "gemini"
+                      ? geminiChoices[0] ?? "gemini-4-hydrogen"
+                      : "gemini-4-hydrogen-high");
+                  const agyParts = splitAgyModel(model);
+                  const activeAgyGroup =
+                    agyGroups.find(
+                      (g) => g.baseId.toLowerCase() === agyParts.baseId.toLowerCase(),
+                    ) ?? agyGroups[0];
+                  const availableTiers = activeAgyGroup
+                    ? EFFORT_TIER_ORDER.filter((t) => Boolean(activeAgyGroup.variants[t]))
+                    : EFFORT_TIER_ORDER;
+
+                  return (
+                    <div
+                      key={slot}
+                      className={`inline-flex items-center gap-1 rounded-md border border-border/80 bg-raised/70 px-1.5 py-0.5 text-[0.6875rem] ${
+                        useGlobalModels ? "opacity-75" : ""
+                      }`}
+                    >
+                      <span className="font-medium text-muted">{label}:</span>
+                      <select
+                        aria-label={`${label} provider`}
+                        data-testid={`composer-${slot}-provider`}
+                        value={provider}
+                        disabled={sending || harnessBusy}
+                        onChange={(e) => {
+                          const nextProv = e.target.value;
+                          const nextModel =
+                            nextProv === "gemini"
+                              ? geminiChoices[0] ?? "gemini-4-hydrogen"
+                              : "gemini-4-hydrogen-high";
+                          persistSlot(slot, nextProv, nextModel);
                         }}
-                        className="w-full cursor-pointer rounded-lg px-2.5 py-1.5 text-left text-xs text-primary hover:bg-raised"
+                        className="cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-foreground focus:outline-none"
                       >
-                        Open Model Settings…
-                      </button>
-                    ) : (
-                      modelGroups.map((group) => {
-                        const selected =
-                          activeGroup?.baseId.toLowerCase() ===
-                          group.baseId.toLowerCase();
-                        return (
-                          <button
-                            key={group.baseId}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            onClick={() => handleSelectBaseModel(group)}
-                            className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                              selected
-                                ? "bg-primary/15 font-medium text-foreground"
-                                : "text-muted hover:bg-raised hover:text-foreground"
-                            }`}
+                        <option value="antigravity_cli">Antigravity</option>
+                        <option value="gemini">Google API</option>
+                      </select>
+
+                      {provider === "gemini" ? (
+                        <select
+                          aria-label={`${label} Google API model`}
+                          data-testid={`composer-${slot}-model`}
+                          value={geminiChoices.includes(model) ? model : geminiChoices[0] ?? model}
+                          disabled={sending || harnessBusy}
+                          onChange={(e) => persistSlot(slot, "gemini", e.target.value)}
+                          className="max-w-[145px] cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-foreground focus:outline-none"
+                        >
+                          {geminiChoices.map((id) => (
+                            <option key={id} value={id}>
+                              {id}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <>
+                          <select
+                            aria-label={`${label} Antigravity model`}
+                            data-testid={`composer-${slot}-model`}
+                            value={activeAgyGroup?.baseId ?? agyParts.baseId}
+                            disabled={sending || harnessBusy}
+                            onChange={(e) => {
+                              const nextBase = e.target.value;
+                              const grp = agyGroups.find((g) => g.baseId === nextBase);
+                              const nextFull =
+                                grp?.variants[agyParts.tier] ??
+                                grp?.variants.high ??
+                                grp?.fallback ??
+                                `${nextBase}-${agyParts.tier}`;
+                              persistSlot(slot, "antigravity_cli", nextFull);
+                            }}
+                            className="max-w-[130px] cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-foreground focus:outline-none"
                           >
-                            <span>{group.baseLabel}</span>
-                            {selected && (
-                              <Check size={12} className="text-primary" aria-hidden="true" />
-                            )}
+                            {agyGroups.map((g) => (
+                              <option key={g.baseId} value={g.baseId}>
+                                {g.label}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label={`${label} effort`}
+                            data-testid={`composer-${slot}-effort`}
+                            value={
+                              availableTiers.includes(agyParts.tier)
+                                ? agyParts.tier
+                                : availableTiers[0] ?? "high"
+                            }
+                            disabled={sending || harnessBusy}
+                            onChange={(e) => {
+                              const nextTier = e.target.value as EffortTier;
+                              const nextFull =
+                                activeAgyGroup?.variants[nextTier] ??
+                                `${activeAgyGroup?.baseId ?? agyParts.baseId}-${nextTier}`;
+                              persistSlot(slot, "antigravity_cli", nextFull);
+                            }}
+                            className="cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-muted focus:outline-none"
+                          >
+                            {availableTiers.map((t) => (
+                              <option key={t} value={t}>
+                                {EFFORT_TIER_LABELS[t]}
+                              </option>
+                            ))}
+                          </select>
+                        </>
+                      )}
+                    </div>
+                  );
+                };
+
+                return (
+                  <div
+                    data-testid="composer-dual-model-bar"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-raised/50 px-1.5 py-0.5 text-[0.6875rem] text-muted hover:text-foreground"
+                      title="Use global default models from Settings"
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid="composer-use-default-models"
+                        checked={useGlobalModels}
+                        disabled={sending || harnessBusy}
+                        onChange={(e) => {
+                          const nextUseGlobal = e.target.checked;
+                          void saveProjectModelTiers(projectId, {
+                            use_global_models: nextUseGlobal,
+                            tiers: nextUseGlobal ? {} : (projectModelTiers?.overrides ?? {}),
+                          }).catch(() => undefined);
+                        }}
+                        className="h-3 w-3 accent-primary"
+                      />
+                      <span>Defaults</span>
+                    </label>
+                    {renderSlot("prompt", "Prompt", activeTiers?.tier1_architect ?? undefined)}
+                    {renderSlot("coder", "Code", activeTiers?.tier2_coder ?? undefined)}
+                  </div>
+                );
+              })()}
+
+              {/* Ask mode keeps manual model picker. */}
+              {chatMode !== "agent" && (
+                <>
+                  {/* Base Model Popover */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      data-testid="composer-base-model-trigger"
+                      aria-haspopup="listbox"
+                      aria-expanded={openPopover === "model"}
+                      onClick={() =>
+                        setOpenPopover((prev) => (prev === "model" ? null : "model"))
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-raised px-2.5 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:border-primary/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                    >
+                      <span>{activeGroup ? activeGroup.baseLabel : "Configure Model"}</span>
+                      <ChevronUp size={11} className="text-muted" aria-hidden="true" />
+                    </button>
+
+                    {openPopover === "model" && (
+                      <div
+                        role="listbox"
+                        aria-label="Base Model"
+                        data-testid="composer-base-model-popover"
+                        className="absolute bottom-full left-0 z-50 mb-1.5 min-w-[200px] rounded-xl border border-border bg-card p-1 shadow-xl"
+                      >
+                        {modelGroups.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenPopover(null);
+                              onOpenSettings?.("models");
+                            }}
+                            className="w-full cursor-pointer rounded-lg px-2.5 py-1.5 text-left text-xs text-primary hover:bg-raised"
+                          >
+                            Open Model Settings…
                           </button>
-                        );
-                      })
+                        ) : (
+                          modelGroups.map((group) => {
+                            const selected =
+                              activeGroup?.baseId.toLowerCase() ===
+                              group.baseId.toLowerCase();
+                            return (
+                              <button
+                                key={group.baseId}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => handleSelectBaseModel(group)}
+                                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                  selected
+                                    ? "bg-primary/15 font-medium text-foreground"
+                                    : "text-muted hover:bg-raised hover:text-foreground"
+                                }`}
+                              >
+                                <span>{group.baseLabel}</span>
+                                {selected && (
+                                  <Check size={12} className="text-primary" aria-hidden="true" />
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              {/* Adjacent Effort Tier Popover */}
-              {activeGroup && activeGroup.tiers.length > 0 && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    data-testid="composer-effort-tier-trigger"
-                    aria-haspopup="listbox"
-                    aria-expanded={openPopover === "tier"}
-                    onClick={() =>
-                      setOpenPopover((prev) => (prev === "tier" ? null : "tier"))
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-raised px-2 py-1 text-[0.6875rem] font-medium text-muted transition-colors hover:border-primary/50 hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                  >
-                    <SlidersHorizontal size={11} aria-hidden="true" />
-                    <span>{activeTier ? EFFORT_TIER_LABELS[activeTier] : "Tier"}</span>
-                    <ChevronUp size={11} aria-hidden="true" />
-                  </button>
+                  {/* Adjacent Effort Tier Popover */}
+                  {activeGroup && activeGroup.tiers.length > 0 && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        data-testid="composer-effort-tier-trigger"
+                        aria-haspopup="listbox"
+                        aria-expanded={openPopover === "tier"}
+                        onClick={() =>
+                          setOpenPopover((prev) => (prev === "tier" ? null : "tier"))
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-raised px-2 py-1 text-[0.6875rem] font-medium text-muted transition-colors hover:border-primary/50 hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                      >
+                        <SlidersHorizontal size={11} aria-hidden="true" />
+                        <span>{activeTier ? EFFORT_TIER_LABELS[activeTier] : "Tier"}</span>
+                        <ChevronUp size={11} aria-hidden="true" />
+                      </button>
 
-                  {openPopover === "tier" && (
-                    <div
-                      role="listbox"
-                      aria-label="Effort Tier"
-                      data-testid="composer-effort-tier-popover"
-                      className="absolute bottom-full left-0 z-50 mb-1.5 min-w-[120px] rounded-xl border border-border bg-card p-1 shadow-xl"
-                    >
-                      {activeGroup.tiers.map((tier) => {
-                        const selected = activeTier === tier;
-                        return (
-                          <button
-                            key={tier}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            onClick={() => handleSelectTier(tier)}
-                            className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                              selected
-                                ? "bg-primary/15 font-medium text-foreground"
-                                : "text-muted hover:bg-raised hover:text-foreground"
-                            }`}
-                          >
-                            <span>{EFFORT_TIER_LABELS[tier]}</span>
-                            {selected && (
-                              <Check size={12} className="text-primary" aria-hidden="true" />
-                            )}
-                          </button>
-                        );
-                      })}
+                      {openPopover === "tier" && (
+                        <div
+                          role="listbox"
+                          aria-label="Effort Tier"
+                          data-testid="composer-effort-tier-popover"
+                          className="absolute bottom-full left-0 z-50 mb-1.5 min-w-[120px] rounded-xl border border-border bg-card p-1 shadow-xl"
+                        >
+                          {activeGroup.tiers.map((tier) => {
+                            const selected = activeTier === tier;
+                            return (
+                              <button
+                                key={tier}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => handleSelectTier(tier)}
+                                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                  selected
+                                    ? "bg-primary/15 font-medium text-foreground"
+                                    : "text-muted hover:bg-raised hover:text-foreground"
+                                }`}
+                              >
+                                <span>{EFFORT_TIER_LABELS[tier]}</span>
+                                {selected && (
+                                  <Check size={12} className="text-primary" aria-hidden="true" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+                </>
               )}
+
+              {chatMode === "agent" &&
+                sending &&
+                typeof taskStage?.detail?.active_model === "string" &&
+                taskStage.detail.active_model.trim() && (
+                  <span
+                    data-testid="composer-active-agent-model"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-raised/70 px-2 py-1 font-mono text-[0.6875rem] text-muted"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary"
+                    />
+                    <span>{taskStage.detail.active_model}</span>
+                  </span>
+                )}
             </div>
 
             {/* Bottom-Right: Execution Mode Popover, Policy Popover, Char Count, Send */}
@@ -1954,26 +2257,28 @@ export function ChatWorkspace({
                     data-testid="composer-mode-popover"
                     className="absolute bottom-full right-0 z-50 mb-1.5 min-w-[210px] rounded-xl border border-border bg-card p-1 shadow-xl"
                   >
-                    <button
-                      type="button"
-                      role="option"
-                      data-testid="chat-mode-verified-update"
-                      aria-selected={chatMode === "verified_update"}
-                      onClick={() => {
-                        setChatMode("verified_update");
-                        setOpenPopover(null);
-                      }}
-                      className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        chatMode === "verified_update"
-                          ? "bg-primary/15 font-medium text-foreground"
-                          : "text-muted hover:bg-raised hover:text-foreground"
-                      }`}
-                    >
-                      <span>Verified Update (V5)</span>
-                      {chatMode === "verified_update" && (
-                        <Check size={12} className="text-primary" aria-hidden="true" />
-                      )}
-                    </button>
+                    {advancedWorkspaceEnabled && (
+                      <button
+                        type="button"
+                        role="option"
+                        data-testid="chat-mode-verified-update"
+                        aria-selected={chatMode === "verified_update"}
+                        onClick={() => {
+                          setChatMode("verified_update");
+                          setOpenPopover(null);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          chatMode === "verified_update"
+                            ? "bg-primary/15 font-medium text-foreground"
+                            : "text-muted hover:bg-raised hover:text-foreground"
+                        }`}
+                      >
+                        <span>Verified Update (V5)</span>
+                        {chatMode === "verified_update" && (
+                          <Check size={12} className="text-primary" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="option"
@@ -2341,7 +2646,7 @@ function MessageRow({
       <div
         data-testid={`chat-message-${message.id}`}
         onContextMenu={(event) => onContextMenu(event, message)}
-        className="group select-text mb-3 ml-auto max-w-[85%] rounded-xl border border-primary/40 bg-primary/15 p-3"
+        className="group select-text mb-3.5 ml-auto max-w-[85%] rounded-xl border border-primary/35 bg-primary/10 px-3.5 py-3 transition-colors duration-150"
       >
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[0.625rem] text-muted">
           <MessageActionBar
@@ -2371,7 +2676,7 @@ function MessageRow({
     <div
       data-testid={`chat-message-${message.id}`}
       onContextMenu={(event) => onContextMenu(event, message)}
-      className="group select-text mb-3 mr-auto max-w-[90%] rounded-xl border border-border bg-card p-3.5 shadow-sm"
+      className="group select-text mb-3.5 mr-auto max-w-[90%] rounded-xl border border-border bg-card px-4 py-3.5 transition-colors duration-150"
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[0.625rem] text-muted">
         <div className="flex flex-wrap items-center gap-2">
@@ -2379,7 +2684,6 @@ function MessageRow({
             Assistant
           </span>
           <time>{formatTime(message.created_at)}</time>
-          {message.model && <Badge tone="neutral">{message.model}</Badge>}
           {message.used_fallback && <Badge tone="warning">Quota fallback</Badge>}
         </div>
         <MessageActionBar

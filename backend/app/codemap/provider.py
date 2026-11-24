@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Collection, Iterable
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import Field
 
@@ -256,12 +256,19 @@ class CodeGraph:
         return float(low_conf_count / len(self.edges))
 
 
+class ProbeResultTuple(NamedTuple):
+    """Named tuple representing probe outcome, compatible with both tuples and objects with .ok."""
+
+    ok: bool
+    detail: str
+
+
 class CodeGraphProvider(Protocol):
     """Protocol implemented by code graph indexers and providers."""
 
     name: str
 
-    def probe(self) -> ProbeResult: ...
+    def probe(self) -> ProbeResult | ProbeResultTuple: ...
 
     def build(
         self,

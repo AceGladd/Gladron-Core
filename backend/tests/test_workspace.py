@@ -37,6 +37,118 @@ from app.memory.brain_store import BrainStore
 AUTH_TOKEN = "0" * 32
 AUTH_HEADER = {"Authorization": f"Bearer {AUTH_TOKEN}"}
 
+
+def test_project_prepare_lifecycle_and_rules_seed(tmp_path: Path) -> None:
+    """New projects default to is_prepared=False and become ready with .gladron_brain/Rules.md on prepare."""
+    from app.api.control import ProjectItemResponse
+
+    engine = make_engine()
+    Base.metadata.create_all(engine)
+    sf = make_session_factory(engine)
+    roots = WorkspaceRoots(
+        Settings(allowed_project_roots=[str(tmp_path)]),
+        data_dir=tmp_path / "gladron_data",
+    )
+
+    repo = tmp_path / "sample_unprepared"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "main.ts").write_text(
+        "export function hello(): string { return 'ok'; }\n",
+        encoding="utf-8",
+    )
+
+    class _DummyCommander:
+        def pause(self, pid: str, *, actor: object) -> object:
+            return None
+
+    class _FakeMapManager:
+        def ensure_repo(self, _repo: Path, *, commit: str | None) -> MapResult:
+            return MapResult(
+                ok=True,
+                provider="builtin_python",
+                degraded=False,
+                commit=commit,
+                out_dir=_repo / ".codemap",
+                summary=GraphSummary(provider="builtin_python", node_count=2, edge_count=1, degraded=False),
+                message="ok",
+            )
+
+        def build_and_save(self, _repo: Path, *, commit: str | None) -> MapResult:
+            return self.ensure_repo(_repo, commit=commit)
+
+        async def build_trusted(self, *_args: object, **_kwargs: object) -> MapResult:
+            return self.ensure_repo(repo, commit=None)
+
+        def status(self, _repo: Path) -> str:
+            return "fresh"
+
+        def load(self, _repo: Path) -> None:
+            return None
+
+    token_auth = TokenAuth(AUTH_TOKEN)
+    app = create_app(
+        settings=Settings(),
+        token_auth=token_auth,
+        routers=[
+            build_control_router(
+                token_auth=token_auth,
+                commander=cast(Commander, _DummyCommander()),
+                session_factory=sf,
+                allowed_project_roots=[tmp_path],
+            ),
+            build_workspace_router(
+                token_auth=token_auth,
+                roots=roots,
+                session_factory=sf,
+                map_manager=cast(Any, _FakeMapManager()),
+                brain_for=lambda pid: BrainStore(tmp_path / "brains" / pid),
+            ),
+        ],
+    )
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        created_res = client.post(
+            "/api/projects",
+            headers=AUTH_HEADER,
+            json={"name": "Sample", "repo_path": str(repo), "base_branch": "main"},
+        )
+        assert created_res.status_code == 200
+        created = ProjectItemResponse.model_validate(created_res.json())
+        assert created.is_prepared is False
+
+        status_before = client.get(f"/api/projects/{created.id}/prepare/status", headers=AUTH_HEADER)
+        assert status_before.status_code == 200
+        assert status_before.json()["is_prepared"] is False
+
+        import time
+
+        prep_res = client.post(
+            f"/api/projects/{created.id}/prepare",
+            headers=AUTH_HEADER,
+            json={"init_git": False, "initial_commit": False},
+        )
+        assert prep_res.status_code == 200
+        assert prep_res.json()["status"] in {"preparing", "ready"}
+
+        final_status: dict[str, Any] = prep_res.json()
+        for _ in range(100):
+            poll_res = client.get(
+                f"/api/projects/{created.id}/prepare/status",
+                headers=AUTH_HEADER,
+            )
+            assert poll_res.status_code == 200
+            final_status = poll_res.json()
+            if final_status["status"] in {"ready", "failed"}:
+                break
+            time.sleep(0.02)
+
+        assert final_status["status"] == "ready"
+        assert final_status["is_prepared"] is True
+        assert (repo / ".gladron_brain" / "Rules.md").is_file()
+        assert (repo / ".gladron_brain" / "PROJECT_ANALYSIS.md").is_file()
+
+        listed = client.get("/api/projects", headers=AUTH_HEADER).json()
+        assert listed[0]["is_prepared"] is True
+
 DENY_VARS = (
     "WINDIR",
     "ProgramFiles",
@@ -633,6 +745,20 @@ def test_workspace_add_root_persists_to_settings(
 # ==============================================================================
 
 
+def _wait_for_analysis_done(client: TestClient, pid: str) -> dict[str, Any]:
+    """Poll GET /analysis until background create_task analysis leaves 'analyzing'."""
+    import time
+
+    for _ in range(100):
+        resp = client.get(f"/api/projects/{pid}/analysis", headers=AUTH_HEADER)
+        assert resp.status_code == 200
+        body: dict[str, Any] = resp.json()
+        if body["status"] != "analyzing":
+            return body
+        time.sleep(0.02)
+    raise AssertionError(f"analysis for {pid} stayed in 'analyzing'")
+
+
 def test_approve_analysis_transitions_to_ready(
     token_auth: TokenAuth,
     db_session_factory: sessionmaker[Session],
@@ -661,21 +787,18 @@ def test_approve_analysis_transitions_to_ready(
         degraded=False,
     )
     manager = FakeMapManager(summary=summary)
-    client = _workspace_client(
+    with _workspace_client(
         token_auth, db_session_factory, workspace_roots, manager, tmp_path
-    )
+    ) as client:
+        approve = client.post(
+            f"/api/projects/{pid}/analysis/approve",
+            headers=AUTH_HEADER,
+            json={"init_git": False, "initial_commit": False},
+        )
+        assert approve.status_code == 200
+        assert approve.json() == {"status": "analyzing"}
 
-    approve = client.post(
-        f"/api/projects/{pid}/analysis/approve",
-        headers=AUTH_HEADER,
-        json={"init_git": False, "initial_commit": False},
-    )
-    assert approve.status_code == 200
-    assert approve.json() == {"status": "analyzing"}
-
-    status_response = client.get(f"/api/projects/{pid}/analysis", headers=AUTH_HEADER)
-    assert status_response.status_code == 200
-    body = status_response.json()
+        body = _wait_for_analysis_done(client, pid)
     assert body["status"] == "ready"
     assert body["error_code"] is None
     assert body["inspection"]["has_git"] is True
@@ -809,16 +932,357 @@ def test_approve_analysis_failure_sets_error_code(
         repo=blocker,
         onboarding={"status": "pending_approval", "is_existing_codebase": True},
     )
-    client = _workspace_client(
+    with _workspace_client(
         token_auth, db_session_factory, workspace_roots, FakeMapManager(), tmp_path
+    ) as client:
+        response = client.post(
+            f"/api/projects/{pid}/analysis/approve", headers=AUTH_HEADER, json={}
+        )
+        assert response.status_code == 200
+
+        body = _wait_for_analysis_done(client, pid)
+        assert body["status"] == "failed"
+        assert body["error_code"] == "OS_ERROR"
+
+
+def test_delete_project_removes_db_rows_stops_runner_and_keeps_disk_folder(
+    token_auth: TokenAuth,
+    db_session_factory: sessionmaker[Session],
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "keep-on-disk"
+    repo.mkdir(parents=True)
+    user_file = repo / "app.py"
+    user_file.write_text("print('keep me')\n", encoding="utf-8")
+
+    pid = _insert_project(db_session_factory, repo=repo)
+    with session_scope(db_session_factory) as session:
+        mod = models_core.Module(
+            id=new_id(),
+            project_id=pid,
+            order_index=0,
+            title="Core module",
+        )
+        session.add(mod)
+        session.flush()
+        session.add(
+            models_core.Attempt(
+                id=new_id(),
+                module_id=mod.id,
+                number=1,
+            )
+        )
+        chat = models_core.ChatSession(id=new_id(), project_id=pid, title="Main")
+        session.add(chat)
+        session.flush()
+        session.add(
+            models_core.ChatMessage(
+                id=new_id(),
+                session_id=chat.id,
+                project_id=pid,
+                role="user",
+                content="hi",
+            )
+        )
+
+    stopped_pids: list[str] = []
+
+    class _FakeRunner:
+        async def stop_loop(self) -> None:
+            stopped_pids.append(pid)
+
+    class _FakeOrchestrator:
+        def __init__(self) -> None:
+            self._runners: dict[str, Any] = {pid: _FakeRunner()}
+
+    class _ActiveCommander(_FakeCommander):
+        def __init__(self) -> None:
+            self._orchestrator = _FakeOrchestrator()
+
+    cmdr = _ActiveCommander()
+    router = build_control_router(
+        token_auth=token_auth,
+        commander=cast(Commander, cmdr),
+        session_factory=db_session_factory,
+        allowed_project_roots=[tmp_path],
+    )
+    client = _make_client(token_auth, [router])
+
+    resp = client.delete(f"/api/projects/{pid}", headers=AUTH_HEADER)
+    assert resp.status_code == 200
+    assert resp.json() == {"deleted": True, "project_id": pid}
+    assert stopped_pids == [pid]
+    assert pid not in cmdr._orchestrator._runners
+
+    listed = client.get("/api/projects", headers=AUTH_HEADER)
+    assert listed.status_code == 200
+    assert listed.json() == []
+
+    with session_scope(db_session_factory) as session:
+        assert session.get(models_core.Project, pid) is None
+        assert session.query(models_core.Module).filter_by(project_id=pid).count() == 0
+        assert session.query(models_core.ChatSession).filter_by(project_id=pid).count() == 0
+        assert session.query(models_core.ChatMessage).filter_by(project_id=pid).count() == 0
+
+    assert repo.is_dir()
+    assert user_file.read_text(encoding="utf-8") == "print('keep me')\n"
+
+    missing = client.delete(f"/api/projects/{pid}", headers=AUTH_HEADER)
+    assert missing.status_code == 404
+
+
+def test_approve_analysis_returns_immediately_without_blocking(
+    token_auth: TokenAuth,
+    db_session_factory: sessionmaker[Session],
+    workspace_roots: WorkspaceRoots,
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    import threading
+    import time
+
+    repo = tmp_path / "slow-map"
+    repo.mkdir(parents=True)
+    (repo / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    _make_git_repo(repo)
+    pid = _insert_project(
+        db_session_factory,
+        repo=repo,
+        onboarding={"status": "pending_approval", "is_existing_codebase": True},
     )
 
-    response = client.post(
-        f"/api/projects/{pid}/analysis/approve", headers=AUTH_HEADER, json={}
-    )
-    assert response.status_code == 200
+    started = threading.Event()
+    release = threading.Event()
 
-    status_response = client.get(f"/api/projects/{pid}/analysis", headers=AUTH_HEADER)
-    body = status_response.json()
-    assert body["status"] == "failed"
-    assert body["error_code"] == "OS_ERROR"
+    class _SlowMapManager(FakeMapManager):
+        async def build_trusted(
+            self,
+            project_id: str,
+            checkout: Path,
+            commit: str,
+            *,
+            incremental: bool = True,
+        ) -> MapResult:
+            started.set()
+            await asyncio.to_thread(release.wait, 5.0)
+            return await super().build_trusted(
+                project_id, checkout, commit, incremental=incremental
+            )
+
+    with _workspace_client(
+        token_auth, db_session_factory, workspace_roots, _SlowMapManager(), tmp_path
+    ) as client:
+        t0 = time.monotonic()
+        approve = client.post(
+            f"/api/projects/{pid}/analysis/approve",
+            headers=AUTH_HEADER,
+            json={"init_git": False, "initial_commit": False},
+        )
+        elapsed = time.monotonic() - t0
+        try:
+            assert approve.status_code == 200
+            assert approve.json() == {"status": "analyzing"}
+            assert elapsed < 0.8
+            assert started.wait(timeout=1.5)
+        finally:
+            release.set()
+
+        body = _wait_for_analysis_done(client, pid)
+        assert body["status"] == "ready"
+
+
+def test_monorepo_analysis_skips_caches_renders_hierarchical_tree_and_detects_frameworks(
+    tmp_path: Path,
+) -> None:
+    import app.api.workspace as api_workspace
+
+    repo = tmp_path / "monorepo"
+    (repo / "backend" / "app").mkdir(parents=True)
+    (repo / "backend" / "tests").mkdir(parents=True)
+    (repo / "backend" / "pyproject.toml").write_text("[project]\nname = 'b'\n", encoding="utf-8")
+    (repo / "backend" / "app" / "main.py").write_text("app = object()\n", encoding="utf-8")
+    (repo / "backend" / "app" / "launcher.py").write_text(
+        "def main() -> int:\n    return 0\n",
+        encoding="utf-8",
+    )
+
+    (repo / "frontend" / "src").mkdir(parents=True)
+    (repo / "frontend" / "package.json").write_text(
+        '{"devDependencies": {"vitest": "^5.0.0", "@playwright/test": "^1.0.0"}}\n',
+        encoding="utf-8",
+    )
+    (repo / "frontend" / "src" / "App.tsx").write_text(
+        "export function App() { return null; }\n",
+        encoding="utf-8",
+    )
+
+    (repo / "src-tauri" / "src").mkdir(parents=True)
+    (repo / "src-tauri" / "Cargo.toml").write_text("[package]\nname = 'app'\n", encoding="utf-8")
+    (repo / "src-tauri" / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+
+    # Virtualenvs and caches that must be completely skipped from inspection & tree
+    for ignored in (
+        ".venv-spikes",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".hypothesis",
+        ".gladron_brain",
+        "dev-venv",
+    ):
+        d = repo / ignored / "sub"
+        d.mkdir(parents=True)
+        (d / "noise.py").write_text("x = 1\n", encoding="utf-8")
+
+    inspection = inspect_folder(repo)
+    assert inspection.truncated is False
+    assert inspection.file_count == 7
+
+    tree = api_workspace._render_tree(repo)
+    lines = tree.splitlines()
+    assert lines.index("backend/") < lines.index("  app/") < lines.index("frontend/")
+    assert lines.index("frontend/") < lines.index("  src/") < lines.index("src-tauri/")
+    for ignored in (
+        ".venv-spikes/",
+        ".mypy_cache/",
+        ".pytest_cache/",
+        ".ruff_cache/",
+        ".hypothesis/",
+        ".gladron_brain/",
+        "dev-venv/",
+    ):
+        assert ignored not in lines
+
+    frameworks = api_workspace._detect_test_frameworks(repo)
+    assert {"pytest", "vitest", "playwright", "cargo test"}.issubset(set(frameworks))
+
+    entries = api_workspace._find_entry_points(repo)
+    for expected in (
+        "backend/app/main.py",
+        "backend/app/launcher.py",
+        "frontend/src/App.tsx",
+        "src-tauri/src/main.rs",
+    ):
+        assert expected in entries
+
+
+def test_preflight_creates_graphifyignore_and_populates_brain_rules(
+    token_auth: TokenAuth,
+    db_session_factory: sessionmaker[Session],
+    workspace_roots: WorkspaceRoots,
+    tmp_path: Path,
+) -> None:
+    """Analysis creates .graphifyignore, populates Brain Rules/CONVENTIONS when empty, and lists modules."""
+    repo = tmp_path / "preflight-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "AGENTS.md").write_text(
+        "# AGENTS\n- Always run pytest and mypy --strict before commit.\n",
+        encoding="utf-8",
+    )
+    (repo / "pyproject.toml").write_text(
+        "[project]\nname = 'preflight'\n[tool.mypy]\nstrict = true\n[tool.ruff]\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "main.py").write_text("def run() -> None:\n    return None\n", encoding="utf-8")
+    _make_git_repo(repo)
+    pid = _insert_project(
+        db_session_factory,
+        repo=repo,
+        onboarding={"status": "pending_approval", "is_existing_codebase": True},
+    )
+    brain = BrainStore(tmp_path / "brain_data")
+
+    def _brain_for(_pid: str) -> BrainStore:
+        return brain
+
+    router = build_workspace_router(
+        token_auth=token_auth,
+        roots=workspace_roots,
+        session_factory=db_session_factory,
+        map_manager=FakeMapManager(),
+        brain_for=_brain_for,
+    )
+    with _make_client(token_auth, [router]) as client:
+        approve = client.post(
+            f"/api/projects/{pid}/analysis/approve",
+            headers=AUTH_HEADER,
+            json={"init_git": False, "initial_commit": False},
+        )
+        assert approve.status_code == 200
+        body = _wait_for_analysis_done(client, pid)
+
+    assert body["status"] == "ready"
+    assert (repo / ".graphifyignore").is_file()
+    ignore_text = (repo / ".graphifyignore").read_text(encoding="utf-8")
+    assert ".venv*" in ignore_text
+    assert "target/" in ignore_text
+
+    rules_text = brain.read_text("Rules.md")
+    assert "AGENTS.md" in rules_text
+    assert "mypy --strict" in rules_text
+    conventions_text = brain.read_text("CONVENTIONS.md")
+    assert "# Conventions" in conventions_text
+    assert "## Key architectural modules" in (body["summary_markdown"] or "")
+
+
+def test_startup_auto_refreshes_degraded_or_truncated_ready_project(
+    token_auth: TokenAuth,
+    db_session_factory: sessionmaker[Session],
+    workspace_roots: WorkspaceRoots,
+    tmp_path: Path,
+) -> None:
+    """Backend startup upgrades ready projects whose PROJECT_ANALYSIS.md was degraded/truncated."""
+    repo = tmp_path / "stale-repo"
+    repo.mkdir(parents=True)
+    (repo / "main.py").write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+    (repo / ".gladron_brain").mkdir(parents=True)
+    (repo / ".gladron_brain" / ANALYSIS_FILE).write_text(
+        "# Project Analysis\n\n- truncated: yes\n\n## Code map\n\n- status: degraded\n",
+        encoding="utf-8",
+    )
+    _make_git_repo(repo)
+    pid = _insert_project(
+        db_session_factory,
+        repo=repo,
+        onboarding={"status": "ready", "is_existing_codebase": True},
+    )
+    with _workspace_client(
+        token_auth, db_session_factory, workspace_roots, FakeMapManager(), tmp_path
+    ) as client:
+        body = _wait_for_analysis_done(client, pid)
+
+    refreshed = body["summary_markdown"] or ""
+    assert "- truncated: no" in refreshed
+    assert "- status: ok" in refreshed
+
+
+def test_extract_rule_bullets_skips_incomplete_toml_and_trims_cleanly() -> None:
+    """_extract_rule_bullets skips multi-line TOML headers and trims on word boundaries."""
+    from app.api.workspace import _extract_rule_bullets
+
+    sample = (
+        "# Rules\n"
+        "- **F2 ANTI-STUB = INSTANT FAILURE:** `TODO`, `FIXME`, `XXX`, `HACK`, "
+        "`pass`/`...` as a function body, `raise NotImplementedError`, "
+        "docstring-only functions, silent `except: pass`, commented-out code.\n"
+        'name = "composition_root"\n'
+        "paths = [\n"
+        '  "backend/app/bootstrap.py",\n'
+        '  inner_key = "ignored_inside_array",\n'
+        "]\n"
+        "nested = {\n"
+        '  key = "ignored_inside_table",\n'
+        "}\n"
+        "binary_only_python = true\n"
+    )
+    bullets = _extract_rule_bullets(sample, limit=10)
+    assert any(b.startswith("**F2 ANTI-STUB") for b in bullets)
+    f2_bullet = next(b for b in bullets if b.startswith("**F2 ANTI-STUB"))
+    assert len(f2_bullet) <= 140
+    assert f2_bullet.endswith("...")
+    assert not f2_bullet.endswith("docstring-...")
+    assert 'name = "composition_root"' in bullets
+    assert "binary_only_python = true" in bullets
+    assert all("paths = [" not in b for b in bullets)
+    assert all("nested = {" not in b for b in bullets)
+    assert all("ignored_inside_" not in b for b in bullets)

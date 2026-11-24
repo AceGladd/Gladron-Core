@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "overrides": {
-    "dompurify": "3.4.17",
+    "dompurify": "$dompurify",
     "eslint-plugin-jsx-a11y": {
       "eslint": "$eslint"
     },
@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@monaco-editor/react": "4.7.0",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.0",
     "lucide-react": "1.57.0",
     "monaco-editor": "0.57.0",
     "react": "19.3.1",

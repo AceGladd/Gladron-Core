@@ -37,10 +37,20 @@ from app.llm.execution_mode import (
 )
 from app.llm.factory import PROVIDER_BRANDS, VAULT_KEY_NAMES
 from app.llm.model_sync import (
+    TIER_KEYS,
+    ModelTiersProfile,
+    PartialModelTiers,
+    ProjectModelTiersResponse,
+    TierModelSlot,
     UnifiedModelProfile,
+    apply_project_model_tiers,
     apply_unified_selection,
+    load_global_model_tiers,
     provider_for_tool_id,
+    resolve_project_model_tiers,
     resolve_unified_profile,
+    save_global_model_tiers,
+    tool_id_for_provider,
 )
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route
@@ -106,12 +116,14 @@ class BudgetUpdateRequest(FrozenModel):
 
 
 class PutUnifiedProfileRequest(FrozenModel):
-    """Single-choice CLI tool + primary model profile selection payload."""
+    """Single-choice CLI tool + primary + optional small/fast model profile selection payload."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     tool_id: str | None = None
     provider: str = ""
     model: str = Field(min_length=1, max_length=200)
+    small_task_provider: str | None = None
+    small_task_model: str | None = Field(default=None, max_length=200)
     execution_mode: ExecutionMode | None = None
     preserve_custom_overrides: bool = False
 
@@ -143,6 +155,14 @@ class PutProjectExecutionModeRequest(FrozenModel):
     mode: ExecutionMode | None = None
     use_global: bool = False
     cli_provider: str | None = None
+
+
+class PutProjectModelTiersRequest(FrozenModel):
+    """Payload to configure project 4-tier global inheritance and optional per-tier overrides."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    use_global_models: bool = True
+    tiers: PartialModelTiers | None = None
 
 
 def _is_key_set_for_brand(
@@ -177,6 +197,7 @@ def _is_key_set_for_brand(
 
 
 _CLI_MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+CORE_LLM_PROVIDER_IDS: frozenset[str] = frozenset({"antigravity_cli", "gemini"})
 
 
 def _normalize_route_provider(provider: str) -> str:
@@ -184,6 +205,8 @@ def _normalize_route_provider(provider: str) -> str:
     cleaned = provider.strip()
     if cleaned == "antigravity":
         return "antigravity_cli"
+    if cleaned == "codex":
+        return "codex_cli"
     return cleaned
 
 
@@ -218,6 +241,7 @@ def build_llm_router(
     worker_registry: Any | None = None,
     custom_clis_dir: Path | None = None,
     brain_for: Callable[[str], BrainStore] | None = None,
+    data_root: Path | None = None,
 ) -> APIRouter:
     """Build and configure the FastAPI router for LLM management endpoints."""
     api_router = APIRouter(
@@ -226,7 +250,48 @@ def build_llm_router(
     )
 
     fallback_global_mode: list[ExecutionMode] = [DEFAULT_EXECUTION_MODE]
+    in_memory_global_tiers: list[ModelTiersProfile | None] = [None]
     bg_refresh_task: asyncio.Task[dict[str, str]] | None = None
+
+    def _validate_tier_slot(tier_name: str, slot: TierModelSlot) -> TierModelSlot:
+        norm_provider = _normalize_route_provider(slot.provider)
+        model_clean = slot.model.strip()
+        if norm_provider not in providers:
+            raise ValidationFailure(
+                f"Unknown provider for {tier_name}: {slot.provider!r}",
+                details={"tier": tier_name, "provider": slot.provider},
+            )
+        if not model_clean:
+            raise ValidationFailure(
+                f"Model must not be empty for {tier_name}",
+                details={"tier": tier_name},
+            )
+        if not _is_valid_cli_route_model(norm_provider, model_clean):
+            m = registry.get(norm_provider, model_clean)
+            if m is None:
+                raise ValidationFailure(
+                    f"Model {model_clean!r} not in registry for provider {norm_provider!r}",
+                    details={"tier": tier_name, "provider": norm_provider, "model": model_clean},
+                )
+        eff_tool = (
+            slot.tool_id.strip()
+            if slot.tool_id is not None and slot.tool_id.strip()
+            else tool_id_for_provider(norm_provider)
+        )
+        return TierModelSlot(provider=norm_provider, model=model_clean, tool_id=eff_tool)
+
+    def _load_global_tiers() -> ModelTiersProfile:
+        if data_root is not None:
+            return load_global_model_tiers(data_root, registry.list())
+        if in_memory_global_tiers[0] is not None:
+            return in_memory_global_tiers[0]
+        return load_global_model_tiers(None, registry.list())
+
+    def _save_global_tiers(profile: ModelTiersProfile) -> ModelTiersProfile:
+        if data_root is not None:
+            return save_global_model_tiers(data_root, profile)
+        in_memory_global_tiers[0] = profile
+        return profile
 
     def _current_global_mode() -> ExecutionMode:
         if settings_store is not None:
@@ -355,7 +420,21 @@ def build_llm_router(
         return items
 
     def _any_keyed_brand_stale() -> bool:
+        if settings_store is not None:
+            current_settings = settings_store()
+            show_extra = bool(getattr(current_settings, "show_extra_providers", False))
+            raw_enabled = getattr(current_settings, "enabled_providers", None)
+            enabled_set: frozenset[str] = (
+                frozenset(str(p).strip() for p in raw_enabled if str(p).strip())
+                if isinstance(raw_enabled, (list, tuple, set, frozenset))
+                else CORE_LLM_PROVIDER_IDS
+            )
+        else:
+            show_extra = True
+            enabled_set = CORE_LLM_PROVIDER_IDS
         for brand in PROVIDER_BRANDS:
+            if not show_extra and brand.id not in enabled_set:
+                continue
             if brand.keyless or brand.id not in providers:
                 continue
             age = registry.age_s(brand.id)
@@ -462,7 +541,8 @@ def build_llm_router(
         req = CompletionRequest(
             model=body.model,
             messages=[LLMMessage(role="user", content="Reply with OK")],
-            max_tokens=5,
+            max_tokens=64,
+            timeout_s=15.0,
         )
         try:
             await provider_client.complete(req)
@@ -1000,6 +1080,8 @@ def build_llm_router(
                 catalog_models=catalog,
                 preserve_custom_overrides=body.preserve_custom_overrides,
                 execution_mode=body.execution_mode,
+                small_task_provider=body.small_task_provider,
+                small_task_model=body.small_task_model,
             )
             proj.settings_json = updated
         global_mode = normalize_execution_mode(
@@ -1013,6 +1095,117 @@ def build_llm_router(
             vault=vault,
             providers=providers,
             catalog_models=catalog,
+        )
+
+    @api_router.get("/api/llm/tiers/global", response_model=ModelTiersProfile)
+    async def get_global_model_tiers() -> ModelTiersProfile:
+        """Return the canonical Global 4-Tier Model Profile (T1 Architect -> T4 Fast)."""
+        return _load_global_tiers()
+
+    @api_router.put("/api/llm/tiers/global", response_model=ModelTiersProfile)
+    async def put_global_model_tiers(body: ModelTiersProfile) -> ModelTiersProfile:
+        """Validate and persist the Global 4-Tier Model Profile to global_model_tiers.json."""
+        validated = ModelTiersProfile(
+            tier1_architect=_validate_tier_slot("tier1_architect", body.tier1_architect),
+            tier2_coder=_validate_tier_slot("tier2_coder", body.tier2_coder),
+            tier3_reviewer=_validate_tier_slot("tier3_reviewer", body.tier3_reviewer),
+            tier4_fast=_validate_tier_slot("tier4_fast", body.tier4_fast),
+        )
+        saved = _save_global_tiers(validated)
+        with session_scope(session_factory) as session:
+            projects = session.query(Project).all()
+            for proj in projects:
+                s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+                if s_json.get("use_global_models") is False:
+                    continue
+                proj.settings_json = apply_project_model_tiers(
+                    s_json,
+                    use_global_models=True,
+                    overrides=PartialModelTiers(),
+                    global_profile=saved,
+                )
+        return saved
+
+    @api_router.get(
+        "/api/projects/{project_id}/llm/tiers",
+        response_model=ProjectModelTiersResponse,
+    )
+    async def get_project_model_tiers(project_id: str) -> ProjectModelTiersResponse:
+        """Return project 4-tier settings with resolved Global inheritance and overrides."""
+        valid_id = validate_project_id(project_id)
+        with session_factory() as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+        global_prof = _load_global_tiers()
+        use_global, overrides, effective, inherited = resolve_project_model_tiers(
+            s_json,
+            global_profile=global_prof,
+        )
+        return ProjectModelTiersResponse(
+            project_id=valid_id,
+            use_global_models=use_global,
+            overrides=overrides,
+            effective=effective,
+            global_profile=global_prof,
+            inherited_tiers=inherited,
+        )
+
+    @api_router.put(
+        "/api/projects/{project_id}/llm/tiers",
+        response_model=ProjectModelTiersResponse,
+    )
+    async def put_project_model_tiers(
+        project_id: str,
+        body: PutProjectModelTiersRequest,
+    ) -> ProjectModelTiersResponse:
+        """Persist per-project use_global_models flag and optional partial 4-tier overrides."""
+        valid_id = validate_project_id(project_id)
+        validated_overrides = PartialModelTiers()
+        if body.tiers is not None:
+            slots: dict[str, TierModelSlot | None] = {}
+            for tk in TIER_KEYS:
+                raw_slot = body.tiers.slot_for(tk)
+                slots[tk] = _validate_tier_slot(tk, raw_slot) if raw_slot is not None else None
+            validated_overrides = PartialModelTiers(
+                tier1_architect=slots["tier1_architect"],
+                tier2_coder=slots["tier2_coder"],
+                tier3_reviewer=slots["tier3_reviewer"],
+                tier4_fast=slots["tier4_fast"],
+            )
+
+        global_prof = _load_global_tiers()
+        with session_scope(session_factory) as session:
+            proj = session.get(Project, valid_id)
+            if proj is None:
+                raise NotFoundError(
+                    f"Project {valid_id!r} not found",
+                    details={"project_id": valid_id},
+                )
+            s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
+            updated = apply_project_model_tiers(
+                s_json,
+                use_global_models=body.use_global_models,
+                overrides=validated_overrides,
+                global_profile=global_prof,
+            )
+            proj.settings_json = updated
+
+        use_global, overrides, effective, inherited = resolve_project_model_tiers(
+            updated,
+            global_profile=global_prof,
+        )
+        return ProjectModelTiersResponse(
+            project_id=valid_id,
+            use_global_models=use_global,
+            overrides=overrides,
+            effective=effective,
+            global_profile=global_prof,
+            inherited_tiers=inherited,
         )
 
     @api_router.get(

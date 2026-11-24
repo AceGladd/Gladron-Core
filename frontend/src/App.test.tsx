@@ -82,6 +82,9 @@ function resetStores(): void {
     hooksStatus: null,
     doctorResults: null,
     uiMode: "pro",
+    showExtraProviders: true,
+    securityGatesEnabled: true,
+    advancedWorkspaceEnabled: true,
     executionMode: null,
     projectExecutionModes: {},
     customClis: [],
@@ -431,11 +434,9 @@ describe("App project-first assembly", () => {
     expect(screen.queryByTestId("layout-sidebar")).not.toBeInTheDocument();
     expect(screen.getByTestId("error-ledger-item-err-1")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("self-update-deep-scan-btn"));
-    await waitFor(() => {
-      expect(screen.getByTestId("deep-scan-panel")).toBeInTheDocument();
-    });
-    // V8-P7: Deep Scan runs 0-token 5-Tier verification first and NEVER auto-dispatches to AI chat!
+    expect(screen.getByTestId("deep-scan-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("deep-scan-start-btn")).toBeInTheDocument();
+    // Detect & log only: Deep Scan NEVER auto-dispatches to AI chat!
     expect(sendSpy).not.toHaveBeenCalled();
   });
 
@@ -647,16 +648,11 @@ describe("App project-first assembly", () => {
     await screen.findByText("Chat Screen");
 
     fireEvent.click(await screen.findByTestId("sidebar-self-update-btn"));
-    const fixAllBtn = await screen.findByTestId("self-update-fix-all-btn");
-    fireEvent.click(fixAllBtn);
-
-    await waitFor(() => {
-      expect(sendSpy).toHaveBeenCalledTimes(1);
-    });
-    const dispatchedPrompt = String(sendSpy.mock.calls[0]?.[2] ?? "");
-    expect(dispatchedPrompt).toContain("13 unresolved runtime error(s)");
-    expect(dispatchedPrompt).toContain("(x8)");
-    expect(dispatchedPrompt).toContain("Newest distinct failure at index 12");
+    expect(await screen.findByTestId("self-update-workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("deep-scan-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("self-update-fix-all-btn")).not.toBeInTheDocument();
+    expect(screen.getByText(/Newest distinct failure at index 12/i)).toBeInTheDocument();
+    expect(sendSpy).not.toHaveBeenCalled();
   });
 
   it("waits for loadTree before checking Rules.md when opening the brain drawer on an unloaded project", async () => {
@@ -836,33 +832,45 @@ describe("App project-first assembly", () => {
 
     fireEvent.click(await screen.findByTestId("sidebar-self-update-btn"));
     expect(await screen.findByTestId("self-update-workspace")).toBeInTheDocument();
-
-    const fixAllBtn = await screen.findByTestId("self-update-fix-all-btn");
-    await waitFor(() => {
-      expect(fixAllBtn).not.toBeDisabled();
-    });
-
-    fireEvent.click(fixAllBtn);
-
-    await waitFor(() => {
-      expect(sendSpy).toHaveBeenCalledWith(
-        "self-core",
-        "self-chat-fix-1",
-        expect.stringContaining("Implement code fixes for every listed error"),
-        "agent",
-      );
-    });
-    const dispatchedPrompt = sendSpy.mock.calls[0]?.[2] ?? "";
-    expect(dispatchedPrompt).toContain("run affected verification tests");
-    expect(dispatchedPrompt).toContain("clear resolved ledger entries");
-    expect(dispatchedPrompt).toContain("Timeout scanning packages");
+    expect(screen.getByText(/Timeout scanning packages/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("self-update-fix-all-btn")).not.toBeInTheDocument();
     expect(errorEventsSpy).toHaveBeenCalled();
 
+    fireEvent.click(screen.getByRole("button", { name: "Clear All" }));
     await waitFor(() => {
       expect(clearSpy).toHaveBeenCalled();
     });
-    await waitFor(() => {
-      expect(screen.getByTestId("self-update-fix-all-btn")).toBeDisabled();
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Default expert Chat mode", () => {
+  it("opens Chat by default with Prompt Studio & Gladron Core Update in sidebar, full header tools, and hides Zero-to-Done Builder", async () => {
+    useSettingsStore.setState({
+      showExtraProviders: false,
+      securityGatesEnabled: false,
+      advancedWorkspaceEnabled: false,
     });
+    useProjectsStore.setState({
+      projects: [PROJECT],
+      activeProjectId: PROJECT.id,
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("header-drawer-triggers")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("prompt-studio-workspace")).toBeNull();
+    expect(screen.getByTestId("nav-chat-workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("nav-prompt-studio")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-self-update-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("nav-automations-brain")).toBeNull();
+    expect(screen.getByTestId("reanalyze-project-button")).toBeInTheDocument();
+    expect(screen.getByTestId("header-deep-scan-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("drawer-trigger-codemap")).toBeInTheDocument();
+    expect(screen.queryByTestId("header-fast-mode-badge")).toBeNull();
+    expect(screen.queryByTestId("stage-progress-bar")).toBeNull();
   });
 });

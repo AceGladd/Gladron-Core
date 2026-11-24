@@ -253,7 +253,6 @@ def test_baseline_store_approve_requires_user_actor_and_promotes(tmp_path: Path)
     promoted = store.approve(mod_order, actor=actor)
     assert promoted == ["ui-baselines/mod-1/1280x800.png"]
 
-    # Now baseline exists and can be loaded
     assert store.has_baseline(mod_order, vp)
     loaded = store.load(mod_order, vp)
     assert loaded is not None

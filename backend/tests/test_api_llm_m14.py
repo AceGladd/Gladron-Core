@@ -451,7 +451,8 @@ def test_brands_and_catalog_endpoints_show_key_set_without_leaking_values(
     assert cat_res.status_code == 200
     assert SECRET_CANARY not in cat_res.text
     cat = cat_res.json()
-    assert len(cat["brands"]) == 10
+    assert len(cat["brands"]) == 11
+    assert "antigravity_cli" in {b["id"] for b in cat["brands"]}
     assert len(cat["models"]) >= 30
 
     # Also check POST /api/llm/models/refresh includes catalog_status
@@ -689,7 +690,7 @@ def test_project_safety_modes_get_put_round_trip_and_fallback(tmp_path: Path) ->
     default_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
     assert default_res.status_code == 200
     assert default_res.json() == {
-        "mutation_mode": "warn",
+        "mutation_mode": "off",
         "red_team": "advisory",
         "visual_gate": "auto",
         "strict_mode": True,
@@ -744,3 +745,127 @@ def test_project_safety_modes_get_put_round_trip_and_fallback(tmp_path: Path) ->
             json={"mutation_mode": "invalid_mode"},
         )
     ).status_code == 422
+
+
+def test_patch_project_settings_permissions_and_stage_models(tmp_path: Path) -> None:
+    """PATCH /api/projects/{pid} persists permissions, auto_pilot, preferences, and 4-stage routing."""
+    engine = make_engine(tmp_path / "patch_proj.db")
+    Base.metadata.create_all(engine)
+    session_factory = make_session_factory(engine)
+    with session_factory() as session:
+        session.add(
+            Project(
+                id=PROJ_A,
+                name="Routing Project",
+                target_repo_path=str(tmp_path / "repo_routing"),
+                settings_json={},
+            )
+        )
+        session.commit()
+
+    auth = TokenAuth(token="p" * 48)
+    headers = {"Authorization": f"Bearer {auth.token}"}
+    control_router = build_control_router(
+        token_auth=auth,
+        commander=MagicMock(),
+        session_factory=session_factory,
+        allowed_project_roots=[tmp_path],
+    )
+    app = create_app(settings=Settings(), token_auth=auth, routers=[control_router])
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+
+    # 1. Requires authentication
+    assert client.patch(f"/api/projects/{PROJ_A}", json={"auto_pilot": True}).status_code == 401
+
+    # 2. Updates permissions, execution_policy -> auto_pilot, preferences, stage_models, and safety
+    patch_body = {
+        "execution_policy": "turbo",
+        "model_preference": "cli:antigravity:claude-sonnet-5-5-high",
+        "reviewer_preference": "cli:claude_code:claude-opus-4-1",
+        "stage_models": {
+            "planning": "cli:antigravity:gemini-3.8-pro-high",
+            "coder": "cli:antigravity:claude-sonnet-5-5-high",
+            "tester": "api:openai:gpt-5-mini",
+            "reviewer": "cli:claude_code:claude-opus-4-1",
+        },
+        "permissions": {
+            "workspace_scope": "repo_and_docs",
+            "allow_external_dirs": True,
+            "terminal_sandbox": "read_only",
+            "network_access": True,
+            "enforce_git_hooks": False,
+        },
+        "safety": {
+            "mutation_mode": "block",
+            "red_team": "block_high",
+            "visual_gate": "on",
+            "strict_mode": False,
+        },
+    }
+    res = client.patch(f"/api/projects/{PROJ_A}", headers=headers, json=patch_body)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["auto_pilot"] is True
+    assert data["execution_policy"] == "turbo"
+    assert data["model_preference"] == "cli:antigravity:claude-sonnet-5-5-high"
+    assert data["reviewer_preference"] == "cli:claude_code:claude-opus-4-1"
+    assert data["stage_models"] == patch_body["stage_models"]
+    assert data["permissions"] == patch_body["permissions"]
+
+    # 3. Persisted in GET /api/projects and GET /api/projects/{id}/safety
+    listed = client.get("/api/projects", headers=headers)
+    assert listed.status_code == 200
+    item = next(p for p in listed.json() if p["id"] == PROJ_A)
+    assert item["auto_pilot"] is True
+    assert item["execution_policy"] == "turbo"
+    assert item["stage_models"] == patch_body["stage_models"]
+    assert item["permissions"] == patch_body["permissions"]
+
+    safety_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
+    assert safety_res.status_code == 200
+    assert safety_res.json() == patch_body["safety"]
+
+    # 4. Rejects unknown stage keys (400/422) and missing project (404)
+    bad_stage = client.patch(
+        f"/api/projects/{PROJ_A}",
+        headers=headers,
+        json={"stage_models": {"unknown_stage": "api:openai:gpt-5"}},
+    )
+    assert bad_stage.status_code in (400, 422)
+    assert (
+        client.patch(f"/api/projects/{'d' * 32}", headers=headers, json={"auto_pilot": False})
+    ).status_code == 404
+
+
+def test_put_routes_normalizes_antigravity_and_accepts_dynamic_cli_models(
+    tmp_path: Path,
+) -> None:
+    """PUT /api/projects/{pid}/llm/routes normalizes antigravity -> antigravity_cli and accepts CLI slugs."""
+    client, headers, _, _, session_factory = _setup_env(tmp_path)
+
+    res = client.put(
+        f"/api/projects/{PROJ_A}/llm/routes",
+        headers=headers,
+        json={
+            "routes": {
+                "chat": {
+                    "provider": "antigravity",
+                    "model": "gemini-4-hydrogen-xhigh",
+                },
+                "default": {
+                    "provider": "antigravity_cli",
+                    "model": "claude-opus-5-5-high",
+                },
+            }
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()["routes"]
+    assert body["chat"]["provider"] == "antigravity_cli"
+    assert body["chat"]["model"] == "gemini-4-hydrogen-xhigh"
+    assert body["default"]["provider"] == "antigravity_cli"
+    assert body["default"]["model"] == "claude-opus-5-5-high"
+
+    loaded = load_routes_from_db(session_factory, PROJ_A)
+    assert loaded["chat"] == Route(provider="antigravity_cli", model="gemini-4-hydrogen-xhigh")
+    assert loaded["inception"] == Route(provider="antigravity_cli", model="claude-opus-5-5-high")

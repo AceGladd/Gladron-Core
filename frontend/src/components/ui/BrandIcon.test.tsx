@@ -108,6 +108,12 @@ const REQUIRED_SLUG_EXPECTATIONS: ReadonlyArray<{
     expectedRgb: "rgb(225, 29, 72)",
   },
   {
+    slug: "antigravity_cli",
+    expectedTestId: "brand-icon-antigravity_cli",
+    expectedIcon: "/assets/zed/icons/zed_agent.svg",
+    expectedRgb: "rgb(225, 29, 72)",
+  },
+  {
     slug: "aider",
     expectedTestId: "brand-icon-aider",
     expectedIcon: "/assets/zed/icons/zed_agent.svg",

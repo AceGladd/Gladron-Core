@@ -52,6 +52,24 @@ function sanitizeErrorText(raw: string): string {
   return cleaned.length > 0 ? cleaned : "Unknown UI error";
 }
 
+function sanitizeStack(rawStack: unknown): string | undefined {
+  if (typeof rawStack !== "string" || rawStack.trim().length === 0) {
+    return undefined;
+  }
+  const redacted = rawStack
+    .replace(/#[^\s'"`)]*/g, "")
+    .replace(
+      /([?&][a-z0-9_]*(?:token|key|secret|auth|password)[a-z0-9_]*=)[^\s&'"`)]*/gi,
+      "$1[redacted]",
+    )
+    .split(/\r?\n/)
+    .slice(0, 8)
+    .join("\n")
+    .trim()
+    .slice(0, 600);
+  return redacted.length > 0 ? redacted : undefined;
+}
+
 function notifyListeners(): void {
   cachedSnapshot = [...eventBuffer];
   for (const listener of listeners) {
@@ -87,6 +105,16 @@ export function logUiEvent(event: UiFlightEventInput): void {
   eventBuffer.push(entry);
   notifyListeners();
 
+  if (level === "ERROR" && event.category !== "error.ledger") {
+    for (const errListener of uiErrorListeners) {
+      try {
+        errListener();
+      } catch {
+        // Ignore subscriber error
+      }
+    }
+  }
+
   if (hasToken()) {
     void request("POST", "/api/logs/ui", {
       body: {
@@ -97,7 +125,30 @@ export function logUiEvent(event: UiFlightEventInput): void {
         detail,
       },
     }).catch(() => undefined);
+
+    if (level === "ERROR" && entry.category === "ui.error") {
+      void request("POST", "/api/logs/error-event", {
+        body: {
+          source: "ui",
+          level: "ERROR",
+          category: entry.category,
+          component: entry.component,
+          message: entry.message,
+          error_code: "UI_RUNTIME_ERROR",
+          detail,
+        },
+      }).catch(() => undefined);
+    }
   }
+}
+
+const uiErrorListeners = new Set<() => void>();
+
+export function subscribeUiErrorEvents(listener: () => void): () => void {
+  uiErrorListeners.add(listener);
+  return () => {
+    uiErrorListeners.delete(listener);
+  };
 }
 
 export function getRecentUiEvents(): readonly UiFlightEvent[] {
@@ -159,11 +210,13 @@ export function installGlobalUiFlightListeners(): () => void {
   };
 
   const onWindowError = (event: ErrorEvent): void => {
+    const errObj: unknown = event.error;
     const rawMessage =
-      event.error instanceof Error
-        ? event.error.message || event.error.name
+      errObj instanceof Error
+        ? errObj.message || errObj.name
         : event.message || "Unhandled window error";
     const safeMessage = sanitizeErrorText(rawMessage);
+    const stack = sanitizeStack(errObj instanceof Error ? errObj.stack : undefined);
 
     logUiEvent({
       category: "ui.error",
@@ -172,6 +225,10 @@ export function installGlobalUiFlightListeners(): () => void {
       message: safeMessage,
       detail: {
         kind: "error",
+        ...(stack ? { stack } : {}),
+        ...(event.filename ? { filename: sanitizeErrorText(event.filename) } : {}),
+        ...(typeof event.lineno === "number" && event.lineno > 0 ? { lineno: event.lineno } : {}),
+        ...(typeof event.colno === "number" && event.colno > 0 ? { colno: event.colno } : {}),
       },
     });
   };
@@ -179,10 +236,19 @@ export function installGlobalUiFlightListeners(): () => void {
   const onUnhandledRejection = (event: PromiseRejectionEvent): void => {
     const reason: unknown = event.reason;
     let rawMessage = "Unhandled promise rejection";
+    let stack: string | undefined;
     if (reason instanceof Error) {
       rawMessage = reason.message || reason.name;
+      stack = sanitizeStack(reason.stack);
     } else if (typeof reason === "string") {
       rawMessage = reason;
+    } else if (
+      reason !== null &&
+      typeof reason === "object" &&
+      "message" in reason &&
+      typeof (reason as { message?: unknown }).message === "string"
+    ) {
+      rawMessage = (reason as { message: string }).message;
     }
     const safeMessage = sanitizeErrorText(rawMessage);
 
@@ -193,6 +259,7 @@ export function installGlobalUiFlightListeners(): () => void {
       message: safeMessage,
       detail: {
         kind: "unhandledrejection",
+        ...(stack ? { stack } : {}),
       },
     });
   };

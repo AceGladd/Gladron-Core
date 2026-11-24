@@ -65,21 +65,22 @@
 }
 
 @theme {
-  --color-background: #050507;
-  --color-card: #0a0a0f;
-  --color-raised: #12121a;
-  --color-border: #261922;
+  --color-background: #070709;
+  --color-card: #0d0d12;
+  --color-raised: #121218;
+  --color-border: rgba(255, 255, 255, 0.07);
   --color-foreground: #f4f4f6;
   --color-muted: #9ca3af;
-  --color-muted-bg: #17121a;
+  --color-muted-bg: #14141b;
   --color-primary: #e11d48;
+  --color-primary-bright: #ff1f4b;
   --color-primary-fg: #ffffff;
   --color-success: #22c55e;
   --color-warning: #f59e0b;
   --color-danger: #f43f5e;
   --color-info: #fb7185;
-  --color-activity: #030305;
-  --color-statusbar: #19080e;
+  --color-activity: #050507;
+  --color-statusbar: #14080c;
 
   --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Lilex", "Cascadia Code", "Cascadia Mono", Consolas, monospace;
@@ -94,28 +95,7 @@
   --color-fg: var(--color-foreground);
   --color-fg-muted: var(--color-muted);
   --color-accent: var(--color-primary);
-  --accent-glow: rgba(225, 29, 72, 0.28);
-}
-
-:root[data-theme="midnight"] {
-  --color-background: #09060d;
-  --color-card: #120b18;
-  --color-raised: #1a1124;
-  --color-border: #3a1c38;
-  --color-muted-bg: #221329;
-  --color-primary: #f43f5e;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --color-background: #f6f7fb;
-  --color-card: #ffffff;
-  --color-raised: #eef0f6;
-  --color-border: #d7dbe6;
-  --color-foreground: #12151f;
-  --color-muted: #52596b;
-  --color-muted-bg: #e4e8f2;
-  --color-primary: #e11d48;
+  --accent-glow: rgba(225, 29, 72, 0.24);
 }
 
 html,
@@ -183,8 +163,25 @@ dialog {
 }
 
 dialog::backdrop {
-  background: rgba(3, 3, 5, 0.78);
-  backdrop-filter: blur(6px);
+  background: rgba(3, 3, 5, 0.82);
+}
+
+.gladron-welcome-glow {
+  background: radial-gradient(
+    ellipse 55% 40% at 50% 45%,
+    rgba(225, 29, 72, 0.08) 0%,
+    rgba(225, 29, 72, 0.02) 45%,
+    transparent 75%
+  );
+}
+
+.gladron-composer-halo {
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.gladron-composer-halo:focus-within {
+  border-color: rgba(225, 29, 72, 0.55);
+  box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.25), 0 8px 24px -8px rgba(225, 29, 72, 0.18);
 }
 
 .agy-titlebar-drag {

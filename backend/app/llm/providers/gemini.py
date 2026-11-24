@@ -8,11 +8,15 @@ from typing import Final
 
 import httpx
 
+from app.llm.google_pro import FREE_GEMINI_ROTATION_ORDER
 from app.llm.http import ProviderHttp
 from app.llm.types import (
     CompletionRequest,
     CompletionResponse,
     LLMBadRequest,
+    LLMProviderDown,
+    LLMQuotaExhausted,
+    LLMRateLimited,
     ModelInfo,
     ProviderClient,
     Usage,
@@ -87,9 +91,11 @@ class GeminiProvider(ProviderClient):
         key_getter: Callable[[], str | None],
         base_url: str = DEFAULT_GEMINI_BASE_URL,
         transport: httpx.AsyncBaseTransport | None = None,
+        auto_rotate_quota_fn: Callable[[], bool] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.key_getter = key_getter
+        self._auto_rotate_quota_fn = auto_rotate_quota_fn
         self._http = ProviderHttp(
             base_url=self.base_url,
             key_getter=key_getter,
@@ -196,6 +202,31 @@ class GeminiProvider(ProviderClient):
                 json_body=payload,
                 timeout_s=request.timeout_s,
             )
+        except (LLMRateLimited, LLMQuotaExhausted, LLMProviderDown) as rate_exc:
+            if self._auto_rotate_quota_fn is None or not self._auto_rotate_quota_fn():
+                raise
+            rotated_res: Mapping[str, object] | None = None
+            last_rate_exc: LLMRateLimited | LLMQuotaExhausted | LLMProviderDown = rate_exc
+            for candidate in FREE_GEMINI_ROTATION_ORDER:
+                if candidate.lower() == request.model.strip().lower():
+                    continue
+                try:
+                    rotated_res = await self._http.request_json(
+                        "POST",
+                        f"/models/{candidate}:generateContent",
+                        json_body=payload,
+                        timeout_s=request.timeout_s,
+                    )
+                    effective_model = candidate
+                    break
+                except (LLMRateLimited, LLMQuotaExhausted, LLMProviderDown) as next_exc:
+                    last_rate_exc = next_exc
+                    continue
+                except LLMBadRequest:
+                    continue
+            if rotated_res is None:
+                raise last_rate_exc from rate_exc
+            res = rotated_res
         except LLMBadRequest as exc:
             err_lower = (exc.message or str(exc)).lower()
             if "no longer available" not in err_lower:
@@ -287,7 +318,7 @@ class GeminiProvider(ProviderClient):
         return CompletionResponse(
             text=combined_text,
             usage=usage,
-            model=request.model,
+            model=effective_model,
             provider=self.name,
             finish_reason=str(finish_reason) if finish_reason is not None else None,
         )

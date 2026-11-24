@@ -27,9 +27,8 @@ from app.bootstrap import (
     RuntimeOverrides,
     create_production_app,
 )
-from app.codemap.builtin_python import ProbeResultTuple
 from app.codemap.graphify_provider import GraphifyProvider
-from app.codemap.provider import CodeGraph, GraphSummary, QueryResult
+from app.codemap.provider import CodeGraph, GraphSummary, ProbeResultTuple, QueryResult
 from app.core.config import DataDirs, Settings, ensure_data_dirs
 from app.core.enums import (
     AutonomyMode,

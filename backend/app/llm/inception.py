@@ -434,7 +434,6 @@ class InceptionPipeline:
         now = self.clock()
         spec_sha256 = hashlib.sha256(spec.encode("utf-8")).hexdigest()
 
-        # Step 1: load progress from Project.settings_json["inception"]
         with self.session_factory() as session:
             proj = session.get(Project, project_id)
             if proj is None:
@@ -447,7 +446,6 @@ class InceptionPipeline:
         saved_report_raw = inception_dict.get("report")
         saved_spec_sha = inception_dict.get("spec_sha256")
 
-        # Step 2: challenge or reuse saved report if spec unchanged
         report: StackChallengeReport
         if saved_report_raw is not None and saved_spec_sha == spec_sha256:
             report = StackChallengeReport.model_validate(saved_report_raw)
@@ -467,7 +465,6 @@ class InceptionPipeline:
                     p.settings_json = curr_s
                     session.commit()
 
-        # Step 3: derive forks and mandatory forks
         spec_facts = spec_facts_from(spec)
         normal_forks = derive_forks(assessments=report.assessments, spec_facts=spec_facts, max_forks=4)
         mand_reasons = _detect_mandatory_reasons(report.assessments, report.notes)
@@ -489,7 +486,6 @@ class InceptionPipeline:
                 notes=tuple(report.notes),
             )
 
-        # Step 4: When ready, build footprint, generate ADRs and write tech-lock
         quarantine_sizes: dict[str, int | None] = {}
         for a in report.assessments:
             measured_bytes: int | None = None
@@ -502,7 +498,6 @@ class InceptionPipeline:
 
         footprint_rep = build_footprint(report.assessments, quarantine_sizes)
 
-        # Create ADR-001 tech-stack-selection
         adr_keys: list[str] = []
         adr001_key = self.adrs.next_key(project_id)
         adr001 = AdrDoc(
@@ -527,7 +522,6 @@ class InceptionPipeline:
         self.adrs.create(project_id, adr001)
         adr_keys.append(adr001.key)
 
-        # Create one ADR per answered non-autonomy fork
         fork_map = {f.id: f for f in all_forks}
         mentioned_names = [a.name for a in report.assessments]
 

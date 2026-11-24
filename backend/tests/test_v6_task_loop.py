@@ -102,10 +102,11 @@ class _ScriptedRouter:
         timeout_s: float = 120.0,
         cwd: Path | None = None,
         execution_mode: Literal["plan", "accept-edits"] = "accept-edits",
+        conversation_id: str | None = None,
         mode: str = "update",
         task_id: str | None = None,
     ) -> CompletionResponse:
-        _ = (project_id, purpose, max_tokens, timeout_s, execution_mode, mode, task_id)
+        _ = (project_id, purpose, max_tokens, timeout_s, execution_mode, conversation_id, mode, task_id)
         idx = len(self.calls)
         self.calls.append(list(messages))
         handler = self._handlers[min(idx, len(self._handlers) - 1)]

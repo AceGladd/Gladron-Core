@@ -23,7 +23,7 @@ from app.core.auth import TokenAuth
 from app.core.errors import ConfigError, GladronError, NotFoundError, ValidationFailure
 from app.core.event_log import EventLog
 from app.core.flight_log import FlightRecorder
-from app.core.ids import to_iso_z
+from app.core.ids import sha256_hex, to_iso_z
 from app.core.middleware import make_auth_dependency
 from app.core.preflight import PreflightBlockedError, run_preflight_check
 from app.core.redactor import get_redactor
@@ -55,6 +55,7 @@ from app.llm.types import (
     Purpose,
 )
 from app.memory.brain_store import BrainStore
+from app.memory.checkpoint import run_session_checkpoint
 from app.memory.context_builder import (
     BatchCompactionPolicy,
     CompactionState,
@@ -65,8 +66,9 @@ from app.memory.context_builder import (
     mask_turn_observations,
 )
 from app.memory.global_rules import merge_global_and_project_rules, read_rules_file
-from app.memory.lesson_store import LessonStore, load_brain_profile
-from app.memory.passage_retriever import PASSAGE_INDEX_DB, PassageRetriever
+from app.memory.hook_engine import USER_ORIGIN, HookEngine
+from app.memory.lesson_store import LessonStore, SecretInLessonError, load_brain_profile
+from app.memory.passage_retriever import PASSAGE_INDEX_DB, PassageRetriever, is_ack_message
 
 logger = logging.getLogger(__name__)
 
@@ -528,6 +530,12 @@ def _read_optional_text(path: Path) -> str:
         return ""
 
 
+_GLOBAL_CONCISE_ENGLISH_RULE: Final[str] = (
+    "MANDATORY FINAL RESPONSE RULE (ALL PROJECTS): Respond strictly in English in at most "
+    "200 characters total. No markdown essays or bullet lists."
+)
+
+
 def _mode_preamble(repo_path: Path, mode: Literal["agent", "ask"]) -> str:
     if mode == "agent":
         return (
@@ -535,12 +543,13 @@ def _mode_preamble(repo_path: Path, mode: Literal["agent", "ask"]) -> str:
             "You can inspect, search, edit, create, and delete files in this repository as requested "
             "and answer the user directly. Do not claim you cannot modify files. "
             "Strictly obey EVERY rule in Active Rules without skipping any (including output "
-            "language, format, and character limits). Use the project context below when helpful."
+            f"language, format, and character limits). {_GLOBAL_CONCISE_ENGLISH_RULE} "
+            "Use the project context below when helpful."
         )
     return (
         f"You are Gladron's project assistant running in read-only Ask mode inside {repo_path}. "
         "Strictly obey EVERY rule in Active Rules without skipping any (including output "
-        "language, format, and character limits). "
+        f"language, format, and character limits). {_GLOBAL_CONCISE_ENGLISH_RULE} "
         f"{_PREAMBLE}"
     )
 
@@ -1030,6 +1039,29 @@ def _history_messages(
     return list(reversed(selected))
 
 
+_HISTORICAL_FILE_REF_RE: Final[re.Pattern[str]] = re.compile(
+    r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})`"
+)
+
+
+def _compact_historical_user_turn(content: str, max_chars: int = 800) -> str:
+    """Deterministically compact oversized prior user prompts for cache-stable Zone B history."""
+    clean = content.strip()
+    if len(clean) <= max_chars:
+        return clean
+    refs = list(dict.fromkeys(_HISTORICAL_FILE_REF_RE.findall(clean)))[:6]
+    suffix = " [earlier prompt compacted]"
+    if refs:
+        suffix = f" [files: {', '.join(refs)}]{suffix}"
+    budget = max(120, max_chars - len(suffix) - 3)
+    collapsed = " ".join(clean.split())
+    prefix = collapsed[:budget].rstrip()
+    if " " in prefix and len(prefix) > 40:
+        prefix = prefix.rsplit(" ", 1)[0].rstrip(" ,;:-")
+    result = f"{prefix}...{suffix}"
+    return result[:max_chars]
+
+
 def _prior_history_turns(
     session: Session,
     chat_id: str,
@@ -1056,7 +1088,12 @@ def _prior_history_turns(
         else:
             continue
         if row.content and row.content.strip():
-            turns.append(HistoryTurn(role=turn_role, content=row.content, message_id=row.id))
+            turn_content = (
+                _compact_historical_user_turn(row.content)
+                if turn_role == "user"
+                else row.content
+            )
+            turns.append(HistoryTurn(role=turn_role, content=turn_content, message_id=row.id))
     return turns
 
 
@@ -1071,6 +1108,7 @@ def build_chats_router(
     event_log: EventLog | None = None,
     global_rules_path: Path | None = None,
     quota_status_fn: Callable[[], tuple[float | None, float | None]] | None = None,
+    hooks: HookEngine | None = None,
 ) -> APIRouter:
     """Build the authenticated project chat router."""
     brain_factory = brain_for
@@ -1276,11 +1314,36 @@ def build_chats_router(
             live_codemap_summary=live_codemap_summary,
             global_rules_path=global_rules_path,
         )
-        # V8-P2: CacheLint Zone A + profile-aware PassageRetriever + LessonStore usage logging
+        # V3.22: CacheLint Zone A + live correction capture + incremental PassageRetriever + confirmed lessons
         zone_a_lint = lint_zone_a_prefix(context)
         context = zone_a_lint.sanitized_text or context
 
+        if hooks is not None:
+            try:
+                corr_outcome = await asyncio.to_thread(
+                    hooks.on_user_correction,
+                    pid,
+                    content,
+                    origin=USER_ORIGIN,
+                    source_event=f"chat:{chat_id}:{user_message.id}",
+                )
+                if corr_outcome.hit is not None:
+                    try:
+                        corr_lstore = LessonStore(brain.root, repo_path)
+                        await asyncio.to_thread(
+                            corr_lstore.stage_candidate,
+                            slug=f"corr-{corr_outcome.hit.kind.value}-{sha256_hex(corr_outcome.hit.statement)[:8]}",
+                            text=corr_outcome.hit.statement,
+                            session_id=f"chat-{chat_id}",
+                        )
+                    except (SecretInLessonError, Exception) as cls_exc:
+                        logger.debug("Correction lesson staging skipped: %s", cls_exc)
+            except Exception as corr_exc:
+                logger.debug("User correction capture skipped: %s", corr_exc)
+
         tail_content = content
+        brain_context_parts: list[str] = []
+        injected_items: list[tuple[str, str, str]] = []
         brain_profile = await asyncio.to_thread(load_brain_profile, brain)
         if brain_profile.profile != "manual" and brain_profile.passage_budget_tokens > 0:
             try:
@@ -1289,32 +1352,57 @@ def build_chats_router(
                 if repo_brain_dir.is_dir() and repo_brain_dir.resolve() != brain.root.resolve():
                     roots.append(repo_brain_dir)
                 retriever = PassageRetriever(brain.root / PASSAGE_INDEX_DB, roots)
-                if not (brain.root / PASSAGE_INDEX_DB).is_file():
-                    await asyncio.to_thread(retriever.index_all)
+                await asyncio.to_thread(retriever.ensure_fresh_index)
                 p_res = await asyncio.to_thread(
                     retriever.retrieve,
                     content,
                     max_passages=brain_profile.max_passages,
                     token_budget=brain_profile.passage_budget_tokens,
+                    auto_reindex_stale=True,
+                    strip_fillers=True,
+                    share="balanced",
                 )
                 if p_res.passages:
                     passage_block = "\n\n".join(
                         f"[{p.source_path} § {p.heading}]\n{p.text}" for p in p_res.passages
                     )
-                    tail_content = f"### Relevant Brain Passages\n{passage_block}\n\n{content}"
-                    try:
-                        lstore = LessonStore(brain.root, repo_path)
-                        for hit in p_res.passages:
-                            await asyncio.to_thread(
-                                lstore.record_usage,
-                                hit.source_path,
-                                "injected",
-                                detail=hit.heading,
-                            )
-                    except Exception as ls_exc:
-                        logger.debug("LessonStore usage logging skipped: %s", ls_exc)
+                    if p_res.unmatched_terms:
+                        passage_block += (
+                            f"\n\n[Unmatched query terms: {', '.join(p_res.unmatched_terms[:8])}]"
+                        )
+                    brain_context_parts.append(f"### Relevant Brain Passages\n{passage_block}")
+                    injected_items.extend(
+                        (hit.source_path, hit.heading, hit.text) for hit in p_res.passages
+                    )
             except Exception as pr_exc:
                 logger.debug("PassageRetriever skipped for chat context: %s", pr_exc)
+
+            try:
+                lstore = LessonStore(brain.root, repo_path)
+                injectable_lessons = await asyncio.to_thread(lstore.get_injectable_lessons)
+                if injectable_lessons:
+                    lesson_lines: list[str] = []
+                    used_ltok = 0
+                    for les in injectable_lessons[:6]:
+                        line = f"- [{les.slug}] {les.text}"
+                        cost = estimate_tokens(line)
+                        if lesson_lines and used_ltok + cost > 300:
+                            break
+                        lesson_lines.append(line)
+                        used_ltok += cost
+                        injected_items.append((les.id, les.slug, les.text))
+                    if lesson_lines:
+                        brain_context_parts.append(
+                            "### Confirmed Brain Lessons\n" + "\n".join(lesson_lines)
+                        )
+                for item_id, label, _body in injected_items:
+                    await asyncio.to_thread(lstore.record_usage, item_id, "injected", detail=label)
+            except Exception as ls_exc:
+                logger.debug("LessonStore context/usage skipped: %s", ls_exc)
+
+        brain_context_block = "\n\n".join(brain_context_parts).strip()
+        if brain_context_block:
+            tail_content = f"{brain_context_block}\n\n{content}"
 
         chat_cache_state = await asyncio.to_thread(_load_chat_cache_state, brain, chat_id)
         prior_compaction = CompactionState(
@@ -1430,6 +1518,7 @@ def build_chats_router(
                         on_stage=_emit_task_stage,
                         chat_id=chat_id,
                         quota_status=quota_snapshot,
+                        brain_context_block=brain_context_block,
                     )
                     verification_summary = TaskVerificationSummary(
                         status=loop_res.status,
@@ -1473,7 +1562,7 @@ def build_chats_router(
                     reply_text = loop_res.assistant_summary.strip()
                     if loop_res.halt_reason:
                         reply_text = (
-                            f"{reply_text}\n\n---\n**Verification Halted ({loop_res.status})**: "
+                            f"{reply_text}\n\n---\n**Verification Halted (`{loop_res.status}`)**: "
                             f"{loop_res.halt_reason}"
                         ).strip()
                     response = CompletionResponse(
@@ -1632,6 +1721,33 @@ def build_chats_router(
                 }
             )
             await asyncio.to_thread(_save_chat_cache_state, brain, chat_id, updated_state)
+
+            # V3.22: Post-reply citation tracking + ask-mode auto-checkpoint
+            if injected_items and response.text.strip():
+                try:
+                    cite_store = LessonStore(brain.root, repo_path)
+                    await asyncio.to_thread(
+                        cite_store.record_cited_passages, response.text, injected_items
+                    )
+                except Exception as cite_exc:
+                    logger.debug("Post-reply citation tracking skipped: %s", cite_exc)
+            if (
+                body.mode == "ask"
+                and brain_profile.auto_checkpoint
+                and not is_ack_message(content)
+                and response.text.strip()
+            ):
+                try:
+                    q_short = " ".join(content.splitlines()[0].split())[:100]
+                    await asyncio.to_thread(
+                        run_session_checkpoint,
+                        brain=brain,
+                        session_id=f"chat-{chat_id}",
+                        summary=f"Q&A: {q_short}",
+                        owner="chat",
+                    )
+                except Exception as chk_exc:
+                    logger.debug("Ask-mode session checkpoint skipped: %s", chk_exc)
 
             return ChatExchangeResponse(
                 user_message=user_view,
@@ -1830,7 +1946,7 @@ def build_chats_router(
         reply_text = loop_res.assistant_summary.strip()
         if loop_res.halt_reason:
             reply_text = (
-                f"{reply_text}\n\n---\n**Verification Halted ({loop_res.status})**: "
+                f"{reply_text}\n\n---\n**Verification Halted (`{loop_res.status}`)**: "
                 f"{loop_res.halt_reason}"
             ).strip()
 

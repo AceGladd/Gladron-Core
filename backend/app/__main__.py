@@ -69,6 +69,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         configure_logging(dirs.logs)
         assert_loopback(settings.api_host)
         port = args.port if args.port is not None else settings.api_port
+        if port > 0 and port != settings.api_port:
+            settings = settings.model_copy(update={"api_port": port})
         if args.production:
             from app.bootstrap import create_production_app
 

@@ -352,3 +352,193 @@ def test_api_doctor_endpoints() -> None:
     err = res_timeout.json()
     assert err["error"]["code"] == "DOCTOR_TIMEOUT"
     assert "timed out" in err["error"]["message"]
+
+
+def test_api_doctor_fix_applies_only_reversible_fixes() -> None:
+    token_auth = TokenAuth()
+    headers = {"Authorization": f"Bearer {token_auth.token}"}
+
+    reversible_called = False
+    destructive_called = False
+
+    def apply_rev() -> str:
+        nonlocal reversible_called
+        reversible_called = True
+        return "created missing workspace root"
+
+    def apply_destr() -> str:
+        nonlocal destructive_called
+        destructive_called = True
+        return "should never execute"
+
+    def fake_runner(quick: bool, only: Sequence[str] | None) -> DoctorReport:
+        del quick, only
+        rev_status = CheckStatus.OK if reversible_called else CheckStatus.WARN
+        rev_check = CheckResult(
+            id="workspace.dirs",
+            title="Workspace directories",
+            group="dirs",
+            status=rev_status,
+            cause="" if reversible_called else "missing directory",
+            fix=FixAction(
+                description="create dirs",
+                command="mkdir data",
+                reversible=True,
+                apply=apply_rev,
+            ),
+        )
+        non_rev_check = CheckResult(
+            id="git.rewrite",
+            title="Git state",
+            group="tools",
+            status=CheckStatus.FAIL,
+            cause="manual check needed",
+            fix=FixAction(
+                description="destructive reset",
+                command="git reset --hard",
+                reversible=False,
+                apply=apply_destr,
+            ),
+        )
+        return DoctorReport(
+            results=(rev_check, non_rev_check),
+            started_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+        )
+
+    router = build_doctor_router(token_auth=token_auth, run_doctor=fake_runner)
+    app = create_app(settings=Settings(), token_auth=token_auth, routers=[router])
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+
+    assert client.post("/api/doctor/fix").status_code == 401
+
+    res = client.post("/api/doctor/fix", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+
+    assert reversible_called is True
+    assert destructive_called is False
+    assert body["outcomes"] == [
+        {
+            "check_id": "workspace.dirs",
+            "applied": True,
+            "message": "created missing workspace root",
+        }
+    ]
+    by_id = {row["id"]: row for row in body["results"]}
+    assert by_id["workspace.dirs"]["status"] == "OK"
+    assert by_id["git.rewrite"]["status"] == "FAIL"
+
+
+def test_api_doctor_fix_scaffolds_brain_and_builds_missing_codemap(tmp_path: Path) -> None:
+    """POST /api/doctor/fix auto-scaffolds missing Brain files and builds missing initial CodeMap."""
+    from app.codemap.provider import GraphSummary
+    from app.doctor.checks_project import (
+        ProjectDeps,
+        check_brain_health,
+        check_codemap_freshness,
+    )
+    from app.doctor.engine import DoctorEngine, FunctionCheck, ToolOutput
+    from app.memory.brain_store import BrainStore
+
+    token_auth = TokenAuth()
+    headers = {"Authorization": f"Bearer {token_auth.token}"}
+
+    dirs = ensure_data_dirs(tmp_path / "data")
+    repo_dir = tmp_path / "sample_repo"
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    pid = "proj_autofix_1"
+    brain_root = dirs.projects / pid / ".gladron_brain"
+    built_summary: list[GraphSummary] = []
+
+    def fake_run_tool(argv: Sequence[str], timeout_s: float) -> ToolOutput:
+        del timeout_s
+        if "rev-parse" in argv:
+            return ToolOutput(returncode=0, stdout="a" * 40 + "\n", stderr="", timed_out=False)
+        return ToolOutput(returncode=0, stdout="", stderr="", timed_out=False)
+
+    def build_codemap(target_pid: str) -> str:
+        assert target_pid == pid
+        built_summary.append(
+            GraphSummary(
+                provider="builtin",
+                provider_version="1.0.0",
+                schema_version="1",
+                commit="a" * 40,
+                node_count=12,
+                edge_count=8,
+                languages=["python"],
+                degraded=False,
+            )
+        )
+        return f"built codemap for {target_pid[:8]} (builtin, 12 nodes)"
+
+    deps = ProjectDeps(
+        brain_for=lambda _pid: BrainStore(brain_root),
+        vault=None,
+        model_registry_age=lambda: None,
+        adapter_probes=lambda: {},
+        repo_for=lambda _pid: repo_dir,
+        registered_repos=lambda: {pid: repo_dir},
+        codemap_status=lambda _pid: built_summary[-1] if built_summary else None,
+        codemap_provider_probes=lambda: {},
+        hook_secret_ok=lambda _pid: True,
+        install_hooks_for_probe=lambda _p: None,
+        reinstall_hooks=lambda _pid: None,
+        build_codemap=build_codemap,
+    )
+
+    ctx = DoctorContext(
+        settings=Settings(),
+        dirs=dirs,
+        repo_root=tmp_path,
+        tech_lock_path=tmp_path / "tech-lock.json",
+        session_factory=None,
+        project_ids=lambda: (pid,),
+        run_tool=fake_run_tool,
+    )
+
+    engine = DoctorEngine(
+        [
+            FunctionCheck(
+                id="brain.health",
+                title="Brain health",
+                group="brain",
+                quick=True,
+                fn=lambda c: check_brain_health(c, deps),
+            ),
+            FunctionCheck(
+                id="codemap.freshness",
+                title="Code map freshness",
+                group="codemap",
+                quick=True,
+                fn=lambda c: check_codemap_freshness(c, deps),
+            ),
+        ]
+    )
+
+    router = build_doctor_router(
+        token_auth=token_auth,
+        run_doctor=lambda quick, only: engine.run(ctx, quick=quick, only=only),
+    )
+    app = create_app(settings=Settings(), token_auth=token_auth, routers=[router])
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+
+    before = client.get("/api/doctor", headers=headers).json()
+    before_by_id = {row["id"]: row for row in before["results"]}
+    assert before_by_id["brain.health"]["status"] == "FAIL"
+    assert before_by_id["codemap.freshness"]["status"] == "WARN"
+
+    res = client.post("/api/doctor/fix", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+
+    outcome_ids = {item["check_id"]: item for item in body["outcomes"]}
+    assert outcome_ids["brain.health"]["applied"] is True
+    assert outcome_ids["codemap.freshness"]["applied"] is True
+    assert (brain_root / "Core.md").is_file()
+    assert (brain_root / "Rules.md").is_file()
+
+    after_by_id = {row["id"]: row for row in body["results"]}
+    assert after_by_id["brain.health"]["status"] == "OK"
+    assert after_by_id["codemap.freshness"]["status"] == "OK"

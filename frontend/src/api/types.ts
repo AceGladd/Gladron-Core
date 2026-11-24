@@ -1615,12 +1615,24 @@ export interface BrainLessonCounts {
   dormant: number;
 }
 
+export interface BrainUsageSummary {
+  injected: number;
+  cited: number;
+  ok: number;
+  wrong: number;
+  stale: number;
+  dead_weight: number;
+}
+
 export interface BrainAuditSummary {
   checked_files: number;
   contradictions: number;
   duplicates: number;
   broken_links: number;
   findings_count: number;
+  linked_pairs_skipped?: number;
+  stale_anchors?: number;
+  dead_weight?: number;
 }
 
 export interface BrainSelfTestSummary {
@@ -1631,8 +1643,240 @@ export interface BrainSelfTestSummary {
 }
 
 export interface BrainHealthResponse {
+  brain_version?: string;
   profile: BrainOperatingProfile;
   lessons: BrainLessonCounts;
+  usage?: BrainUsageSummary;
+  hygiene_notices?: string[];
+  indexed_passages?: number;
   last_audit: BrainAuditSummary | null;
   last_selftest: BrainSelfTestSummary | null;
+}
+
+export interface BrainLessonRecord {
+  id: string;
+  slug: string;
+  text: string;
+  scope_globs: string[];
+  status: "candidate" | "confirmed" | "dormant" | "discarded";
+  distinct_sessions_seen: string[];
+  anchor_stale: boolean;
+  created_at: string;
+  updated_at: string;
+  confirmation_code?: string;
+}
+
+export interface BrainSearchRequest {
+  query: string;
+  also_queries?: string[];
+  share?: "top" | "balanced";
+  strip_fillers?: boolean;
+  abstain_coverage?: number | null;
+  max_passages?: number;
+  token_budget?: number;
+}
+
+export interface BrainPassageHit {
+  source_path: string;
+  heading: string;
+  start_line: number;
+  end_line: number;
+  text: string;
+  source_sha256: string;
+  score: number;
+}
+
+export interface BrainSearchResponse {
+  passages: BrainPassageHit[];
+  unmatched_terms: string[];
+  stale_excluded_count: number;
+  skipped_reason: string | null;
+  estimated_tokens: number;
+  coverage_ratio: number;
+}
+
+export interface BrainSessionWriteRecord {
+  ts_utc: string;
+  session_id: string;
+  owner: string;
+  rel_path: string;
+  sha256_before: string;
+  sha256_after: string;
+  action: string;
+}
+
+export interface BrainRecapReport {
+  generated_at: string;
+  days: number;
+  recent_sessions: string[];
+  open_threads: string[];
+  session_writes: BrainSessionWriteRecord[];
+  confirmed_lessons: number;
+  candidate_lessons: number;
+  usage: BrainUsageSummary;
+  hygiene_notices: string[];
+  incomplete_checks: string[];
+}
+
+
+// ============================================================================
+// UI Preferences & Prompt Studio
+// ============================================================================
+
+export interface UiPreferences {
+  show_extra_providers: boolean;
+  enabled_providers?: string[] | undefined;
+  security_gates_enabled: boolean;
+  advanced_workspace_enabled: boolean;
+  gemini_quota_only_models?: boolean | undefined;
+  gemini_auto_rotate_quota?: boolean | undefined;
+  gemini_embeddings_enabled?: boolean | undefined;
+}
+
+export interface PatchUiPreferencesRequest {
+  show_extra_providers?: boolean | undefined;
+  enabled_providers?: string[] | undefined;
+  security_gates_enabled?: boolean | undefined;
+  advanced_workspace_enabled?: boolean | undefined;
+  gemini_quota_only_models?: boolean | undefined;
+  gemini_auto_rotate_quota?: boolean | undefined;
+  gemini_embeddings_enabled?: boolean | undefined;
+}
+
+export type PromptMode = "task" | "architecture" | "refactor";
+export type FileIncludeMode = "auto" | "full" | "skeleton" | "exclude";
+export type ResolvedFileMode = "full" | "skeleton" | "excluded";
+
+export interface PromptFileCandidate {
+  path: string;
+  mode: ResolvedFileMode;
+  reason: string;
+  rrf_score: number;
+  raw_tokens: number;
+  included_tokens: number;
+  is_dirty: boolean;
+  is_blast_radius: boolean;
+  symbols: string[];
+}
+
+export interface PromptEconomics {
+  raw_naive_tokens: number;
+  compiled_tokens: number;
+  tokens_saved: number;
+  compression_pct: number;
+  zone_a_tokens: number;
+  zone_b_tokens: number;
+  zone_c_tokens: number;
+  zone_a_sha256: string;
+  cache_lint_clean: boolean;
+  cache_lint_warnings: string[];
+  complexity_tier: string;
+  entropy_score: number;
+  reasoning_effort: string;
+  engines_used: string[];
+  index_duration_ms: number;
+}
+
+export interface PromptCompileRequest {
+  goal: string;
+  mode?: PromptMode | undefined;
+  token_budget?: number | undefined;
+  include_dirty_git?: boolean | undefined;
+  include_rules?: boolean | undefined;
+  include_anti_stub?: boolean | undefined;
+  include_security_checklist?: boolean | undefined;
+  file_overrides?: Record<string, FileIncludeMode> | undefined;
+  max_files?: number | undefined;
+}
+
+export interface PromptCompileResponse {
+  prompt_markdown: string;
+  zone_a: string;
+  zone_b: string;
+  zone_c: string;
+  files: PromptFileCandidate[];
+  blast_radius_files: string[];
+  matched_docs: string[];
+  economics: PromptEconomics;
+}
+
+export interface PromptSynthesizeRequest extends PromptCompileRequest {
+  provider?: string | null | undefined;
+  model?: string | null | undefined;
+}
+
+export interface PromptSynthesizeResponse {
+  synthesized_prompt: string;
+  provider: string;
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  compiled: PromptCompileResponse;
+}
+
+export interface StudioVerifyFinding {
+  gate: string;
+  severity: string;
+  file: string;
+  line?: number | null | undefined;
+  rule_id: string;
+  message: string;
+}
+
+export interface PromptVerifyRequest {
+  files?: string[] | undefined;
+  run_autofix?: boolean | undefined;
+  include_security_scan?: boolean | undefined;
+}
+
+export interface PromptVerifyResponse {
+  passed: boolean;
+  checked_files: string[];
+  tier0_autofix_applied: boolean;
+  tier0_modified_files: string[];
+  findings: StudioVerifyFinding[];
+  fix_prompt_markdown: string | null;
+  raw_log_tokens: number;
+  sliced_log_tokens: number;
+  reduction_pct: number;
+  tools_run: string[];
+}
+
+// ============================================================================
+// Google API Free-Tier Integrations
+// ============================================================================
+
+export interface QuotaGeminiModelInfo {
+  id: string;
+  label: string;
+  rpm: number;
+  tpm: string;
+  rpd: string;
+  tier: string;
+}
+
+export interface GoogleProStatusResponse {
+  gemini_key_set: boolean;
+  gemini_quota_only_models: boolean;
+  gemini_auto_rotate_quota: boolean;
+  gemini_embeddings_enabled: boolean;
+  quota_models: QuotaGeminiModelInfo[];
+}
+
+export interface GoogleProSemanticSearchRequest {
+  query: string;
+  top_k?: number | undefined;
+  model?: string | undefined;
+}
+
+export interface GoogleProSemanticHit {
+  path: string;
+  score: number;
+}
+
+export interface GoogleProSemanticSearchResponse {
+  model: string;
+  indexed_files: number;
+  newly_embedded: number;
+  hits: GoogleProSemanticHit[];
 }

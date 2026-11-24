@@ -34,6 +34,37 @@ struct ReadyHandshake {
 struct BackendGuard {
     child: Option<Child>,
     log_path: PathBuf,
+    detached: bool,
+}
+
+fn query_active_tasks(port: u16) -> u64 {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(600)) {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(600)));
+    let req = format!(
+        "GET /api/health?details=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return 0;
+    }
+    let mut buf = String::new();
+    if stream.read_to_string(&mut buf).is_err() {
+        return 0;
+    }
+    let Some(body) = buf.split("\r\n\r\n").nth(1) else {
+        return 0;
+    };
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) {
+        return val.get("active_tasks").and_then(|v| v.as_u64()).unwrap_or(0);
+    }
+    0
 }
 
 impl BackendGuard {
@@ -41,10 +72,25 @@ impl BackendGuard {
         Self {
             child: Some(child),
             log_path,
+            detached: false,
+        }
+    }
+
+    fn detach(&mut self, reason: &str) {
+        self.detached = true;
+        if let Some(child) = self.child.take() {
+            append_log(
+                &self.log_path,
+                &format!("Detaching backend process (PID={}) cleanly: {reason}", child.id()),
+            );
+            drop(child);
         }
     }
 
     fn shutdown(&mut self, reason: &str) {
+        if self.detached {
+            return;
+        }
         if let Some(mut child) = self.child.take() {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -210,6 +256,7 @@ fn spawn_backend_process(repo_root: &Path) -> std::io::Result<Child> {
         .arg("--no-browser")
         .arg("--no-tray")
         .arg("--emit-ready-json")
+        .arg("--stdin-control")
         .current_dir(&backend_dir)
         .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
@@ -435,18 +482,23 @@ fn main() -> ExitCode {
         Ok(status) => {
             append_log(
                 &log_path,
-                &format!("Desktop window closed with status {status}; shutting down backend"),
+                &format!("Desktop window closed with status {status}"),
             );
         }
         Err(err) => {
             append_log(
                 &log_path,
-                &format!("Error waiting for desktop window exit: {err}; shutting down backend"),
+                &format!("Error waiting for desktop window exit: {err}"),
             );
         }
     }
 
-    backend_guard.shutdown("window_closed");
+    let active_tasks = ready.port.map(query_active_tasks).unwrap_or(0);
+    if active_tasks > 0 {
+        backend_guard.detach("active_background_automation");
+    } else {
+        backend_guard.shutdown("window_closed_idle");
+    }
     append_log(&log_path, "GladronCore.exe shutdown complete");
     ExitCode::SUCCESS
 }

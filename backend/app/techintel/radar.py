@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -86,6 +87,20 @@ class TechRadar:
         self.clock = clock
         self.on_refresh = on_refresh
         self._cache: dict[str | None, tuple[float, RadarReport]] = {}
+        self._cancel_event = threading.Event()
+
+    def request_cancel(self) -> None:
+        """Signal any in-progress radar refresh to stop promptly (e.g. on shutdown)."""
+        self._cancel_event.set()
+
+    def reset_cancel(self) -> None:
+        """Clear a prior cancellation signal."""
+        self._cancel_event.clear()
+
+    def _is_cancelled(self, cancel_event: threading.Event | None) -> bool:
+        return self._cancel_event.is_set() or (
+            cancel_event is not None and cancel_event.is_set()
+        )
 
     def _check_security_fix(
         self,
@@ -114,7 +129,13 @@ class TechRadar:
                     logger.debug("Invalid version in fixed_in: %s", exc)
         return has_security, evidence
 
-    def refresh(self, project_id: str | None, *, force: bool = False) -> RadarReport:
+    def refresh(
+        self,
+        project_id: str | None,
+        *,
+        force: bool = False,
+        cancel_event: threading.Event | None = None,
+    ) -> RadarReport:
         """Scan project lockfile components, detect upgrades, create proposals, and return report."""
         now = self.clock()
         now_ts = now.timestamp()
@@ -187,8 +208,12 @@ class TechRadar:
         errors: list[str] = []
         checked_count = 0
         has_non_package = False
+        cancelled = False
 
         for comp in lock.components:
+            if self._is_cancelled(cancel_event):
+                cancelled = True
+                break
             if comp.kind not in ("python-package", "npm-package"):
                 has_non_package = True
                 continue
@@ -203,20 +228,26 @@ class TechRadar:
                     if pypi_proj is None:
                         errors.append(f"{comp.id}: package not found in PyPI registry")
                         continue
-                    vulns_by_version = {
-                        v: tuple(self.metadata.osv("PyPI", comp.id, v))
-                        for v in pypi_proj.releases
-                    }
+                    for v in pypi_proj.releases:
+                        if self._is_cancelled(cancel_event):
+                            cancelled = True
+                            break
+                        vulns_by_version[v] = tuple(self.metadata.osv("PyPI", comp.id, v))
+                    if cancelled:
+                        break
                     candidates = candidates_from_pypi(pypi_proj, vulns_by_version)
                 else:
                     npm_pkg = self.metadata.npm(comp.id)
                     if npm_pkg is None:
                         errors.append(f"{comp.id}: package not found in npm registry")
                         continue
-                    vulns_by_version = {
-                        v: tuple(self.metadata.osv("npm", comp.id, v))
-                        for v in npm_pkg.versions
-                    }
+                    for v in npm_pkg.versions:
+                        if self._is_cancelled(cancel_event):
+                            cancelled = True
+                            break
+                        vulns_by_version[v] = tuple(self.metadata.osv("npm", comp.id, v))
+                    if cancelled:
+                        break
                     candidates = candidates_from_npm(npm_pkg, vulns_by_version)
             except Exception as exc:
                 errors.append(f"{comp.id}: fetch failed: {exc}")
@@ -327,6 +358,17 @@ class TechRadar:
                     evidence=evidence_tuple,
                     update_proposal_id=up_id,
                 )
+            )
+
+        if cancelled:
+            errors.append("radar refresh cancelled during shutdown")
+            return RadarReport(
+                project_id=project_id,
+                checked=checked_count,
+                findings=tuple(findings),
+                errors=tuple(errors),
+                refreshed_at=to_iso_z(now),
+                offline=False,
             )
 
         if has_non_package:

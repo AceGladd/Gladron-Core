@@ -18,6 +18,7 @@ from app.core.preflight import PreflightBlockedError, run_preflight_check
 from app.core.task_economics import load_task_economics
 from app.core.task_loop import (
     AutonomousTaskLoop,
+    TaskStageEvent,
     _should_run_stage3_diff_review,
 )
 from app.db.base import Base
@@ -523,12 +524,15 @@ def test_zero_token_observation_masking_and_stage3_gating() -> None:
     assert masked[3].content == turns[3].content
     assert masked[4].content == turns[4].content
 
+    # ReFold K-turn cadence preserves cache prefix until fold boundary; at fold_cadence_k=5,
+    # old observations are masked before folding while recent turns remain intact.
     prompt, _ = compile_cache_stable_prompt(
         zone_a_system="System rules",
         history=turns,
         current_tail=LLMMessage(role="user", content="Latest request"),
-        policy=BatchCompactionPolicy(keep_recent_turns=3),
+        policy=BatchCompactionPolicy(keep_recent_turns=3, fold_cadence_k=5),
     )
+    assert prompt.compaction_performed is True
     assert "[observation masked — " in prompt.zone_b_history[0].content
     assert "[observation masked — " not in prompt.zone_b_history[-1].content
 
@@ -562,3 +566,720 @@ def test_builtin_ast_provider_skips_noise_dirs_and_writes_compact_json(tmp_path:
     assert "src/main.py" in indexed_files
     for noisy in ("assets_zed", "spikes", "audit", "docs", "test-results", "logs"):
         assert f"{noisy}/ignored.py" not in indexed_files
+
+
+def _four_tier_settings() -> dict[str, object]:
+    return {
+        "use_global_models": False,
+        "model_tiers": {
+            "tier1_architect": {"provider": "antigravity_cli", "model": "claude-opus-4"},
+            "tier2_coder": {"provider": "antigravity_cli", "model": "gemini-4-neon"},
+            "tier3_reviewer": {"provider": "antigravity_cli", "model": "claude-sonnet-4"},
+            "tier4_fast": {"provider": "antigravity_cli", "model": "gemini-3-flash"},
+        },
+        "llm": {
+            "routes": {
+                "diagnose": {"provider": "antigravity_cli", "model": "claude-opus-4"},
+                "chat": {"provider": "antigravity_cli", "model": "gemini-4-neon"},
+                "audit": {"provider": "antigravity_cli", "model": "claude-sonnet-4"},
+                "preflight": {"provider": "antigravity_cli", "model": "gemini-3-flash"},
+            }
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_cascade_t1_pass_through_t2_edit_t3_approve_t4_skipped(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo_c1"
+    repo.mkdir()
+    for name in ("auth.py", "session.py", "tokens.py", "routes.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    brain_root = tmp_path / "brain_c1"
+    pid = "proj_cascade_1"
+    with session_scope(session_factory) as session:
+        session.add(
+            Project(
+                id=pid,
+                name="Cascade1",
+                target_repo_path=str(repo),
+                base_branch="main",
+                settings_json=_four_tier_settings(),
+            )
+        )
+
+    calls: list[tuple[Purpose, Literal["plan", "accept-edits"], int]] = []
+
+    class _CascadeRouter1:
+        def __init__(self) -> None:
+            self.providers = {"antigravity_cli": _DummyProvider("antigravity_cli")}
+
+        def routes_for(self, _pid: str) -> dict[str, Route]:
+            return {
+                "diagnose": Route("antigravity_cli", "claude-opus-4"),
+                "chat": Route("antigravity_cli", "gemini-4-neon"),
+                "audit": Route("antigravity_cli", "claude-sonnet-4"),
+                "preflight": Route("antigravity_cli", "gemini-3-flash"),
+            }
+
+        async def complete(
+            self,
+            project_id: str,
+            purpose: Purpose,
+            messages: Sequence[LLMMessage],
+            *,
+            max_tokens: int = 1000,
+            timeout_s: float = 60.0,
+            cwd: Path | None = None,
+            execution_mode: Literal["plan", "accept-edits"] = "plan",
+            conversation_id: str | None = None,
+            mode: str = "update",
+            task_id: str | None = None,
+        ) -> CompletionResponse:
+            _ = (project_id, messages, timeout_s, cwd, conversation_id, mode, task_id)
+            calls.append((purpose, execution_mode, max_tokens))
+            if purpose == "diagnose":
+                return CompletionResponse(
+                    text="PASS_THROUGH\n- auth.py\n- session.py",
+                    usage=Usage(tokens_in=120, tokens_out=15, tokens_cache_read=20),
+                    model="claude-opus-4",
+                    provider="antigravity_cli",
+                )
+            if purpose == "chat":
+                return CompletionResponse(
+                    text="Implemented auth changes.",
+                    usage=Usage(tokens_in=600, tokens_out=240, tokens_cache_read=150),
+                    model="gemini-4-neon",
+                    provider="antigravity_cli",
+                )
+            if purpose == "audit":
+                return CompletionResponse(
+                    text="APPROVE",
+                    usage=Usage(tokens_in=200, tokens_out=5, tokens_cache_read=0),
+                    model="claude-sonnet-4",
+                    provider="antigravity_cli",
+                )
+            raise AssertionError(f"Unexpected purpose: {purpose}")
+
+    snap_n = [0]
+
+    async def _fake_snap(_repo: Path) -> dict[str, tuple[int, int]]:
+        snap_n[0] += 1
+        return {"auth.py": (snap_n[0], 10), "session.py": (snap_n[0], 20)}
+
+    async def _fake_diff(_repo: Path, paths: Sequence[str] | None = None) -> str:
+        _ = paths
+        return "diff --git a/auth.py b/auth.py\n+x = 2\n"
+
+    async def _fake_verify(**_kwargs: object) -> tuple[bool, list[object], str, str, int, int, bool]:
+        return True, [], "", "", 0, 0, False
+
+    monkeypatch.setattr("app.core.task_loop._snapshot_dirty_files", _fake_snap)
+    monkeypatch.setattr("app.core.task_loop._git_diff_text", _fake_diff)
+    monkeypatch.setattr("app.core.task_loop.verify_workspace_changes", _fake_verify)
+
+    events: list[TaskStageEvent] = []
+    loop = AutonomousTaskLoop(
+        router=_CascadeRouter1(),
+        brain_for=lambda _p: BrainStore(brain_root),
+        session_factory=session_factory,
+        max_attempts=2,
+    )
+    res = await loop.execute(
+        project_id=pid,
+        repo_root=repo,
+        user_prompt="Refactor authentication across auth.py, session.py, tokens.py, routes.py",
+        history=[],
+        compaction_state=None,
+        compaction_policy=BatchCompactionPolicy(),
+        on_stage=events.append,
+    )
+
+    assert res.status == "verified_passed"
+    assert calls == [
+        ("diagnose", "plan", 600),
+        ("chat", "accept-edits", 4000),
+        ("audit", "plan", 350),
+    ]
+    by_stage = {s.stage: s for s in res.stage_telemetry}
+    assert by_stage["T1"].action == "pass_through"
+    assert by_stage["T1"].model == "claude-opus-4"
+    assert by_stage["T2"].action == "implemented"
+    assert by_stage["T2"].files_changed_count == 2
+    assert by_stage["T3"].action == "approve"
+    assert by_stage["T4"].action == "skipped"
+    assert by_stage["T4"].tokens_in == 0
+
+    lines = res.assistant_summary.splitlines()
+    assert lines == [
+        "T1 [claude-opus-4] — pass_through | in: 120 | out: 15 | cache: 20",
+        "T2 [gemini-4-neon] — implemented (2 files) | in: 600 | out: 240 | cache: 150",
+        "T3 [claude-sonnet-4] — approve | in: 200 | out: 5 | cache: 0",
+        "T4 [gemini-3-flash] — skipped | in: 0 | out: 0 | cache: 0",
+        "TOTAL — in: 920 | out: 260 | cache: 170 | gates: PASS | saved: 16%",
+    ]
+    emitted_tiers = [
+        (e.detail.get("cascade_stage"), e.detail.get("active_tier"), e.detail.get("active_model"))
+        for e in events
+        if "cascade_stage" in e.detail
+    ]
+    assert emitted_tiers == [
+        ("T1", "tier1_architect", "claude-opus-4"),
+        ("T2", "tier2_coder", "gemini-4-neon"),
+        ("T3", "tier3_reviewer", "claude-sonnet-4"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cascade_t1_refined_plan_t2_edit_t3_revise_t4_localized_fix(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo_c2"
+    repo.mkdir()
+    for name in ("auth.py", "session.py", "tokens.py", "routes.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    brain_root = tmp_path / "brain_c2"
+    pid = "proj_cascade_2"
+    with session_scope(session_factory) as session:
+        session.add(
+            Project(
+                id=pid,
+                name="Cascade2",
+                target_repo_path=str(repo),
+                base_branch="main",
+                settings_json=_four_tier_settings(),
+            )
+        )
+
+    recorded_msgs: list[tuple[Purpose, Literal["plan", "accept-edits"], str]] = []
+
+    class _CascadeRouter2:
+        def __init__(self) -> None:
+            self.providers = {"antigravity_cli": _DummyProvider("antigravity_cli")}
+
+        def routes_for(self, _pid: str) -> dict[str, Route]:
+            return {
+                "diagnose": Route("antigravity_cli", "claude-opus-4"),
+                "chat": Route("antigravity_cli", "gemini-4-neon"),
+                "audit": Route("antigravity_cli", "claude-sonnet-4"),
+                "preflight": Route("antigravity_cli", "gemini-3-flash"),
+            }
+
+        async def complete(
+            self,
+            project_id: str,
+            purpose: Purpose,
+            messages: Sequence[LLMMessage],
+            *,
+            max_tokens: int = 1000,
+            timeout_s: float = 60.0,
+            cwd: Path | None = None,
+            execution_mode: Literal["plan", "accept-edits"] = "plan",
+            conversation_id: str | None = None,
+            mode: str = "update",
+            task_id: str | None = None,
+        ) -> CompletionResponse:
+            _ = (project_id, max_tokens, timeout_s, cwd, conversation_id, mode, task_id)
+            recorded_msgs.append((purpose, execution_mode, messages[-1].content))
+            if purpose == "diagnose":
+                return CompletionResponse(
+                    text="1. Add token expiry check in auth.py\n2. Guard empty header in routes.py",
+                    usage=Usage(tokens_in=150, tokens_out=40, tokens_cache_read=10),
+                    model="claude-opus-4",
+                    provider="antigravity_cli",
+                )
+            if purpose == "chat":
+                return CompletionResponse(
+                    text="Implemented token expiry check.",
+                    usage=Usage(tokens_in=700, tokens_out=260, tokens_cache_read=100),
+                    model="gemini-4-neon",
+                    provider="antigravity_cli",
+                )
+            if purpose == "audit":
+                return CompletionResponse(
+                    text="REVISE:\n- Handle None token in auth.py line 4\n- Add explicit return type",
+                    usage=Usage(tokens_in=220, tokens_out=30, tokens_cache_read=0),
+                    model="claude-sonnet-4",
+                    provider="antigravity_cli",
+                )
+            if purpose == "preflight":
+                return CompletionResponse(
+                    text="Applied localized null guard and return type.",
+                    usage=Usage(tokens_in=180, tokens_out=50, tokens_cache_read=40),
+                    model="gemini-3-flash",
+                    provider="antigravity_cli",
+                )
+            raise AssertionError(f"Unexpected purpose: {purpose}")
+
+    snap_n = [0]
+
+    async def _fake_snap(_repo: Path) -> dict[str, tuple[int, int]]:
+        snap_n[0] += 1
+        return {"auth.py": (snap_n[0], 10)}
+
+    async def _fake_diff(_repo: Path, paths: Sequence[str] | None = None) -> str:
+        _ = paths
+        return "diff --git a/auth.py b/auth.py\n+def check(tok): return bool(tok)\n"
+
+    async def _fake_verify(**_kwargs: object) -> tuple[bool, list[object], str, str, int, int, bool]:
+        return True, [], "", "", 0, 0, False
+
+    monkeypatch.setattr("app.core.task_loop._snapshot_dirty_files", _fake_snap)
+    monkeypatch.setattr("app.core.task_loop._git_diff_text", _fake_diff)
+    monkeypatch.setattr("app.core.task_loop.verify_workspace_changes", _fake_verify)
+
+    events: list[TaskStageEvent] = []
+    loop = AutonomousTaskLoop(
+        router=_CascadeRouter2(),
+        brain_for=lambda _p: BrainStore(brain_root),
+        session_factory=session_factory,
+        max_attempts=2,
+    )
+    res = await loop.execute(
+        project_id=pid,
+        repo_root=repo,
+        user_prompt="Refactor authentication across auth.py, session.py, tokens.py, routes.py",
+        history=[],
+        compaction_state=None,
+        compaction_policy=BatchCompactionPolicy(),
+        on_stage=events.append,
+    )
+
+    assert res.status == "verified_passed"
+    assert [p for p, _, _ in recorded_msgs] == ["diagnose", "chat", "audit", "preflight"]
+    assert [m for _, m, _ in recorded_msgs] == ["plan", "accept-edits", "plan", "accept-edits"]
+    assert "### T1 Architect Brief" in recorded_msgs[1][2]
+    assert "Handle None token in auth.py line 4" in recorded_msgs[3][2]
+
+    lines = res.assistant_summary.splitlines()
+    assert lines == [
+        "T1 [claude-opus-4] — refined_plan | in: 150 | out: 40 | cache: 10",
+        "T2 [gemini-4-neon] — implemented (1 files) | in: 700 | out: 260 | cache: 100",
+        "T3 [claude-sonnet-4] — revise | in: 220 | out: 30 | cache: 0",
+        "T4 [gemini-3-flash] — fixed | in: 180 | out: 50 | cache: 40",
+        "TOTAL — in: 1250 | out: 380 | cache: 150 | gates: PASS | saved: 11%",
+    ]
+    assert [e.detail.get("cascade_stage") for e in events if "cascade_stage" in e.detail] == [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cascade_trivial_tier4_fast_skips_t1_and_t3_cleanly(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo_c3"
+    repo.mkdir()
+    (repo / "banner.py").write_text("TITLE = 'Helo'\n", encoding="utf-8")
+    brain_root = tmp_path / "brain_c3"
+    pid = "proj_cascade_3"
+    with session_scope(session_factory) as session:
+        session.add(
+            Project(
+                id=pid,
+                name="Cascade3",
+                target_repo_path=str(repo),
+                base_branch="main",
+                settings_json=_four_tier_settings(),
+            )
+        )
+
+    called_purposes: list[Purpose] = []
+
+    class _TrivialRouter:
+        def __init__(self) -> None:
+            self.providers = {"antigravity_cli": _DummyProvider("antigravity_cli")}
+
+        def routes_for(self, _pid: str) -> dict[str, Route]:
+            return {
+                "diagnose": Route("antigravity_cli", "claude-opus-4"),
+                "chat": Route("antigravity_cli", "gemini-4-neon"),
+                "audit": Route("antigravity_cli", "claude-sonnet-4"),
+                "preflight": Route("antigravity_cli", "gemini-3-flash"),
+            }
+
+        async def complete(
+            self,
+            project_id: str,
+            purpose: Purpose,
+            messages: Sequence[LLMMessage],
+            *,
+            max_tokens: int = 1000,
+            timeout_s: float = 60.0,
+            cwd: Path | None = None,
+            execution_mode: Literal["plan", "accept-edits"] = "plan",
+            conversation_id: str | None = None,
+            mode: str = "update",
+            task_id: str | None = None,
+        ) -> CompletionResponse:
+            _ = (
+                project_id,
+                messages,
+                max_tokens,
+                timeout_s,
+                cwd,
+                execution_mode,
+                conversation_id,
+                mode,
+                task_id,
+            )
+            called_purposes.append(purpose)
+            return CompletionResponse(
+                text="Fixed typo.",
+                usage=Usage(tokens_in=90, tokens_out=20, tokens_cache_read=30),
+                model="gemini-3-flash",
+                provider="antigravity_cli",
+            )
+
+    snap_n = [0]
+
+    async def _fake_snap(_repo: Path) -> dict[str, tuple[int, int]]:
+        snap_n[0] += 1
+        return {"banner.py": (snap_n[0], 15)}
+
+    async def _fake_diff(_repo: Path, paths: Sequence[str] | None = None) -> str:
+        _ = paths
+        return "diff --git a/banner.py b/banner.py\n+TITLE = 'Hello'\n"
+
+    async def _fake_verify(**_kwargs: object) -> tuple[bool, list[object], str, str, int, int, bool]:
+        return True, [], "", "", 0, 0, False
+
+    monkeypatch.setattr("app.core.task_loop._snapshot_dirty_files", _fake_snap)
+    monkeypatch.setattr("app.core.task_loop._git_diff_text", _fake_diff)
+    monkeypatch.setattr("app.core.task_loop.verify_workspace_changes", _fake_verify)
+
+    loop = AutonomousTaskLoop(
+        router=_TrivialRouter(),
+        brain_for=lambda _p: BrainStore(brain_root),
+        session_factory=session_factory,
+        max_attempts=2,
+    )
+    res = await loop.execute(
+        project_id=pid,
+        repo_root=repo,
+        user_prompt="Fix typo in banner.py",
+        history=[],
+        compaction_state=None,
+        compaction_policy=BatchCompactionPolicy(),
+    )
+
+    assert res.status == "verified_passed"
+    assert called_purposes == ["preflight"]
+    by_stage = {s.stage: s for s in res.stage_telemetry}
+    assert by_stage["T1"].action == "skipped"
+    assert by_stage["T1"].tokens_in == 0
+    assert by_stage["T3"].action == "skipped"
+    assert by_stage["T3"].tokens_in == 0
+    assert by_stage["T4"].action == "skipped"
+    assert by_stage["T2"].model == "gemini-3-flash"
+    assert by_stage["T2"].action == "implemented"
+    assert "TOTAL — in: 90 | out: 20 | cache: 30 | gates: PASS" in res.assistant_summary
+
+
+@pytest.mark.asyncio
+async def test_structured_prompt_triggers_pass_through_local_zero_t1_tokens(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.dual_gear import is_prompt_already_structured
+
+    structured_prompt = (
+        "## Refactor billing\n"
+        "1. Update `billing.py` to validate currency codes.\n"
+        "2. Update `invoices.py` to emit structured errors.\n"
+    )
+    assert is_prompt_already_structured(structured_prompt) is True
+    assert is_prompt_already_structured("Refactor authentication across auth.py, session.py") is False
+
+    repo = tmp_path / "repo_struct"
+    repo.mkdir()
+    for name in ("billing.py", "invoices.py", "ledger.py", "tax.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    brain_root = tmp_path / "brain_struct"
+    pid = "proj_struct_1"
+    with session_scope(session_factory) as session:
+        session.add(
+            Project(
+                id=pid,
+                name="StructProj",
+                target_repo_path=str(repo),
+                base_branch="main",
+                settings_json=_four_tier_settings(),
+            )
+        )
+
+    calls: list[tuple[Purpose, Path | None, Literal["plan", "accept-edits"]]] = []
+
+    class _StructRouter:
+        def __init__(self) -> None:
+            self.providers = {"antigravity_cli": _DummyProvider("antigravity_cli")}
+
+        def routes_for(self, _pid: str) -> dict[str, Route]:
+            return {
+                "diagnose": Route("antigravity_cli", "claude-opus-4"),
+                "chat": Route("antigravity_cli", "gemini-4-neon"),
+                "audit": Route("antigravity_cli", "claude-sonnet-4"),
+                "preflight": Route("antigravity_cli", "gemini-3-flash"),
+            }
+
+        async def complete(
+            self,
+            project_id: str,
+            purpose: Purpose,
+            messages: Sequence[LLMMessage],
+            *,
+            max_tokens: int = 1000,
+            timeout_s: float = 60.0,
+            cwd: Path | None = None,
+            execution_mode: Literal["plan", "accept-edits"] = "plan",
+            conversation_id: str | None = None,
+            mode: str = "update",
+            task_id: str | None = None,
+        ) -> CompletionResponse:
+            _ = (project_id, messages, max_tokens, timeout_s, conversation_id, mode, task_id)
+            calls.append((purpose, cwd, execution_mode))
+            if purpose == "chat":
+                return CompletionResponse(
+                    text="Done.",
+                    usage=Usage(tokens_in=200, tokens_out=50),
+                    model="gemini-4-neon",
+                    provider="antigravity_cli",
+                )
+            if purpose == "audit":
+                return CompletionResponse(
+                    text="APPROVE",
+                    usage=Usage(tokens_in=100, tokens_out=5),
+                    model="claude-sonnet-4",
+                    provider="antigravity_cli",
+                )
+            raise AssertionError(f"Unexpected purpose: {purpose}")
+
+    snap_n = [0]
+
+    async def _fake_snap(_repo: Path) -> dict[str, tuple[int, int]]:
+        snap_n[0] += 1
+        return {"billing.py": (snap_n[0], 10), "invoices.py": (snap_n[0], 10)}
+
+    async def _fake_diff(_repo: Path, paths: Sequence[str] | None = None) -> str:
+        _ = paths
+        return "diff --git a/billing.py b/billing.py\n+x = 2\n"
+
+    async def _fake_verify(**_kwargs: object) -> tuple[bool, list[object], str, str, int, int, bool]:
+        return True, [], "", "", 0, 0, False
+
+    monkeypatch.setattr("app.core.task_loop._snapshot_dirty_files", _fake_snap)
+    monkeypatch.setattr("app.core.task_loop._git_diff_text", _fake_diff)
+    monkeypatch.setattr("app.core.task_loop.verify_workspace_changes", _fake_verify)
+
+    loop = AutonomousTaskLoop(
+        router=_StructRouter(),
+        brain_for=lambda _p: BrainStore(brain_root),
+        session_factory=session_factory,
+        max_attempts=2,
+    )
+    res = await loop.execute(
+        project_id=pid,
+        repo_root=repo,
+        user_prompt=structured_prompt,
+        history=[],
+        compaction_state=None,
+        compaction_policy=BatchCompactionPolicy(),
+    )
+
+    assert res.status == "verified_passed"
+    assert [p for p, _, _ in calls] == ["chat", "audit"]
+    assert calls[0][1] == repo
+    assert calls[1][1] is None
+    by_stage = {s.stage: s for s in res.stage_telemetry}
+    assert by_stage["T1"].action == "pass_through_local"
+    assert by_stage["T1"].tokens_in == 0
+    assert by_stage["T1"].tokens_out == 0
+    assert "T1 [claude-opus-4] — pass_through_local | in: 0 | out: 0 | cache: 0" in res.assistant_summary
+
+
+@pytest.mark.asyncio
+async def test_t1_and_t3_isolated_cwd_compact_diff_and_t3_tiny_diff_skip(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo_iso"
+    repo.mkdir()
+    for name in ("utils.py", "helpers.py", "formatters.py", "parsers.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    brain_root = tmp_path / "brain_iso"
+    pid = "proj_iso_1"
+    with session_scope(session_factory) as session:
+        session.add(
+            Project(
+                id=pid,
+                name="IsoProj",
+                target_repo_path=str(repo),
+                base_branch="main",
+                settings_json=_four_tier_settings(),
+            )
+        )
+
+    recorded: list[tuple[Purpose, Path | None, list[LLMMessage]]] = []
+
+    class _IsoRouter:
+        def __init__(self) -> None:
+            self.providers = {"antigravity_cli": _DummyProvider("antigravity_cli")}
+
+        def routes_for(self, _pid: str) -> dict[str, Route]:
+            return {
+                "diagnose": Route("antigravity_cli", "claude-opus-4"),
+                "chat": Route("antigravity_cli", "gemini-4-neon"),
+                "audit": Route("antigravity_cli", "claude-sonnet-4"),
+                "preflight": Route("antigravity_cli", "gemini-3-flash"),
+            }
+
+        async def complete(
+            self,
+            project_id: str,
+            purpose: Purpose,
+            messages: Sequence[LLMMessage],
+            *,
+            max_tokens: int = 1000,
+            timeout_s: float = 60.0,
+            cwd: Path | None = None,
+            execution_mode: Literal["plan", "accept-edits"] = "plan",
+            conversation_id: str | None = None,
+            mode: str = "update",
+            task_id: str | None = None,
+        ) -> CompletionResponse:
+            _ = (project_id, max_tokens, timeout_s, execution_mode, conversation_id, mode, task_id)
+            recorded.append((purpose, cwd, list(messages)))
+            if purpose == "diagnose":
+                return CompletionResponse(
+                    text="PASS_THROUGH",
+                    usage=Usage(tokens_in=50, tokens_out=5),
+                    model="claude-opus-4",
+                    provider="antigravity_cli",
+                )
+            if purpose == "chat":
+                return CompletionResponse(
+                    text="Edited.",
+                    usage=Usage(tokens_in=150, tokens_out=40),
+                    model="gemini-4-neon",
+                    provider="antigravity_cli",
+                )
+            if purpose == "audit":
+                return CompletionResponse(
+                    text="APPROVE",
+                    usage=Usage(tokens_in=80, tokens_out=5),
+                    model="claude-sonnet-4",
+                    provider="antigravity_cli",
+                )
+            raise AssertionError(f"Unexpected purpose: {purpose}")
+
+    snap_n = [0]
+    changed_mode = ["single"]
+
+    async def _fake_snap(_repo: Path) -> dict[str, tuple[int, int]]:
+        snap_n[0] += 1
+        if changed_mode[0] == "single":
+            return {"utils.py": (snap_n[0], 10)}
+        return {"utils.py": (snap_n[0], 10), "helpers.py": (snap_n[0], 10)}
+
+    async def _fake_diff(_repo: Path, paths: Sequence[str] | None = None) -> str:
+        _ = paths
+        return "diff --git a/utils.py b/utils.py\n+x = 2\n"
+
+    async def _fake_compact_diff(_repo: Path, paths: Sequence[str] | None = None) -> str:
+        _ = paths
+        return "COMPACT_U1_DIFF\n+x = 2\n"
+
+    async def _fake_verify(**_kwargs: object) -> tuple[bool, list[object], str, str, int, int, bool]:
+        return True, [], "", "", 0, 0, False
+
+    monkeypatch.setattr("app.core.task_loop._snapshot_dirty_files", _fake_snap)
+    monkeypatch.setattr("app.core.task_loop._git_diff_text", _fake_diff)
+    monkeypatch.setattr("app.core.task_loop._git_diff_compact", _fake_compact_diff)
+    monkeypatch.setattr("app.core.task_loop.verify_workspace_changes", _fake_verify)
+
+    loop = AutonomousTaskLoop(
+        router=_IsoRouter(),
+        brain_for=lambda _p: BrainStore(brain_root),
+        session_factory=session_factory,
+        max_attempts=2,
+    )
+
+    # 1) Tiny 1-file non-security change -> T1 runs with cwd=None, T3 is skipped (0 tokens)
+    res_tiny = await loop.execute(
+        project_id=pid,
+        repo_root=repo,
+        user_prompt="Redesign architecture for utils.py, helpers.py, formatters.py, parsers.py",
+        history=[],
+        compaction_state=None,
+        compaction_policy=BatchCompactionPolicy(),
+    )
+    assert res_tiny.status == "verified_passed"
+    assert [p for p, _, _ in recorded] == ["diagnose", "chat"]
+    assert recorded[0][1] is None
+    assert "NO TOOLS:" in recorded[0][2][0].content
+    by_stage_tiny = {s.stage: s for s in res_tiny.stage_telemetry}
+    assert by_stage_tiny["T3"].action == "skipped"
+    assert by_stage_tiny["T3"].tokens_in == 0
+
+    # 2) Multi-file change -> T3 runs with cwd=None and compact diff
+    recorded.clear()
+    changed_mode[0] = "multi"
+    res_multi = await loop.execute(
+        project_id=pid,
+        repo_root=repo,
+        user_prompt="Redesign architecture for utils.py, helpers.py, formatters.py, parsers.py",
+        history=[],
+        compaction_state=None,
+        compaction_policy=BatchCompactionPolicy(),
+    )
+    assert res_multi.status == "verified_passed"
+    assert [p for p, _, _ in recorded] == ["diagnose", "chat", "audit"]
+    assert recorded[2][1] is None
+    assert "NO TOOLS:" in recorded[2][2][0].content
+    assert "COMPACT_U1_DIFF" in recorded[2][2][-1].content
+
+
+@pytest.mark.asyncio
+async def test_antigravity_cli_disables_slash_commands_in_isolated_plan_mode() -> None:
+    from app.core.safe_exec import ExecResult
+    from app.llm.providers.antigravity_cli import AntigravityCliProvider
+
+    captured_argv: list[list[str]] = []
+
+    def _fake_runner(argv: Sequence[str], *, cwd: Path, timeout_s: float) -> ExecResult:
+        _ = (cwd, timeout_s)
+        captured_argv.append(list(argv))
+        return ExecResult(
+            args=tuple(argv),
+            returncode=0,
+            stdout=json.dumps({"status": "SUCCESS", "response": "PASS_THROUGH"}),
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            duration_s=0.01,
+        )
+
+    provider = AntigravityCliProvider(binary_path="agy.exe", runner=_fake_runner)
+    resp = await provider.complete(
+        CompletionRequest(
+            model="claude-opus-4",
+            messages=[LLMMessage(role="user", content="Plan this")],
+            cwd=None,
+            execution_mode="plan",
+        )
+    )
+    assert resp.text == "PASS_THROUGH"
+    assert len(captured_argv) == 1
+    assert "--disable-slash-commands" in captured_argv[0]

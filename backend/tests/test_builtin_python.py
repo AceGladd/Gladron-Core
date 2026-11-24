@@ -10,7 +10,6 @@ from app.codemap.builtin_python import (
     BUILTIN_LIMITS_NOTE,
     BUILTIN_SCHEMA_VERSION,
     BuiltinAstProvider,
-    ProbeResultTuple,
     index_python_repo,
     module_name_for,
 )
@@ -19,6 +18,7 @@ from app.codemap.provider import (
     Confidence,
     Edge,
     EdgeKind,
+    ProbeResultTuple,
     Symbol,
     SymbolKind,
 )
@@ -351,7 +351,7 @@ def test_provider_build_and_load_round_trip(tmp_path: Path) -> None:
     assert summary.provider == "builtin"
     assert summary.commit == "testcommit123"
     assert summary.schema_version == BUILTIN_SCHEMA_VERSION
-    assert summary.degraded is True
+    assert summary.degraded is False
     assert "python" in summary.languages
     assert BUILTIN_LIMITS_NOTE in summary.notes
     assert "syntax error: pkg/broken.py" in summary.notes
@@ -518,3 +518,116 @@ def test_index_explicit_files_list(tmp_path: Path) -> None:
     assert "pkg/a.py::pkg.a" in graph.symbols
     assert "pkg/c.py::pkg.c" in graph.symbols
     assert "pkg/b.py::pkg.b" not in graph.symbols
+
+
+def test_index_python_repo_skips_virtualenvs_and_tool_caches(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "real_mod.py").write_text(
+        "def real_fn() -> int:\n    return 1\n",
+        encoding="utf-8",
+    )
+    for skip_dir in (
+        ".venv-spikes",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hypothesis",
+        ".gladron_brain",
+        "custom-venv",
+    ):
+        d = tmp_path / skip_dir / "nested"
+        d.mkdir(parents=True)
+        (d / "noise.py").write_text("def noise_fn() -> int:\n    return 0\n", encoding="utf-8")
+
+    graph = index_python_repo(tmp_path)
+    assert "src/real_mod.py::src.real_mod" in graph.symbols
+    assert "src/real_mod.py::real_fn" in graph.symbols
+    assert not any("noise" in key for key in graph.symbols)
+
+
+def test_index_multilang_ts_js_rust_symbols_imports_and_status(tmp_path: Path) -> None:
+    """Verify .ts/.tsx/.js/.rs indexing, IMPORTS edges, target skip, and non-degraded status."""
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "api.py").write_text("def handle() -> int:\n    return 1\n", encoding="utf-8")
+
+    (tmp_path / "frontend" / "src" / "components").mkdir(parents=True)
+    (tmp_path / "frontend" / "src" / "utils.js").write_text(
+        "export function helperUtil(x) {\n  return x + 1;\n}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "frontend" / "src" / "types.ts").write_text(
+        "export interface UserConfig {\n  name: string;\n}\n"
+        "export type Mode = 'agent' | 'ask';\n"
+        "export class ClientService {\n  ping() { return true; }\n}\n"
+        "function internalFn() { return 0; }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "frontend" / "src" / "components" / "Widget.tsx").write_text(
+        "import { UserConfig } from '../types';\n"
+        "import { helperUtil } from '../utils';\n"
+        "export const Widget = () => {\n  return helperUtil(1);\n};\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "src-tauri" / "src").mkdir(parents=True)
+    (tmp_path / "src-tauri" / "src" / "config.rs").write_text(
+        "pub struct AppConfig {\n    pub port: u16,\n}\n"
+        "struct InternalState {\n    ready: bool,\n}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src-tauri" / "src" / "main.rs").write_text(
+        "mod config;\n"
+        "use crate::config::AppConfig;\n"
+        "pub fn start_app() {}\n"
+        "fn init_logger() {}\n",
+        encoding="utf-8",
+    )
+
+    # Excluded build artifacts in target/ and .gladron_staging/
+    (tmp_path / "target" / "debug").mkdir(parents=True)
+    (tmp_path / "target" / "debug" / "gen.rs").write_text("pub fn noise_rs() {}\n", encoding="utf-8")
+    (tmp_path / ".gladron_staging").mkdir()
+    (tmp_path / ".gladron_staging" / "staged.ts").write_text(
+        "export function noiseTs() {}\n", encoding="utf-8"
+    )
+
+    out_dir = tmp_path / "out_multi"
+    provider = BuiltinAstProvider()
+    summary = provider.build(tmp_path, out_dir, commit="abc1234")
+
+    assert summary.degraded is False
+    assert summary.node_count > 0
+    assert summary.languages == ["javascript", "python", "rust", "typescript"]
+
+    loaded = provider.load(out_dir)
+    assert "frontend/src/types.ts::UserConfig" in loaded.symbols
+    assert loaded.symbols["frontend/src/types.ts::UserConfig"].kind == SymbolKind.INTERFACE
+    assert loaded.symbols["frontend/src/types.ts::Mode"].kind == SymbolKind.TYPE
+    assert loaded.symbols["frontend/src/types.ts::ClientService"].kind == SymbolKind.CLASS
+    assert loaded.symbols["frontend/src/types.ts::internalFn"].kind == SymbolKind.FUNCTION
+    widget_sym = loaded.symbols["frontend/src/components/Widget.tsx::Widget"]
+    assert widget_sym.line_start == 3
+    assert widget_sym.line_end == 5
+    assert loaded.symbols["frontend/src/utils.js::helperUtil"].language == "javascript"
+
+    assert "src-tauri/src/config.rs::AppConfig" in loaded.symbols
+    assert "src-tauri/src/config.rs::InternalState" in loaded.symbols
+    assert "src-tauri/src/main.rs::start_app" in loaded.symbols
+    assert "src-tauri/src/main.rs::init_logger" in loaded.symbols
+    assert not any("noise_rs" in sid or "noiseTs" in sid for sid in loaded.symbols)
+
+    ts_imports = loaded.outgoing("frontend/src/components/Widget.tsx::__file__", (EdgeKind.IMPORTS,))
+    assert {edge.target for edge in ts_imports} == {
+        "frontend/src/types.ts::__file__",
+        "frontend/src/utils.js::__file__",
+    }
+
+    rs_imports = loaded.outgoing("src-tauri/src/main.rs::__file__", (EdgeKind.IMPORTS,))
+    assert {edge.target for edge in rs_imports} == {"src-tauri/src/config.rs::__file__"}
+
+    # Empty repository still reports degraded=True
+    empty_repo = tmp_path / "empty_repo"
+    empty_repo.mkdir()
+    empty_summary = provider.build(empty_repo, tmp_path / "out_empty")
+    assert empty_summary.node_count == 0
+    assert empty_summary.degraded is True

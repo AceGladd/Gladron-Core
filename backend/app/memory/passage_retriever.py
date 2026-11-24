@@ -1,16 +1,17 @@
-"""Heading-aware passage retrieval with TR/EN stemming, ACK gate & SHA-256 freshness (V8-P2)."""
+"""Heading-aware passage retrieval (V3.22: TR/EN stemming, privacy aliases, incremental sync & balanced)."""
 
 from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 import sqlite3
 import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -24,6 +25,7 @@ __all__ = [
     "PassageRetrievalResult",
     "PassageRetriever",
     "is_ack_message",
+    "is_private_or_untrusted_note",
     "is_sensitive_path",
     "normalize_bilingual_text",
     "tokenize_bilingual",
@@ -50,22 +52,36 @@ _TR_FOLD_MAP: Final[dict[int, str]] = str.maketrans(
         "ö": "o",
         "Ç": "c",
         "ç": "c",
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
     }
 )
 
-# Hyphenated identifiers like ADR-0007, V8-P2, M12-4 are preserved intact.
+# Hyphenated identifiers like ADR-0007, V8-P2, CVE-2026-109619 are preserved intact & catenated.
 _HYPHEN_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"\b[a-z0-9]{1,12}(?:-[a-z0-9]{1,12})+\b",
     re.IGNORECASE,
 )
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z0-9_]+")
 _HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
-_FRONTMATTER_RE: Final[re.Pattern[str]] = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+_FRONTMATTER_RE: Final[re.Pattern[str]] = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|\Z)", re.DOTALL)
+_URL_CLEAN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w.@/-])(?:"
+    r"(?P<scheme>[a-z][a-z0-9+.-]*://)(?:[^\s/@]+@)?(?P<host>[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d+)?"
+    r"|(?P<bare>(?:[a-z0-9-]+\.)+[a-z]{2,6})"
+    r")(?![\w-]|\.[a-z0-9])",
+    re.IGNORECASE,
+)
+_SECOND_LEVEL_TLDS: Final[frozenset[str]] = frozenset({"co", "com", "net", "org", "gov", "edu", "ac"})
+_GENERIC_TLDS: Final[frozenset[str]] = frozenset(
+    {"com", "net", "org", "io", "dev", "app", "ai", "info", "xyz"}
+)
 
 _TR_EN_SUFFIXES: Final[tuple[str, ...]] = (
     "miyor",
     "iyor",
-    "uyor",
     "uyor",
     "lar",
     "ler",
@@ -122,10 +138,47 @@ _STOPWORDS: Final[frozenset[str]] = frozenset(
     }
 )
 
+# V3.16/V3.21 Turkish question wrappers & discourse fillers stripped from queries (not indexed notes).
+_QUERY_FILLER_SURFACES: Final[frozenset[str]] = frozenset(
+    {
+        "hakkinda",
+        "nedir",
+        "nasil",
+        "biliyoruz",
+        "bilgiler",
+        "konusunda",
+        "konu",
+        "da",
+        "de",
+        "ta",
+        "te",
+        "ki",
+        "sey",
+        "degil",
+        "mi",
+        "mu",
+        "misin",
+        "musun",
+        "what",
+        "about",
+        "know",
+        "tell",
+        "please",
+    }
+)
+
 _SENSITIVE_DIR_WORDS: Final[frozenset[str]] = frozenset(
     {
         "kasa",
         "sifre",
+        "parola",
+        "kimlik",
+        "finans",
+        "fatura",
+        "maas",
+        "ozel",
+        "gizli",
+        "gizlilik",
         "password",
         "passwords",
         "secret",
@@ -135,6 +188,11 @@ _SENSITIVE_DIR_WORDS: Final[frozenset[str]] = frozenset(
         "credentials",
         "vault_raw",
     }
+)
+
+_PRIVACY_ALIAS_KEYS: Final[frozenset[str]] = frozenset({"private", "gizli"})
+_PRIVACY_FALSY_VALUES: Final[frozenset[str]] = frozenset(
+    {"", "false", "no", "n", "off", "0", "hayir", "yok", "yanlis"}
 )
 
 ACK_PHRASES: Final[frozenset[str]] = frozenset(
@@ -175,6 +233,40 @@ def normalize_bilingual_text(text: str) -> str:
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
 
+def _clean_query_urls(query: str) -> str:
+    """Strip URL scheme/TLD/www/IPv4 noise while preserving meaningful host/path tokens (V3.21)."""
+
+    def _replace(match: re.Match[str]) -> str:
+        host = (match.group("host") or match.group("bare") or "").lower()
+        labels = host.split(".")
+        if (
+            not match.group("scheme")
+            and labels[0] != "www"
+            and labels[-1] not in _GENERIC_TLDS
+            and not (len(labels) >= 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL_TLDS)
+        ):
+            return match.group(0)
+        if len(labels) == 4 and all(lbl.isdigit() for lbl in labels):
+            return " "
+        if len(labels) > 1:
+            tld = labels.pop()
+            if len(tld) == 2 and labels and labels[-1] in _SECOND_LEVEL_TLDS:
+                labels.pop()
+        kept = [lbl for lbl in labels if lbl != "www"]
+        return (" ".join(kept) + " ") if kept else " "
+
+    return _URL_CLEAN_RE.sub(_replace, query)
+
+
+def _strip_query_fillers(norm_text: str) -> str:
+    """Remove Turkish/EN question filler surfaces from normalized query text (V3.16)."""
+    return re.sub(
+        r"\b[a-z0-9]+\b",
+        lambda m: " " if m.group(0) in _QUERY_FILLER_SURFACES else m.group(0),
+        norm_text,
+    )
+
+
 def _stem_token(tok: str) -> str:
     if "-" in tok or len(tok) <= 4:
         return tok
@@ -184,16 +276,20 @@ def _stem_token(tok: str) -> str:
     return tok
 
 
-def tokenize_bilingual(text: str) -> list[str]:
-    """Tokenize TR/EN text preserving hyphenated identifiers (`ADR-0007`, `V8-P2`)."""
-    norm = normalize_bilingual_text(text)
+def tokenize_bilingual(text: str, *, strip_fillers: bool = False) -> list[str]:
+    """Tokenize TR/EN text preserving hyphenated and catenated identifiers (`ADR-0007` & `adr0007`)."""
+    cleaned = _clean_query_urls(text) if strip_fillers else text
+    norm = normalize_bilingual_text(cleaned)
+    if strip_fillers:
+        norm = _strip_query_fillers(norm)
     tokens: list[str] = []
-    seen_spans: set[str] = set()
 
     for m in _HYPHEN_ID_RE.finditer(norm):
         ident = m.group(0).lower()
         tokens.append(ident)
-        seen_spans.add(ident)
+        catenated = ident.replace("-", "")
+        if catenated and catenated != ident:
+            tokens.append(catenated)
 
     for m in _WORD_RE.finditer(norm):
         w = m.group(0)
@@ -232,14 +328,51 @@ def is_sensitive_path(path: Path) -> bool:
     return False
 
 
-def _has_private_or_untrusted_frontmatter(raw_text: str) -> bool:
-    m = _FRONTMATTER_RE.match(raw_text)
+def is_private_or_untrusted_note(raw_text: str) -> bool:
+    """Fail-closed frontmatter privacy & trust check (V3.19/V3.22, BOM-safe).
+
+    Recognizes `Visibility: private` (case-insensitive), `private: true`/`1`/`evet`,
+    `gizli: evet`/`true`, `tags: [private]`/`[gizli]`/`#private/...`, and `trust: untrusted`.
+    """
+    text = raw_text.lstrip("\ufeff")
+    m = _FRONTMATTER_RE.match(text)
     if m is None:
         return False
-    fm = m.group(1).lower()
-    if re.search(r"\bvisibility\s*:\s*private\b", fm):
-        return True
-    return bool(re.search(r"\btrust\s*:\s*untrusted\b", fm))
+    fm_block = m.group(1)
+    in_tags_list = False
+    for raw_line in fm_block.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if in_tags_list and stripped.startswith("- "):
+            tag_val = normalize_bilingual_text(stripped[2:].strip().strip("\"'").lstrip("#"))
+            if tag_val in _PRIVACY_ALIAS_KEYS or tag_val.startswith(("private/", "gizli/")):
+                return True
+            continue
+        if ":" not in stripped:
+            in_tags_list = False
+            continue
+        in_tags_list = False
+        raw_key, _, raw_val = stripped.partition(":")
+        key = normalize_bilingual_text(raw_key.strip().strip("\"'"))
+        val = normalize_bilingual_text(raw_val.strip().strip("\"'"))
+
+        if key == "visibility" and val == "private":
+            return True
+        if key == "trust" and val == "untrusted":
+            return True
+        if key in _PRIVACY_ALIAS_KEYS and val not in _PRIVACY_FALSY_VALUES:
+            return True
+        if key in ("tags", "tag"):
+            if not raw_val.strip():
+                in_tags_list = True
+            else:
+                inner = raw_val.strip().strip("[]")
+                for part in re.split(r"[,\s]+", inner):
+                    tok = normalize_bilingual_text(part.strip().strip("\"'").lstrip("#"))
+                    if tok in _PRIVACY_ALIAS_KEYS or tok.startswith(("private/", "gizli/")):
+                        return True
+    return False
 
 
 def _file_sha256(path: Path) -> str | None:
@@ -255,8 +388,9 @@ def _chunk_markdown_headings(
     target_chars: int = _CHUNK_TARGET_CHARS,
     overlap_chars: int = _CHUNK_OVERLAP_CHARS,
 ) -> list[tuple[str, int, int, str]]:
-    """Split markdown on headings into ~900-char passages with 200-char overlap."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    """Split markdown on headings into ~900-char passages with 200-char overlap (BOM-safe)."""
+    clean_text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = clean_text.splitlines()
     if not lines:
         return []
 
@@ -287,7 +421,6 @@ def _chunk_markdown_headings(
             chunks.append((heading, sec_lines[0][0], sec_lines[-1][0], sec_text))
             continue
 
-        # Sliding window by lines with ~overlap_chars overlap
         start_i = 0
         while start_i < len(sec_lines):
             acc: list[tuple[int, str]] = []
@@ -305,7 +438,6 @@ def _chunk_markdown_headings(
                 chunks.append((heading, acc[0][0], acc[-1][0], body))
             if i >= len(sec_lines):
                 break
-            # Rewind for overlap
             back_chars = 0
             next_i = i
             while next_i > start_i + 1 and back_chars < overlap_chars:
@@ -313,6 +445,61 @@ def _chunk_markdown_headings(
                 back_chars += len(sec_lines[next_i][1]) + 1
             start_i = max(start_i + 1, next_i)
     return chunks
+
+
+def _trim_passage_around_matches(body: str, search_terms: Sequence[str], max_tokens: int) -> str:
+    """Center-crop a passage around the line with highest query-term overlap for balanced mode."""
+    if estimate_tokens(body) <= max_tokens:
+        return body
+    lines = body.splitlines()
+    if not lines:
+        return body
+    term_set = set(search_terms)
+    best_idx = 0
+    best_score = -1
+    for idx, ln in enumerate(lines):
+        score = len(set(tokenize_bilingual(ln)) & term_set)
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    kept: list[str] = [lines[best_idx]]
+    used = estimate_tokens(lines[best_idx])
+    lo, hi = best_idx - 1, best_idx + 1
+    while (lo >= 0 or hi < len(lines)) and used < max_tokens:
+        added = False
+        if hi < len(lines):
+            cost = estimate_tokens(lines[hi])
+            if used + cost <= max_tokens:
+                kept.append(lines[hi])
+                used += cost
+                hi += 1
+                added = True
+        if lo >= 0 and used < max_tokens:
+            cost = estimate_tokens(lines[lo])
+            if used + cost <= max_tokens:
+                kept.insert(0, lines[lo])
+                used += cost
+                lo -= 1
+                added = True
+        if not added:
+            break
+    return "\n".join(kept).strip()
+
+
+def _resolve_abstain_threshold(explicit: float | None) -> float:
+    if explicit is not None:
+        return max(0.0, min(1.0, float(explicit)))
+    raw = (
+        os.environ.get("GLADRON_BRAIN_ABSTAIN_COVERAGE", "").strip()
+        or os.environ.get("BEYIN_V3_ABSTAIN_COVERAGE", "").strip()
+    )
+    if not raw:
+        return 0.0
+    try:
+        val = float(raw)
+        return max(0.0, min(1.0, val)) if math.isfinite(val) else 0.0
+    except ValueError:
+        return 0.0
 
 
 class PassageHit(FrozenModel):
@@ -330,7 +517,7 @@ class PassageHit(FrozenModel):
 
 
 class PassageRetrievalResult(FrozenModel):
-    """Aggregate result from PassageRetriever with freshness & ACK-gate telemetry."""
+    """Aggregate result from PassageRetriever with freshness, coverage & ACK-gate telemetry."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -339,10 +526,11 @@ class PassageRetrievalResult(FrozenModel):
     stale_excluded_count: int = Field(default=0, ge=0)
     skipped_reason: str | None = None
     estimated_tokens: int = Field(default=0, ge=0)
+    coverage_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
 class PassageRetriever:
-    """SQLite FTS5 heading-aware passage retriever with SHA-256 freshness & ACK gate."""
+    """SQLite FTS5 heading-aware passage retriever with incremental sync, privacy & balanced share."""
 
     def __init__(self, db_path: Path, roots: Sequence[Path]) -> None:
         self._db_path = db_path
@@ -373,6 +561,12 @@ class PassageRetriever:
                     source_sha256 TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_passages_abs ON passages(abs_path);
+                CREATE TABLE IF NOT EXISTS file_index_meta (
+                    abs_path TEXT PRIMARY KEY,
+                    mtime_ns INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    source_sha256 TEXT NOT NULL
+                );
                 CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
                     norm_tokens,
                     content='passages',
@@ -381,6 +575,15 @@ class PassageRetriever:
                 """
             )
             conn.commit()
+        finally:
+            conn.close()
+
+    def passage_count(self) -> int:
+        """Return total indexed passage chunks."""
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM passages").fetchone()
+            return int(row[0]) if row else 0
         finally:
             conn.close()
 
@@ -406,28 +609,21 @@ class PassageRetriever:
                 found.append((resolved, rel))
         return found
 
-    def index_all(self) -> int:
-        """Index all eligible non-sensitive Markdown files across configured roots."""
-        files = self._discover_markdown_files()
-        conn = self._connect()
-        indexed_chunks = 0
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM passages")
-            conn.execute("DELETE FROM passages_fts")
-            for abs_path, rel_path in files:
-                sha = _file_sha256(abs_path)
-                if sha is None:
-                    continue
-                try:
-                    raw = abs_path.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                if _has_private_or_untrusted_frontmatter(raw):
-                    continue
-                for heading, sline, eline, body in _chunk_markdown_headings(raw):
-                    toks = " ".join(tokenize_bilingual(f"{heading} {body}"))
-                    cur = conn.execute(
+    def _insert_file_passages(
+        self,
+        conn: sqlite3.Connection,
+        abs_path: Path,
+        rel_path: str,
+        sha: str,
+        raw: str,
+        mtime_ns: int,
+        size: int,
+    ) -> int:
+        indexed = 0
+        stem_tokens = " ".join(tokenize_bilingual(abs_path.stem))
+        for heading, sline, eline, body in _chunk_markdown_headings(raw):
+            toks = " ".join(tokenize_bilingual(f"{stem_tokens} {heading} {body}"))
+            cur = conn.execute(
                 """
                 INSERT INTO passages (
                     abs_path, source_path, heading, start_line,
@@ -435,18 +631,119 @@ class PassageRetriever:
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                        (str(abs_path), rel_path, heading, sline, eline, body, toks, sha),
-                    )
-                    rowid = cur.lastrowid
-                    conn.execute(
-                        "INSERT INTO passages_fts(rowid, norm_tokens) VALUES (?, ?)",
-                        (rowid, toks),
-                    )
-                    indexed_chunks += 1
+                (str(abs_path), rel_path, heading, sline, eline, body, toks, sha),
+            )
+            rowid = cur.lastrowid
+            conn.execute(
+                "INSERT INTO passages_fts(rowid, norm_tokens) VALUES (?, ?)",
+                (rowid, toks),
+            )
+            indexed += 1
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO file_index_meta(abs_path, mtime_ns, size, source_sha256)
+            VALUES (?, ?, ?, ?)
+            """,
+            (str(abs_path), mtime_ns, size, sha),
+        )
+        return indexed
+
+    def _delete_file_passages(self, conn: sqlite3.Connection, abs_str: str) -> None:
+        rows = conn.execute(
+            "SELECT id, norm_tokens FROM passages WHERE abs_path = ?",
+            (abs_str,),
+        ).fetchall()
+        for row_id, norm_toks in rows:
+            conn.execute(
+                "INSERT INTO passages_fts(passages_fts, rowid, norm_tokens) VALUES('delete', ?, ?)",
+                (row_id, norm_toks),
+            )
+        conn.execute("DELETE FROM passages WHERE abs_path = ?", (abs_str,))
+        conn.execute("DELETE FROM file_index_meta WHERE abs_path = ?", (abs_str,))
+
+    def index_all(self) -> int:
+        """Index all eligible non-sensitive, non-private Markdown files across configured roots."""
+        files = self._discover_markdown_files()
+        conn = self._connect()
+        indexed_chunks = 0
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM passages")
+            conn.execute("DELETE FROM passages_fts")
+            conn.execute("DELETE FROM file_index_meta")
+            for abs_path, rel_path in files:
+                sha = _file_sha256(abs_path)
+                if sha is None:
+                    continue
+                try:
+                    st = abs_path.stat()
+                    raw = abs_path.read_text(encoding="utf-8-sig", errors="replace")
+                except OSError:
+                    continue
+                if is_private_or_untrusted_note(raw):
+                    continue
+                indexed_chunks += self._insert_file_passages(
+                    conn, abs_path, rel_path, sha, raw, st.st_mtime_ns, st.st_size
+                )
             conn.commit()
         finally:
             conn.close()
         return indexed_chunks
+
+    def ensure_fresh_index(self) -> tuple[int, int]:
+        """Incrementally sync only new, modified, or removed Markdown files (V3.21).
+
+        Returns `(files_reindexed, files_removed)`. Warm no-op performs zero SQLite writes.
+        """
+        files = self._discover_markdown_files()
+        current_map: dict[str, tuple[Path, str]] = {str(p): (p, rel) for p, rel in files}
+        conn = self._connect()
+        try:
+            meta_rows = conn.execute(
+                "SELECT abs_path, mtime_ns, size, source_sha256 FROM file_index_meta"
+            ).fetchall()
+            existing_meta: dict[str, tuple[int, int, str]] = {
+                str(r[0]): (int(r[1]), int(r[2]), str(r[3])) for r in meta_rows
+            }
+
+            to_remove = [p for p in existing_meta if p not in current_map]
+            to_reindex: list[tuple[Path, str, int, int, str]] = []
+            for abs_str, (abs_path, rel_path) in current_map.items():
+                try:
+                    st = abs_path.stat()
+                except OSError:
+                    continue
+                prev = existing_meta.get(abs_str)
+                if prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
+                    continue
+                sha = _file_sha256(abs_path)
+                if sha is None:
+                    continue
+                if prev is not None and prev[2] == sha:
+                    continue
+                to_reindex.append((abs_path, rel_path, st.st_mtime_ns, st.st_size, sha))
+
+            if not to_remove and not to_reindex:
+                return (0, 0)
+
+            conn.execute("BEGIN IMMEDIATE")
+            for abs_str in to_remove:
+                self._delete_file_passages(conn, abs_str)
+            reindexed_count = 0
+            for abs_path, rel_path, mtime_ns, size, sha in to_reindex:
+                self._delete_file_passages(conn, str(abs_path))
+                try:
+                    raw = abs_path.read_text(encoding="utf-8-sig", errors="replace")
+                except OSError:
+                    continue
+                if is_private_or_untrusted_note(raw):
+                    continue
+                self._insert_file_passages(conn, abs_path, rel_path, sha, raw, mtime_ns, size)
+                reindexed_count += 1
+            conn.commit()
+            return (reindexed_count, len(to_remove))
+        finally:
+            conn.close()
 
     def _reduce_long_prompt_terms(
         self,
@@ -469,32 +766,26 @@ class PassageRetriever:
             df = doc_freq.get(t, 0)
             is_id = 1 if "-" in t else 0
             idf = math.log((total_docs + 1.0) / (df + 1.0)) + 1.0
-            # Prefer terms that actually appear in at least 1 doc, then highest IDF
             present = 1 if df > 0 else 0
             return (present, idf + is_id * 1.5, len(t))
 
         ranked = sorted(unique, key=_idf_score, reverse=True)
         return ranked[:_RARE_IDF_TOP_K]
 
-    def retrieve(
+    def _execute_query(
         self,
-        query: str,
+        queries: Sequence[str],
         *,
-        max_passages: int = 5,
-        token_budget: int = 1_200,
-        auto_reindex_stale: bool = False,
+        max_passages: int,
+        token_budget: int,
+        strip_fillers: bool,
+        share: Literal["top", "balanced"],
+        abstain_threshold: float,
     ) -> PassageRetrievalResult:
-        """Retrieve fresh heading-aware passages matching `query` within `token_budget`."""
-        if is_ack_message(query):
-            return PassageRetrievalResult(
-                passages=[],
-                unmatched_terms=[],
-                stale_excluded_count=0,
-                skipped_reason="ack_message",
-                estimated_tokens=0,
-            )
-
-        raw_terms = list(dict.fromkeys(tokenize_bilingual(query)))
+        raw_terms: list[str] = []
+        for q in queries:
+            raw_terms.extend(tokenize_bilingual(q, strip_fillers=strip_fillers))
+        raw_terms = list(dict.fromkeys(raw_terms))
         if not raw_terms:
             return PassageRetrievalResult(
                 passages=[],
@@ -502,18 +793,20 @@ class PassageRetriever:
                 stale_excluded_count=0,
                 skipped_reason="empty_query",
                 estimated_tokens=0,
+                coverage_ratio=0.0,
             )
 
+        combined_len = sum(len(q) for q in queries)
         conn = self._connect()
         try:
             search_terms = (
                 self._reduce_long_prompt_terms(conn, raw_terms)
-                if len(query) > _LONG_PROMPT_CHARS
-                else raw_terms[:20]
+                if combined_len > _LONG_PROMPT_CHARS
+                else raw_terms[:24]
             )
             fts_terms = [f'"{t}"' for t in search_terms if t]
             if not fts_terms:
-                return PassageRetrievalResult(skipped_reason="empty_query")
+                return PassageRetrievalResult(skipped_reason="empty_query", coverage_ratio=0.0)
 
             fts_expr = " OR ".join(fts_terms)
             rows = conn.execute(
@@ -526,18 +819,22 @@ class PassageRetriever:
                 ORDER BY rank ASC
                 LIMIT ?
                 """,
-                (fts_expr, max(20, max_passages * 4)),
+                (fts_expr, max(24, max_passages * 5)),
             ).fetchall()
         finally:
             conn.close()
 
         stale_excluded = 0
-        hits: list[PassageHit] = []
-        matched_term_set: set[str] = set()
-        used_tokens = 0
+        candidates: list[tuple[str, str, int, int, str, str, float, set[str]]] = []
+        seen_keys: set[tuple[str, int, int]] = set()
         sha_cache: dict[str, str | None] = {}
 
         for abs_str, src_path, heading, sline, eline, body, norm_toks, idx_sha, rank in rows:
+            dedup_key = (str(abs_str), int(sline), int(eline))
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+
             abs_p = Path(abs_str)
             if is_sensitive_path(abs_p):
                 continue
@@ -549,38 +846,124 @@ class PassageRetriever:
                 continue
 
             tok_set = set(str(norm_toks).split())
+            tok_set.update(tokenize_bilingual(Path(str(src_path)).stem))
             overlap = [t for t in search_terms if t in tok_set]
             if not overlap:
                 continue
-            matched_term_set.update(overlap)
+            candidates.append(
+                (
+                    str(src_path),
+                    str(heading),
+                    int(sline),
+                    int(eline),
+                    str(body),
+                    str(idx_sha),
+                    round(-float(rank), 4),
+                    tok_set,
+                )
+            )
 
-            cost = estimate_tokens(body)
-            if hits and used_tokens + cost > token_budget:
-                continue
+        hits: list[PassageHit] = []
+        matched_term_set: set[str] = set()
+        used_tokens = 0
+        target_slots = max(1, min(max_passages, len(candidates)))
+        per_hit_cap = max(120, token_budget // target_slots) if share == "balanced" else token_budget
+
+        for src_path, heading, sline, eline, body, idx_sha, score, tok_set in candidates:
             if len(hits) >= max_passages:
                 break
-
+            rendered_body = (
+                _trim_passage_around_matches(body, search_terms, per_hit_cap)
+                if share == "balanced"
+                else body
+            )
+            cost = estimate_tokens(rendered_body)
+            if hits and used_tokens + cost > token_budget:
+                continue
+            matched_term_set.update(t for t in search_terms if t in tok_set)
             hits.append(
                 PassageHit(
-                    source_path=str(src_path),
-                    heading=str(heading),
-                    start_line=int(sline),
-                    end_line=int(eline),
-                    text=str(body),
-                    source_sha256=str(idx_sha),
-                    score=round(-float(rank), 4),
+                    source_path=src_path,
+                    heading=heading,
+                    start_line=sline,
+                    end_line=eline,
+                    text=rendered_body,
+                    source_sha256=idx_sha,
+                    score=score,
                 )
             )
             used_tokens += cost
 
-        if stale_excluded > 0 and auto_reindex_stale:
-            self.index_all()
-
         unmatched = [t for t in search_terms if t not in matched_term_set]
+        coverage_ratio = (
+            round((len(search_terms) - len(unmatched)) / len(search_terms), 4)
+            if search_terms
+            else 1.0
+        )
+
+        if hits and abstain_threshold > 0.0 and coverage_ratio < abstain_threshold:
+            return PassageRetrievalResult(
+                passages=[],
+                unmatched_terms=unmatched,
+                stale_excluded_count=stale_excluded,
+                skipped_reason="low_coverage",
+                estimated_tokens=0,
+                coverage_ratio=coverage_ratio,
+            )
+
         return PassageRetrievalResult(
             passages=hits,
             unmatched_terms=unmatched,
             stale_excluded_count=stale_excluded,
             skipped_reason=None,
             estimated_tokens=used_tokens,
+            coverage_ratio=coverage_ratio,
         )
+
+    def retrieve(
+        self,
+        query: str,
+        *,
+        max_passages: int = 5,
+        token_budget: int = 1_200,
+        auto_reindex_stale: bool = False,
+        strip_fillers: bool = True,
+        share: Literal["top", "balanced"] = "top",
+        also_queries: Sequence[str] = (),
+        abstain_coverage: float | None = None,
+    ) -> PassageRetrievalResult:
+        """Retrieve fresh heading-aware passages matching `query` (+ optional `also_queries`)."""
+        all_queries = [q for q in (query, *also_queries) if q and q.strip()]
+        if not all_queries or (not also_queries and is_ack_message(query)):
+            return PassageRetrievalResult(
+                passages=[],
+                unmatched_terms=[],
+                stale_excluded_count=0,
+                skipped_reason="ack_message" if query.strip() else "empty_query",
+                estimated_tokens=0,
+                coverage_ratio=0.0,
+            )
+
+        abstain_threshold = _resolve_abstain_threshold(abstain_coverage)
+        if auto_reindex_stale and self.passage_count() == 0:
+            self.ensure_fresh_index()
+
+        result = self._execute_query(
+            all_queries,
+            max_passages=max_passages,
+            token_budget=token_budget,
+            strip_fillers=strip_fillers,
+            share=share,
+            abstain_threshold=abstain_threshold,
+        )
+        if auto_reindex_stale and result.stale_excluded_count > 0:
+            self.ensure_fresh_index()
+            result = self._execute_query(
+                all_queries,
+                max_passages=max_passages,
+                token_budget=token_budget,
+                strip_fillers=strip_fillers,
+                share=share,
+                abstain_threshold=abstain_threshold,
+            )
+        return result

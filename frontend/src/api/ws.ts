@@ -20,6 +20,9 @@ export interface StreamStats {
   resyncs: number;
 }
 
+export type SetTimerFn = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+export type ClearTimerFn = (id: ReturnType<typeof setTimeout>) => void;
+
 export interface StreamClientOptions {
   onEvent: (e: StreamEvent) => void;
   onStatus: (s: StreamStatus) => void;
@@ -29,14 +32,14 @@ export interface StreamClientOptions {
   backoff?: { baseMs: number; maxMs: number };
   now?: () => number;
   random?: () => number;
-  setTimer?: typeof setTimeout;
-  clearTimer?: typeof clearTimeout;
+  setTimer?: SetTimerFn;
+  clearTimer?: ClearTimerFn;
 }
 
 export class StreamClient {
   private readonly opts: StreamClientOptions;
-  private readonly setTimer: typeof setTimeout;
-  private readonly clearTimer: typeof clearTimeout;
+  private readonly setTimer: SetTimerFn;
+  private readonly clearTimer: ClearTimerFn;
 
   private socket: WebSocketLike | null = null;
   private status: StreamStatus = "closed";
@@ -55,8 +58,8 @@ export class StreamClient {
 
   constructor(opts: StreamClientOptions) {
     this.opts = opts;
-    this.setTimer = opts.setTimer ?? setTimeout;
-    this.clearTimer = opts.clearTimer ?? clearTimeout;
+    this.setTimer = opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+    this.clearTimer = opts.clearTimer ?? ((id) => globalThis.clearTimeout(id));
   }
 
   public getStatus(): StreamStatus {
@@ -170,10 +173,34 @@ export class StreamClient {
     };
   }
 
+  private isControlPing(raw: string): boolean {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        !Array.isArray(parsed)
+      ) {
+        const rec = parsed as Record<string, unknown>;
+        return (
+          (rec["type"] === "ping" || rec["type"] === "heartbeat") &&
+          rec["seq"] === undefined
+        );
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   private handleIncomingMessage(rawData: unknown): void {
     this.resetHeartbeat();
 
     const text = typeof rawData === "string" ? rawData : String(rawData);
+    if (this.isControlPing(text)) {
+      return;
+    }
+
     const event = parseEnvelope(text);
     if (!event) {
       this.stats.dropped++;

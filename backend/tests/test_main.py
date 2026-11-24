@@ -18,6 +18,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 import uvicorn
+from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from app.__main__ import assert_loopback, build_app, main
@@ -204,9 +205,11 @@ def test_main_runs_and_prints_token(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 
     run_called_with: dict[str, Any] = {}
 
-    def fake_run(app_instance: Any, host: str, port: int, log_config: Any) -> None:
+    def fake_run(app_instance: FastAPI, host: str, port: int, log_config: object) -> None:
         run_called_with["host"] = host
         run_called_with["port"] = port
+        with TestClient(app_instance, base_url=f"http://{host}:{port}") as client:
+            assert client.get("/api/health").status_code == 200
 
     monkeypatch.setattr(uvicorn, "run", fake_run)
 

@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   codemap as codemapApi,
@@ -10,6 +10,7 @@ import {
   vault as vaultApi,
   workers as workersApi,
 } from "../../api/endpoints";
+import { useChatsStore } from "../../store/chats";
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
@@ -20,7 +21,7 @@ import {
   SettingsModal,
   validateCustomEndpoint,
 } from "./SettingsModal";
-import { ModelsPanel, PURPOSE_KEYS } from "./ModelsPanel";
+import { ModelsPanel, TIER_METADATA } from "./ModelsPanel";
 
 // Polyfill native HTMLDialogElement methods and Clipboard for JSDOM
 beforeAll(() => {
@@ -59,6 +60,14 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       },
       workersPriority: ["claude-worker", "gemini-worker"],
       hooksStatus: { installed: true, ok: true },
+      uiMode: "focus",
+      theme: "dark",
+      defaultExecutionPolicy: "manual",
+      showExtraProviders: true,
+      securityGatesEnabled: true,
+      advancedWorkspaceEnabled: true,
+      doctorFixing: false,
+      doctorFixOutcomes: [],
       doctorResults: {
         ok: true,
         checks: [
@@ -131,7 +140,7 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
 
       const groqRow = screen.getByTestId("provider-row-groq");
-      const setKeyBtn = groqRow.querySelector("button")!;
+      const setKeyBtn = within(groqRow).getByRole("button", { name: /set key|replace key/i });
       fireEvent.click(setKeyBtn);
 
       const passwordInput = screen.getByLabelText("API key for groq");
@@ -147,7 +156,7 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
 
       const groqRow = screen.getByTestId("provider-row-groq");
-      const setKeyBtn = groqRow.querySelector("button")!;
+      const setKeyBtn = within(groqRow).getByRole("button", { name: /set key|replace key/i });
       fireEvent.click(setKeyBtn);
 
       const passwordInput = screen.getByLabelText("API key for groq");
@@ -388,54 +397,146 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       expect(geminiProbe).toHaveTextContent("FAIL");
       expect(geminiProbe).toHaveTextContent("Missing API token");
     });
+
+    it("normalizes non-array workersPriority values without crashing the Workers tab", async () => {
+      useSettingsStore.setState({
+        workersPriority: { priority: ["codex", "opencode"] } as unknown as string[],
+      });
+      vi.spyOn(workersApi, "priority").mockResolvedValueOnce(
+        { priority: ["claude_code", "codex"] } as unknown as string[],
+      );
+
+      render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
+
+      expect(screen.getByTestId("tab-workers")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Move codex down" })).toBeInTheDocument();
+
+      await useSettingsStore.getState().loadWorkersPriority();
+      expect(useSettingsStore.getState().workersPriority).toEqual([
+        "claude_code",
+        "codex",
+      ]);
+    });
+
+    it("renders Installed / Not installed from backend hooks array and skips hooksStatus when no project is active", () => {
+      useSettingsStore.setState({
+        hooksStatus: {
+          hooks: [
+            { name: "pre-commit", installed: true, managed: true, has_backup: false },
+          ],
+          git_initialized: true,
+        },
+      });
+      const { rerender } = render(
+        <SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />,
+      );
+      expect(screen.getByTestId("hooks-status")).toHaveTextContent("Installed");
+
+      useSettingsStore.setState({
+        hooksStatus: {
+          hooks: [
+            { name: "pre-commit", installed: false, managed: false, has_backup: false },
+          ],
+          git_initialized: false,
+        },
+      });
+      rerender(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
+      expect(screen.getByTestId("hooks-status")).toHaveTextContent("Not installed");
+
+      cleanup();
+      useProjectsStore.setState({ projects: [], activeProjectId: null });
+      useSettingsStore.setState({ hooksStatus: null });
+      const loadHooksSpy = vi
+        .spyOn(useSettingsStore.getState(), "loadHooksStatus")
+        .mockResolvedValue();
+
+      render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
+
+      expect(loadHooksSpy).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: "Install/Repair hooks" }),
+      ).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Remove hooks" })).toBeDisabled();
+    });
+
+    it("skips project-scoped /llm/* requests with 'default' when no project is active", () => {
+      useProjectsStore.setState({ projects: [], activeProjectId: null });
+      const loadRoutesSpy = vi
+        .spyOn(useSettingsStore.getState(), "loadRoutes")
+        .mockResolvedValue();
+      const loadPrivacySpy = vi
+        .spyOn(useSettingsStore.getState(), "loadPrivacy")
+        .mockResolvedValue();
+      const loadUsageSpy = vi
+        .spyOn(useSettingsStore.getState(), "loadUsage")
+        .mockResolvedValue();
+      const loadBudgetSpy = vi
+        .spyOn(useSettingsStore.getState(), "loadBudget")
+        .mockResolvedValue();
+
+      render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="models" />);
+      expect(screen.queryByTestId("settings-nav-budget")).toBeNull();
+      fireEvent.click(screen.getByTestId("settings-nav-general"));
+
+      expect(loadRoutesSpy).not.toHaveBeenCalled();
+      expect(loadPrivacySpy).not.toHaveBeenCalled();
+      expect(loadUsageSpy).not.toHaveBeenCalled();
+      expect(loadBudgetSpy).not.toHaveBeenCalled();
+    });
   });
 
   // ==========================================================================
-  // Safety Modes & Budget
+  // General & Appearance, Project Permissions & Stage Routing
   // ==========================================================================
 
-  describe("Safety Modes and Budget", () => {
+  describe("General, Appearance, and Project Permissions", () => {
+    it("switches Interface Layout, execution policy, and theme in General & Appearance without a Budget tab", () => {
+      render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="general" />);
+
+      expect(screen.queryByTestId("settings-nav-budget")).toBeNull();
+      expect(screen.getByTestId("tab-general")).toBeInTheDocument();
+
+      expect(screen.queryByTestId("interface-layout-selector")).toBeNull();
+
+      fireEvent.click(screen.getByTestId("policy-card-turbo"));
+      expect(useSettingsStore.getState().defaultExecutionPolicy).toBe("turbo");
+      fireEvent.click(screen.getByTestId("policy-card-manual"));
+      expect(useSettingsStore.getState().defaultExecutionPolicy).toBe("manual");
+
+      fireEvent.click(screen.getByTestId("theme-option-dark"));
+      expect(useSettingsStore.getState().theme).toBe("dark");
+    });
+
     it("safety modes are read-only with source 'set in policy.toml' when no endpoint exists", () => {
       render(
         <SettingsModal
           open={true}
           onClose={vi.fn()}
-          defaultTab="safety"
+          defaultTab="project"
           hasSafetyModesApi={false}
         />
       );
 
       expect(screen.getByText("set in policy.toml")).toBeInTheDocument();
-      expect(screen.getByTestId("safety-readonly-panel")).toHaveTextContent("warn");
+      expect(screen.getByTestId("safety-readonly-panel")).toHaveTextContent("off");
       expect(screen.getByTestId("safety-readonly-panel")).toHaveTextContent("advisory");
       expect(screen.queryByTestId("safety-controls-panel")).toBeNull();
     });
 
-    it("safety modes provide controls when endpoint exists", () => {
+    it("project permissions and safety controls render when endpoint exists", () => {
       render(
         <SettingsModal
           open={true}
           onClose={vi.fn()}
-          defaultTab="safety"
+          defaultTab="project"
           hasSafetyModesApi={true}
         />
       );
 
+      expect(screen.getByTestId("project-permissions-card")).toBeInTheDocument();
+      expect(screen.getByTestId("project-4tier-profile-card")).toBeInTheDocument();
       expect(screen.getByTestId("safety-controls-panel")).toBeInTheDocument();
       expect(screen.getByLabelText("Mutation mode")).toBeInTheDocument();
-    });
-
-    it("budget displays daily quota and spend", () => {
-      render(
-        <SettingsModal
-          open={true}
-          onClose={vi.fn()}
-          defaultTab="budget"
-          hasBudgetEditEndpoint={false}
-        />
-      );
-
-      expect(screen.getByTestId("budget-display")).toHaveTextContent("$5.00");
     });
   });
 
@@ -482,6 +583,175 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
         "winget install BurntSushi.ripgrep.MSVC"
       );
     });
+
+    it("auto-runs diagnostics on open when uncached and triggers Fix safe issues", async () => {
+      useSettingsStore.setState({ doctorResults: null, doctorFixOutcomes: [] });
+      const diagnoseSpy = vi.spyOn(doctorApi, "diagnose").mockResolvedValue({
+        ok: true,
+        overall: "WARN",
+        counts: { ok: 1, warn: 1, fail: 0 },
+        checks: [
+          { id: "python.runtime", check: "Python Runtime", group: "python", status: "OK", cause: "" },
+          {
+            id: "workspace.dirs",
+            check: "Workspace Directories",
+            group: "dirs",
+            status: "WARN",
+            cause: "Missing dirs",
+            fix_command: "mkdir data",
+          },
+        ],
+      });
+      const fixSpy = vi.spyOn(doctorApi, "fixSafe").mockResolvedValue({
+        ok: true,
+        overall: "OK",
+        counts: { ok: 2, warn: 0, fail: 0 },
+        checks: [
+          { id: "python.runtime", check: "Python Runtime", group: "python", status: "OK", cause: "" },
+          { id: "workspace.dirs", check: "Workspace Directories", group: "dirs", status: "OK", cause: "" },
+        ],
+        outcomes: [
+          { check_id: "workspace.dirs", applied: true, message: "Created missing dirs" },
+        ],
+      });
+
+      render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="doctor" hasDoctorEndpoint={true} />);
+
+      await waitFor(() => {
+        expect(diagnoseSpy).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId("doctor-row-workspace.dirs")).toHaveTextContent("WARN");
+      });
+
+      const fixBtn = screen.getByTestId("doctor-fix-safe-btn");
+      fireEvent.click(fixBtn);
+
+      await waitFor(() => {
+        expect(fixSpy).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId("doctor-fix-outcomes")).toHaveTextContent("Created missing dirs");
+        expect(screen.getByTestId("doctor-row-workspace.dirs")).toHaveTextContent("OK");
+      });
+    });
+
+    it("runs 0-token safe fix then dispatches Deep Analyze & AI Bug Fix to agent chat and supports per-row AI Fix", async () => {
+      const onCloseSpy = vi.fn();
+      useProjectsStore.setState({
+        projects: [
+          {
+            id: "self-proj",
+            name: "Gladron Core (Self-Update)",
+            repo_path: "C:/repo/gladron_core",
+            base_branch: "main",
+            created_at: "2026-11-01T00:00:00Z",
+          },
+        ],
+        activeProjectId: "self-proj",
+      });
+      useChatsStore.setState({
+        byProject: {
+          "self-proj": {
+            sessions: [
+              {
+                id: "chat-self-1",
+                title: "Self-Heal",
+                provider: "antigravity_cli",
+                model: "gemini-4-neon-medium",
+                created_at: "2026-11-01T00:00:00Z",
+                updated_at: "2026-11-01T00:00:00Z",
+              },
+            ],
+            activeId: "chat-self-1",
+            messages: { "chat-self-1": [] },
+            hasMore: { "chat-self-1": false },
+            sending: false,
+            sendStartedAtByChatId: {},
+            error: null,
+          },
+        },
+      });
+      const sendSpy = vi
+        .spyOn(useChatsStore.getState(), "send")
+        .mockResolvedValue(undefined);
+      const fixSpy = vi.spyOn(doctorApi, "fixSafe").mockResolvedValue({
+        ok: true,
+        overall: "FAIL",
+        counts: { ok: 1, warn: 0, fail: 1 },
+        checks: [
+          { id: "brain.health", check: "Brain health", group: "brain", status: "OK", cause: "" },
+          {
+            id: "workers.adapters",
+            check: "Worker adapter availability",
+            group: "workers",
+            status: "FAIL",
+            cause: "no adapter ok",
+            fix_command: "agy login",
+          },
+        ],
+        outcomes: [
+          { check_id: "brain.health", applied: true, message: "scaffolded 5 brain file(s)" },
+        ],
+      });
+
+      useSettingsStore.setState({
+        doctorFixOutcomes: [],
+        doctorResults: {
+          ok: true,
+          overall: "FAIL",
+          counts: { ok: 0, warn: 0, fail: 2 },
+          checks: [
+            {
+              id: "brain.health",
+              check: "Brain health",
+              group: "brain",
+              status: "FAIL",
+              cause: "missing core brain files",
+              fix_command: "POST /api/doctor/fix",
+            },
+            {
+              id: "workers.adapters",
+              check: "Worker adapter availability",
+              group: "workers",
+              status: "FAIL",
+              cause: "no adapter ok",
+              fix_command: "agy login",
+            },
+          ],
+        },
+      });
+
+      render(
+        <SettingsModal
+          open={true}
+          onClose={onCloseSpy}
+          defaultTab="doctor"
+          hasDoctorEndpoint={true}
+        />,
+      );
+
+      // 1. Header "Deep Analyze & AI Bug Fix" runs safe fixes first, then dispatches remaining FAIL to chat
+      fireEvent.click(screen.getByTestId("doctor-deep-analyze-fix-btn"));
+
+      await waitFor(() => {
+        expect(fixSpy).toHaveBeenCalledTimes(1);
+        expect(onCloseSpy).toHaveBeenCalledTimes(1);
+        expect(sendSpy).toHaveBeenCalledTimes(1);
+      });
+      const [sentPid, sentChatId, sentPrompt, sentMode] = sendSpy.mock.calls[0]!;
+      expect(sentPid).toBe("self-proj");
+      expect(sentChatId).toBe("chat-self-1");
+      expect(sentMode).toBe("agent");
+      expect(sentPrompt).toContain("workers.adapters");
+      expect(sentPrompt).toContain("no adapter ok");
+      expect(sentPrompt).toContain("agy login");
+
+      // 2. Per-row "AI Fix" button dispatches that specific check directly
+      const rowAiFixBtn = screen.getByTestId("doctor-row-ai-fix-workers.adapters");
+      fireEvent.click(rowAiFixBtn);
+
+      await waitFor(() => {
+        expect(sendSpy).toHaveBeenCalledTimes(2);
+        expect(onCloseSpy).toHaveBeenCalledTimes(2);
+      });
+    });
   });
 
   // ==========================================================================
@@ -504,22 +774,18 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       const diagBtn = screen.getByRole("button", { name: "Run diagnostics" });
       fireEvent.click(diagBtn);
 
-      // Now at Step 2
       expect(screen.getByTestId("onboarding-step-2")).toBeInTheDocument();
       const skipBtn2 = screen.getByRole("button", { name: "Skip for now" });
       fireEvent.click(skipBtn2);
 
-      // Now at Step 3
       expect(screen.getByTestId("onboarding-step-3")).toBeInTheDocument();
       const skipBtn3 = screen.getByRole("button", { name: "Skip for now" });
       fireEvent.click(skipBtn3);
 
-      // Now at Step 4
       expect(screen.getByTestId("onboarding-step-4")).toBeInTheDocument();
       const skipBtn4 = screen.getByRole("button", { name: "Skip for now" });
       fireEvent.click(skipBtn4);
 
-      // Now at Step 5
       expect(screen.getByTestId("onboarding-step-5")).toBeInTheDocument();
       const skipBtn5 = screen.getByRole("button", { name: "Skip for now" });
       fireEvent.click(skipBtn5);
@@ -677,8 +943,6 @@ const MODEL_USAGE = {
 };
 
 describe("ModelsPanel and project-scoped settings", () => {
-  let putRoutesSpy: MockInstance;
-
   beforeEach(() => {
     useProjectsStore.setState({
       projects: [
@@ -714,7 +978,7 @@ describe("ModelsPanel and project-scoped settings", () => {
     });
     vi.spyOn(useSettingsStore.getState(), "loadCatalog").mockResolvedValue();
     vi.spyOn(useSettingsStore.getState(), "loadUsage").mockResolvedValue();
-    putRoutesSpy = vi.spyOn(llmApi, "putRoutes").mockResolvedValue({ ok: true });
+    vi.spyOn(llmApi, "putRoutes").mockResolvedValue({ ok: true });
   });
 
   afterEach(() => {
@@ -732,18 +996,19 @@ describe("ModelsPanel and project-scoped settings", () => {
     expect(screen.getByTestId("brand-row-groq")).toHaveTextContent("No key");
   });
 
-  it("lists the selected brand models with project usage numbers", () => {
+  it("lists the selected brand models cleanly without price, context, or usage clutter", () => {
     render(<ModelsPanel projectId="p1" />);
 
     fireEvent.click(screen.getByTestId("brand-row-openai"));
 
-    expect(screen.getByTestId("model-row-openai-large")).toBeInTheDocument();
-    expect(screen.getByTestId("model-usage-openai-large")).toHaveTextContent(
-      "120 in · 30 out · 4 calls · $0.12",
-    );
-    expect(screen.getByTestId("model-row-openai-large")).toHaveTextContent(
-      "$3.00 in · $15.00 out / 1M",
-    );
+    const row = screen.getByTestId("model-row-openai-large");
+    expect(row).toBeInTheDocument();
+    expect(row).toHaveTextContent("openai-large");
+    expect(row).not.toHaveTextContent("$3.00");
+    expect(row).not.toHaveTextContent("MTok");
+    expect(row).not.toHaveTextContent("128000");
+    expect(screen.queryByTestId("model-usage-openai-large")).toBeNull();
+    expect(screen.queryByTestId("usage-totals")).toBeNull();
     expect(screen.getByTestId("model-row-openai-mini")).toBeInTheDocument();
   });
 
@@ -769,73 +1034,59 @@ describe("ModelsPanel and project-scoped settings", () => {
     });
   });
 
-  it("saves default primary and fallback for project A without touching project B", async () => {
-    vi.useFakeTimers();
+  it("renders only the canonical 4-tier global model configuration with no per-purpose overrides", async () => {
+    const putGlobalSpy = vi
+      .spyOn(llmApi, "putGlobalTiers")
+      .mockImplementation((body) => Promise.resolve(body));
+    vi.spyOn(llmApi, "getGlobalTiers").mockResolvedValue({
+      tier1_architect: { provider: "anthropic", model: "anthropic-large" },
+      tier2_coder: { provider: "openai", model: "openai-large" },
+      tier3_reviewer: { provider: "gemini", model: "gemini-large" },
+      tier4_fast: { provider: "openai", model: "openai-mini" },
+    });
+
     render(<ModelsPanel projectId="p1" />);
 
-    fireEvent.change(screen.getByLabelText("Default primary brand"), {
+    expect(TIER_METADATA.map((t) => t.key)).toEqual([
+      "tier1_architect",
+      "tier2_coder",
+      "tier3_reviewer",
+      "tier4_fast",
+    ]);
+    expect(screen.getAllByTestId(/^tier-row-/)).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: "Per-purpose overrides" })).toBeNull();
+    expect(screen.queryByTestId("per-purpose-list")).toBeNull();
+    expect(screen.queryByLabelText("Default fallback brand")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("tier-provider-tier1_architect"), {
       target: { value: "openai" },
     });
-    fireEvent.change(screen.getByLabelText("Default fallback brand"), {
-      target: { value: "gemini" },
-    });
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
+    await waitFor(() => {
+      expect(putGlobalSpy).toHaveBeenCalled();
     });
-
-    expect(putRoutesSpy).toHaveBeenCalledWith("p1", {
-      routes: {
-        default: {
-          provider: "openai",
-          model: "openai-large",
-          fallback_provider: "gemini",
-          fallback_model: "gemini-large",
-        },
-      },
-    });
-    expect(useSettingsStore.getState().routesByProject["p2"]?.default).toEqual({
-      provider: "openai",
-      model: "openai-mini",
-    });
-    vi.useRealTimers();
+    const lastCall = putGlobalSpy.mock.calls.at(-1)?.[0];
+    expect(lastCall?.tier1_architect.provider).toBe("openai");
   });
 
-  it("shows exactly the 9 real purposes and rejects fallback equal to primary inline", async () => {
-    vi.useFakeTimers();
+  it("auto-selects optimal 4 tiers when Auto-Select Optimal 4 Tiers is clicked", async () => {
+    const putGlobalSpy = vi
+      .spyOn(llmApi, "putGlobalTiers")
+      .mockImplementation((body) => Promise.resolve(body));
+    vi.spyOn(llmApi, "getGlobalTiers").mockResolvedValue({
+      tier1_architect: { provider: "openai", model: "openai-mini" },
+      tier2_coder: { provider: "openai", model: "openai-mini" },
+      tier3_reviewer: { provider: "openai", model: "openai-mini" },
+      tier4_fast: { provider: "openai", model: "openai-mini" },
+    });
+
     render(<ModelsPanel projectId="p1" />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Per-purpose overrides" }));
+    fireEvent.click(screen.getByTestId("auto-select-optimal-4-tiers-btn"));
 
-    expect(PURPOSE_KEYS).toEqual([
-      "chat",
-      "decompose",
-      "inception",
-      "diagnose",
-      "audit",
-      "red_team",
-      "research",
-      "preflight",
-      "summarize",
-    ]);
-    expect(screen.getAllByTestId(/^purpose-row-/)).toHaveLength(9);
-
-    fireEvent.change(screen.getByLabelText("Default fallback brand"), {
-      target: { value: "anthropic" },
+    await waitFor(() => {
+      expect(putGlobalSpy).toHaveBeenCalled();
     });
-    fireEvent.change(screen.getByLabelText("Default fallback model"), {
-      target: { value: "anthropic-large" },
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-
-    expect(screen.getByTestId("route-validation-error")).toHaveTextContent(
-      "Fallback must differ from the primary model.",
-    );
-    expect(putRoutesSpy).not.toHaveBeenCalled();
-    vi.useRealTimers();
   });
 
   it("API keys section lists the 10 catalog brands", () => {
@@ -1112,7 +1363,7 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
 
     render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
 
-    expect(screen.getByRole("dialog")).toHaveClass("max-w-[1220px]");
+    expect(screen.getByRole("dialog")).toHaveClass("max-w-[920px]");
 
     await waitFor(() => {
       expect(screen.getByTestId("cli-tool-card-codex")).toBeInTheDocument();
@@ -1172,49 +1423,152 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
     });
   });
 
-  it("saves project budget via PUT /api/projects/{id}/llm/budget", async () => {
-    const budgetSpy = vi.spyOn(llmApi, "updateProjectBudget").mockResolvedValue({
-      spent_today: 0.5,
-      budget: 25.0,
-      remaining: 24.5,
-      share_used: 0.02,
-      warn: false,
+  it("collapses Setup Guide on click and dispatches Connect & Verify with Agent in agent mode", async () => {
+    const tools = makeCliToolCatalog();
+    vi.spyOn(workersApi, "catalog").mockResolvedValue({
+      tools,
+      synced_at: "2026-11-15T01:00:00Z",
+    });
+    vi.spyOn(workersApi, "getProjectConfig").mockResolvedValue({
+      project_id: "p1",
+      active_tool_id: "claude_code",
+      active_model_id: "claude-sonnet-4-5",
+      auto_sync_models: true,
+    });
+    const codexTool = tools.find((t) => t.tool_id === "codex")!;
+    const verifySpy = vi.spyOn(workersApi, "verifyTool").mockResolvedValue({
+      tool: { ...codexTool, installed: true, resolved_path: "C:/tools/codex.cmd" },
+      ready: true,
+      diagnostic: "codex verified ready",
+    });
+    const sendSpy = vi.fn().mockResolvedValue(undefined);
+    useChatsStore.setState({
+      byProject: {
+        p1: {
+          sessions: [
+            {
+              id: "chat-1",
+              title: "Setup Session",
+              provider: null,
+              model: null,
+              created_at: "2026-11-15T00:00:00Z",
+              updated_at: "2026-11-15T00:00:00Z",
+            },
+          ],
+          activeId: "chat-1",
+          messages: { "chat-1": [] },
+          hasMore: { "chat-1": false },
+          sending: false,
+          sendStartedAtByChatId: {},
+          error: null,
+        },
+      },
+      send: sendSpy,
     });
 
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="budget" />);
-
-    fireEvent.change(screen.getByLabelText("Daily budget amount"), {
-      target: { value: "25" },
-    });
-    fireEvent.click(screen.getByTestId("budget-save-btn"));
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
 
     await waitFor(() => {
-      expect(budgetSpy).toHaveBeenCalledWith("p1", 25);
-      expect(screen.getByTestId("budget-save-status")).toHaveTextContent("Budget saved");
-      expect(screen.getByTestId("budget-display")).toHaveTextContent("$25.00");
+      expect(screen.getByTestId("cli-setup-guide-toggle")).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId("cli-setup-steps")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("cli-setup-guide-toggle"));
+    expect(screen.queryByTestId("cli-setup-steps")).toBeNull();
+    fireEvent.click(screen.getByTestId("cli-setup-guide-toggle"));
+    expect(screen.getByTestId("cli-setup-steps")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("cli-connect-agent-codex"));
+    await waitFor(() => {
+      expect(verifySpy).toHaveBeenCalledWith("codex");
+      expect(sendSpy).toHaveBeenCalledWith(
+        "p1",
+        "chat-1",
+        expect.stringContaining("OpenAI Codex"),
+        "agent",
+      );
+      expect(screen.getByTestId("cli-agent-status-codex")).toHaveTextContent("Ready");
     });
   });
 
-  it("loads and saves safety modes via GET/PUT /api/projects/{id}/safety", async () => {
+  it("loads and saves project permissions, safety modes, and 4-stage model routing via PATCH /api/projects/{id}", async () => {
+    const tools = makeCliToolCatalog();
+    const baseCatalog = makeCatalog();
+    useSettingsStore.setState({
+      catalog: {
+        ...baseCatalog,
+        brands: baseCatalog.brands.map((b) =>
+          b.id === "openai" ? { ...b, key_set: true } : b,
+        ),
+      },
+    });
+    vi.spyOn(workersApi, "catalog").mockResolvedValue({
+      tools,
+      synced_at: "2026-11-15T01:00:00Z",
+    });
     const getSafetySpy = vi.spyOn(projectsApi, "getSafety").mockResolvedValue({
       mutation_mode: "warn",
       red_team: "advisory",
       visual_gate: "auto",
       strict_mode: true,
     });
-    const updateSafetySpy = vi.spyOn(projectsApi, "updateSafety").mockResolvedValue({
-      mutation_mode: "block",
-      red_team: "block_high",
-      visual_gate: "auto",
-      strict_mode: false,
+    const globalTiers = {
+      tier1_architect: { provider: "anthropic", model: "anthropic-large" },
+      tier2_coder: { provider: "openai", model: "openai-large" },
+      tier3_reviewer: { provider: "gemini", model: "gemini-large" },
+      tier4_fast: { provider: "openai", model: "openai-mini" },
+    };
+    vi.spyOn(llmApi, "getProjectTiers").mockResolvedValue({
+      project_id: "p1",
+      use_global_models: true,
+      overrides: {},
+      effective: globalTiers,
+      global_profile: globalTiers,
+      inherited_tiers: ["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"],
+    });
+    const putProjectTiersSpy = vi
+      .spyOn(llmApi, "putProjectTiers")
+      .mockImplementation((pid, body) =>
+        Promise.resolve({
+          project_id: pid,
+          use_global_models: body.use_global_models,
+          overrides: body.tiers ?? {},
+          effective: globalTiers,
+          global_profile: globalTiers,
+          inherited_tiers: body.use_global_models
+            ? ["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"]
+            : ["tier2_coder", "tier3_reviewer", "tier4_fast"],
+        }),
+      );
+    const patchSpy = vi.spyOn(projectsApi, "update").mockResolvedValue({
+      id: "p1",
+      name: "test-proj",
+      repo_path: "C:/test",
+      base_branch: "master",
+      created_at: "2026-11-08",
+      auto_pilot: true,
+      execution_policy: "turbo",
     });
 
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="safety" />);
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="project" />);
 
     await waitFor(() => {
       expect(getSafetySpy).toHaveBeenCalledWith("p1");
+      expect(screen.getByTestId("project-4tier-profile-card")).toBeInTheDocument();
     });
 
+    // Default: Use Global Model Preferences is checked and tier selectors are disabled
+    const useGlobalCheckbox = screen.getByTestId<HTMLInputElement>(
+      "project-use-global-models-checkbox",
+    );
+    expect(useGlobalCheckbox.checked).toBe(true);
+    expect(screen.getByTestId("project-tier-provider-tier1_architect")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("project-policy-turbo"));
+    fireEvent.change(screen.getByTestId("perm-workspace-scope"), {
+      target: { value: "repo_and_docs" },
+    });
+    fireEvent.click(screen.getByTestId("perm-external-dirs"));
     fireEvent.change(screen.getByLabelText("Mutation mode"), {
       target: { value: "block" },
     });
@@ -1222,17 +1576,45 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
       target: { value: "block_high" },
     });
     fireEvent.click(screen.getByLabelText("Strict mode"));
-    fireEvent.click(screen.getByTestId("safety-save-btn"));
+
+    // Uncheck Use Global Model Preferences -> enables per-tier customization
+    fireEvent.click(useGlobalCheckbox);
+    expect(screen.getByTestId("project-tier-provider-tier1_architect")).not.toBeDisabled();
+    fireEvent.change(screen.getByTestId("project-tier-provider-tier1_architect"), {
+      target: { value: "openai" },
+    });
+
+    fireEvent.click(screen.getByTestId("project-settings-save-btn"));
 
     await waitFor(() => {
-      expect(updateSafetySpy).toHaveBeenCalledWith("p1", {
-        mutation_mode: "block",
-        red_team: "block_high",
-        visual_gate: "auto",
-        strict_mode: false,
+      expect(patchSpy).toHaveBeenCalledWith("p1", {
+        execution_policy: "turbo",
+        auto_pilot: true,
+        permissions: {
+          workspace_scope: "repo_and_docs",
+          allow_external_dirs: false,
+          terminal_sandbox: "unrestricted",
+          network_access: true,
+          enforce_git_hooks: true,
+        },
+        safety: {
+          mutation_mode: "block",
+          red_team: "block_high",
+          visual_gate: "auto",
+          strict_mode: false,
+        },
       });
-      expect(screen.getByTestId("safety-save-status")).toHaveTextContent(
-        "Safety policy saved",
+      expect(putProjectTiersSpy).toHaveBeenCalledWith("p1", {
+        use_global_models: false,
+        tiers: {
+          tier1_architect: {
+            provider: "openai",
+            model: "openai-large",
+          },
+        },
+      });
+      expect(screen.getByTestId("project-settings-save-status")).toHaveTextContent(
+        "Project settings saved",
       );
     });
   });
@@ -1279,5 +1661,259 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
       );
     });
   });
+
+  it("renders antigravity_cli session-quota badges without API key controls", () => {
+    const base = makeCatalog();
+    useSettingsStore.setState({
+      catalog: {
+        brands: [
+          ...base.brands,
+          {
+            id: "antigravity_cli",
+            label: "Antigravity · Session Quota",
+            keyless: true,
+            local: false,
+            key_set: true,
+            models: 2,
+            status: "ok",
+            fetched_at: "2026-11-15T00:00:00Z",
+          },
+        ],
+        models: [
+          ...base.models,
+          {
+            id: "gemini-3.8-flash-high",
+            provider: "antigravity_cli",
+            context_window: 1_000_000,
+            input_price_per_mtok: 0,
+            output_price_per_mtok: 0,
+            tags: ["coding"],
+          },
+          {
+            id: "claude-sonnet-5-5-high",
+            provider: "antigravity_cli",
+            context_window: 200_000,
+            input_price_per_mtok: 0,
+            output_price_per_mtok: 0,
+            tags: ["reasoning"],
+          },
+        ],
+      },
+      routes: {
+        plan: { provider: "antigravity_cli", model: "gemini-3.8-flash-high" },
+        red_team: { provider: "antigravity_cli", model: "claude-sonnet-5-5-high" },
+      },
+    });
+
+    const { rerender } = render(
+      <SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />,
+    );
+    const agyRow = screen.getByTestId("provider-row-antigravity_cli");
+    expect(within(agyRow).getByTestId("provider-auth-badge-antigravity_cli")).toHaveTextContent(
+      "Session Quota",
+    );
+    expect(within(agyRow).getByTestId("key-state-antigravity_cli")).toHaveTextContent(
+      "Session Quota · Ready",
+    );
+    expect(within(agyRow).queryByRole("button", { name: "Set key" })).not.toBeInTheDocument();
+    expect(within(agyRow).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    expect(within(agyRow).getByRole("button", { name: "Test connection" })).toBeInTheDocument();
+
+    rerender(<SettingsModal open={true} onClose={vi.fn()} defaultTab="models" />);
+    expect(screen.getByTestId("antigravity-routing-banner")).toHaveTextContent(
+      "Session Quota · Included",
+    );
+    expect(screen.getByTestId("brand-row-antigravity_cli")).toHaveTextContent(
+      "Session Quota · Ready",
+    );
+  });
+
+  it("supports session-quota CLI auth badge, live model sync, and independent G6/G6R reviewer save", async () => {
+    const tools = makeCliToolCatalog();
+    const agyTool: CliToolEntry = {
+      tool_id: "antigravity",
+      display_name: "Antigravity CLI",
+      brand: "antigravity",
+      binary_names: ["agy"],
+      installed: true,
+      resolved_path: "C:/Users/operator/AppData/Local/agy/bin/agy.exe",
+      version: "1.5.9",
+      default_model: "gemini-3.8-flash-high",
+      available_models: [
+        {
+          id: "gemini-3.8-flash-high",
+          display_name: "Gemini 3.8 Flash (High)",
+          provider: "antigravity_cli",
+          brand: "antigravity_cli",
+          context_window: 1_000_000,
+          input_price_per_mtok: 0,
+          output_price_per_mtok: 0,
+          recommended: true,
+        },
+        {
+          id: "claude-sonnet-5-5-high",
+          display_name: "Claude Sonnet 5.5 (High)",
+          provider: "antigravity_cli",
+          brand: "antigravity_cli",
+          context_window: 200_000,
+          input_price_per_mtok: 0,
+          output_price_per_mtok: 0,
+        },
+      ],
+      setup_steps: (tools[0]?.setup_steps ?? []).map((s) => ({
+        ...s,
+        command: s.step_number === 3 ? "agy models" : s.command,
+      })),
+      docs_url: "https://antigravity.google/docs/cli",
+      env_var_name: "",
+      auth_mode: "session_quota",
+      requires_api_key: false,
+    };
+
+    vi.spyOn(workersApi, "catalog").mockResolvedValue({
+      tools: [agyTool, ...tools.filter((t) => t.tool_id !== "antigravity")],
+      synced_at: "2026-11-15T00:00:00Z",
+    });
+    vi.spyOn(workersApi, "getProjectConfig").mockResolvedValue({
+      project_id: "p1",
+      active_tool_id: "antigravity",
+      active_model_id: "gemini-3.8-flash-high",
+      auto_sync_models: true,
+      reviewer_tool_id: null,
+      reviewer_model_id: null,
+    });
+    const syncSpy = vi.spyOn(workersApi, "syncModels").mockResolvedValue({
+      tool_id: "antigravity",
+      sync_source: "live_cli",
+      models: [
+        ...agyTool.available_models,
+        {
+          id: "gpt-oss-120b-medium",
+          display_name: "GPT-OSS 120B (Medium)",
+          provider: "antigravity_cli",
+          brand: "antigravity_cli",
+          context_window: 128_000,
+          input_price_per_mtok: 0,
+          output_price_per_mtok: 0,
+        },
+      ],
+      synced_at: "2026-11-15T01:00:00Z",
+    });
+    const updateCfgSpy = vi.spyOn(workersApi, "updateProjectConfig").mockResolvedValue({
+      project_id: "p1",
+      active_tool_id: "antigravity",
+      active_model_id: "gemini-3.8-flash-high",
+      auto_sync_models: true,
+      reviewer_tool_id: "antigravity",
+      reviewer_model_id: "claude-sonnet-5-5-high",
+    });
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("cli-tool-auth-badge")).toHaveTextContent(
+        "No API Key Required · Session Quota",
+      );
+    });
+    expect(screen.getByTestId("local-gates-free-badge")).toHaveTextContent(
+      "Local G0–G5 Build & Tests: Always Free ($0)",
+    );
+
+    fireEvent.click(screen.getByTestId("cli-tool-sync-models-btn"));
+    await waitFor(() => {
+      expect(syncSpy).toHaveBeenCalledWith("antigravity");
+      expect(screen.getByTestId("cli-tool-sync-status")).toHaveTextContent(
+        "Synced 3 models (live CLI)",
+      );
+    });
+
+    fireEvent.change(screen.getByTestId("cli-reviewer-tool-select"), {
+      target: { value: "antigravity" },
+    });
+    fireEvent.change(screen.getByTestId("cli-reviewer-model-select"), {
+      target: { value: "claude-sonnet-5-5-high" },
+    });
+    fireEvent.click(screen.getByTestId("cli-tool-save-btn"));
+
+    await waitFor(() => {
+      expect(updateCfgSpy).toHaveBeenCalledWith("p1", {
+        active_tool_id: "antigravity",
+        active_model_id: "gemini-3.8-flash-high",
+        auto_sync_models: true,
+        reviewer_tool_id: "antigravity",
+        reviewer_model_id: "claude-sonnet-5-5-high",
+      });
+    });
+  });
+
+  it("deleteKey resolves canonical llm.<provider> vault name when deleting a provider key", async () => {
+    const delSpy = vi.spyOn(vaultApi, "delete").mockResolvedValue({ ok: true });
+    useSettingsStore.setState({
+      vaultKeys: [
+        { name: "llm.gemini", hasValue: true },
+        { name: "webhook.123", hasValue: true },
+      ],
+    });
+
+    await useSettingsStore.getState().deleteKey("gemini");
+
+    expect(delSpy).toHaveBeenCalledWith("llm.gemini");
+    expect(useSettingsStore.getState().vaultKeys).toEqual([
+      { name: "webhook.123", hasValue: true },
+    ]);
+  });
 });
 
+
+
+describe("Antigravity & Google Gemini default visibility + optional security", () => {
+  it("hides non-Antigravity and non-Google providers by default until toggled on", () => {
+    useSettingsStore.setState({
+      showExtraProviders: false,
+      enabledProviders: ["antigravity_cli", "gemini"],
+      securityGatesEnabled: false,
+      advancedWorkspaceEnabled: false,
+      catalog: null,
+    });
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
+
+    expect(screen.getByTestId("provider-row-antigravity_cli")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-row-gemini")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-row-codex_cli")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-switch-antigravity_cli")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("provider-switch-gemini")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("provider-switch-codex_cli")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("provider-switch-openai")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("provider-switch-groq")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("provider-switch-anthropic")).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByTestId("settings-nav-doctor")).toBeNull();
+
+    // Toggle ChatGPT Pro · Codex CLI ON, then OFF
+    fireEvent.click(screen.getByTestId("provider-switch-codex_cli"));
+    expect(screen.getByTestId("provider-switch-codex_cli")).toHaveAttribute("aria-checked", "true");
+    expect(useSettingsStore.getState().enabledProviders).toContain("codex_cli");
+
+    fireEvent.click(screen.getByTestId("provider-switch-codex_cli"));
+    expect(screen.getByTestId("provider-switch-codex_cli")).toHaveAttribute("aria-checked", "false");
+    expect(useSettingsStore.getState().enabledProviders).not.toContain("codex_cli");
+  });
+
+  it("renders the Google API tab with the 3 free-tier quota and embedding toggles", () => {
+    cleanup();
+    useSettingsStore.setState({
+      geminiQuotaOnlyModels: true,
+      geminiAutoRotateQuota: true,
+      geminiEmbeddingsEnabled: false,
+    });
+
+    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="general" />);
+
+    fireEvent.click(screen.getByTestId("settings-nav-google_pro"));
+    expect(screen.getByTestId("tab-google-pro")).toBeInTheDocument();
+    expect(screen.getByTestId("toggle-gemini-quota-only")).toBeChecked();
+    expect(screen.getByTestId("toggle-gemini-auto-rotate")).toBeChecked();
+    expect(screen.getByTestId("toggle-gemini-embeddings")).not.toBeChecked();
+    expect(screen.queryByTestId("toggle-gemini-search-grounding")).toBeNull();
+  });
+});

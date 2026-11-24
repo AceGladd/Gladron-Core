@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.graphify_provider import (
     GraphifyFacts,
     GraphifyProvider,
@@ -17,8 +18,10 @@ from app.codemap.graphify_provider import (
 from app.codemap.provider import (
     Confidence,
     EdgeKind,
+    ProbeResultTuple,
     SymbolKind,
 )
+from app.codemap.registry import ProviderRegistry
 from app.core.errors import ExecError, ValidationFailure
 
 
@@ -515,3 +518,134 @@ def test_provider_argument_validation_nul_and_length(
 
     with pytest.raises(ValidationFailure):
         provider.explain(out_dir, long_str)
+
+
+def test_graphify_probe_result_compatible_with_registry_resolve(
+    fake_cli_path: Path,
+    tmp_path: Path,
+) -> None:
+    """Verify GraphifyProvider.probe() returns ProbeResultTuple with .ok/.detail for ProviderRegistry."""
+    facts = load_facts()
+    incomplete_facts = GraphifyFacts(
+        source=facts.source,
+        reviewed=facts.reviewed,
+        commands=facts.commands,
+        output_dir_name=facts.output_dir_name,
+        output_graph_json=facts.output_graph_json,
+        output_report=facts.output_report,
+        output_html=facts.output_html,
+        output_relocatable=facts.output_relocatable,
+        allowed_versions=facts.allowed_versions,
+        schema_version_key=facts.schema_version_key,
+        graphify_version_key=facts.graphify_version_key,
+        schema_map=facts.schema_map,
+        kind_map_nodes=facts.kind_map_nodes,
+        kind_map_edges=facts.kind_map_edges,
+        exit_codes=facts.exit_codes,
+        missing_commands=("build",),
+    )
+    failing_graphify = GraphifyProvider(
+        command_prefix=[sys.executable, str(fake_cli_path)],
+        facts=incomplete_facts,
+        sandbox_home=tmp_path / "sandbox_bad",
+    )
+    probe_bad = failing_graphify.probe()
+    assert isinstance(probe_bad, ProbeResultTuple)
+    assert probe_bad.ok is False
+    assert "build" in probe_bad.detail
+    ok_flag, detail_msg = probe_bad
+    assert ok_flag is False
+    assert "build" in detail_msg
+
+    builtin = BuiltinAstProvider()
+    fallback_registry = ProviderRegistry(
+        {"graphify": failing_graphify, "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    chosen, degraded = fallback_registry.resolve()
+    assert chosen is builtin
+    assert degraded is True
+
+    working_graphify = GraphifyProvider(
+        command_prefix=[sys.executable, str(fake_cli_path)],
+        facts=facts,
+        sandbox_home=tmp_path / "sandbox_ok",
+    )
+    preferred_registry = ProviderRegistry(
+        {"graphify": working_graphify, "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    chosen_pref, degraded_pref = preferred_registry.resolve()
+    assert chosen_pref is working_graphify
+    assert degraded_pref is False
+
+
+def test_resolve_graphify_command_prefix_prefers_isolated_venv_and_falls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """resolve_graphify_command_prefix prefers env -> tools venv -> repo venv -> fallback."""
+    import shutil
+
+    from app.codemap import graphify_provider as gp
+
+    monkeypatch.delenv("GLADRON_GRAPHIFY_PYTHON", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    tools_dir = tmp_path / "tools"
+    repo_root = tmp_path / "repo"
+    tools_py = tools_dir / "graphify-venv" / "Scripts" / "python.exe"
+    repo_py = repo_root / ".gladron" / "tools" / "graphify-venv" / "Scripts" / "python.exe"
+    env_py = tmp_path / "custom" / "python.exe"
+
+    # 1. Nothing exists -> fallback to sys.executable
+    assert gp.resolve_graphify_command_prefix(
+        tools_dir=tools_dir,
+        repo_root=repo_root,
+        verify=True,
+    ) == (sys.executable, "-m", "graphify")
+
+    # 2. Repo-local .gladron/tools/graphify-venv exists and is runnable
+    repo_py.parent.mkdir(parents=True, exist_ok=True)
+    repo_py.write_text("", encoding="utf-8")
+    monkeypatch.setattr(gp, "_is_graphify_candidate_runnable", lambda cmd, cwd: cmd[0] == str(repo_py))
+    assert gp.resolve_graphify_command_prefix(
+        tools_dir=tools_dir,
+        repo_root=repo_root,
+        verify=True,
+    ) == (str(repo_py), "-m", "graphify")
+
+    # 3. tools_dir/graphify-venv takes precedence over repo-local venv when runnable
+    tools_py.parent.mkdir(parents=True, exist_ok=True)
+    tools_py.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        gp,
+        "_is_graphify_candidate_runnable",
+        lambda cmd, cwd: cmd[0] in {str(tools_py), str(repo_py)},
+    )
+    assert gp.resolve_graphify_command_prefix(
+        tools_dir=tools_dir,
+        repo_root=repo_root,
+        verify=True,
+    ) == (str(tools_py), "-m", "graphify")
+
+    # 4. GLADRON_GRAPHIFY_PYTHON takes highest precedence when runnable
+    env_py.parent.mkdir(parents=True, exist_ok=True)
+    env_py.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GLADRON_GRAPHIFY_PYTHON", str(env_py))
+    monkeypatch.setattr(gp, "_is_graphify_candidate_runnable", lambda cmd, cwd: True)
+    assert gp.resolve_graphify_command_prefix(
+        tools_dir=tools_dir,
+        repo_root=repo_root,
+        verify=True,
+    ) == (str(env_py), "-m", "graphify")
+
+    # 5. If no candidate is runnable, fall back cleanly to sys.executable
+    monkeypatch.setattr(gp, "_is_graphify_candidate_runnable", lambda cmd, cwd: False)
+    assert gp.resolve_graphify_command_prefix(
+        tools_dir=tools_dir,
+        repo_root=repo_root,
+        verify=True,
+    ) == (sys.executable, "-m", "graphify")

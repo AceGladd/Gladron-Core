@@ -945,6 +945,11 @@
             "title": "Contradictions",
             "type": "integer"
           },
+          "dead_weight": {
+            "default": 0,
+            "title": "Dead Weight",
+            "type": "integer"
+          },
           "duplicates": {
             "default": 0,
             "title": "Duplicates",
@@ -953,6 +958,16 @@
           "findings_count": {
             "default": 0,
             "title": "Findings Count",
+            "type": "integer"
+          },
+          "linked_pairs_skipped": {
+            "default": 0,
+            "title": "Linked Pairs Skipped",
+            "type": "integer"
+          },
+          "stale_anchors": {
+            "default": 0,
+            "title": "Stale Anchors",
             "type": "integer"
           }
         },
@@ -986,6 +1001,23 @@
       "BrainHealthResponse": {
         "additionalProperties": false,
         "properties": {
+          "brain_version": {
+            "default": "3.22.0",
+            "title": "Brain Version",
+            "type": "string"
+          },
+          "hygiene_notices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hygiene Notices",
+            "type": "array"
+          },
+          "indexed_passages": {
+            "default": 0,
+            "title": "Indexed Passages",
+            "type": "integer"
+          },
           "last_audit": {
             "anyOf": [
               {
@@ -1018,6 +1050,9 @@
             ],
             "title": "Profile",
             "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/BrainUsageSummaryView"
           }
         },
         "title": "BrainHealthResponse",
@@ -1083,6 +1118,83 @@
         "title": "BrainProfileResponse",
         "type": "object"
       },
+      "BrainRejectLessonRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "BrainRejectLessonRequest",
+        "type": "object"
+      },
+      "BrainSearchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "abstain_coverage": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstain Coverage"
+          },
+          "also_queries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Also Queries",
+            "type": "array"
+          },
+          "max_passages": {
+            "default": 5,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Max Passages",
+            "type": "integer"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "share": {
+            "default": "balanced",
+            "enum": [
+              "top",
+              "balanced"
+            ],
+            "title": "Share",
+            "type": "string"
+          },
+          "strip_fillers": {
+            "default": true,
+            "title": "Strip Fillers",
+            "type": "boolean"
+          },
+          "token_budget": {
+            "default": 1200,
+            "maximum": 16000.0,
+            "minimum": 100.0,
+            "title": "Token Budget",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "BrainSearchRequest",
+        "type": "object"
+      },
       "BrainSelfTestSummaryView": {
         "additionalProperties": false,
         "properties": {
@@ -1125,6 +1237,43 @@
           "files"
         ],
         "title": "BrainTreeResponse",
+        "type": "object"
+      },
+      "BrainUsageSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "cited": {
+            "default": 0,
+            "title": "Cited",
+            "type": "integer"
+          },
+          "dead_weight": {
+            "default": 0,
+            "title": "Dead Weight",
+            "type": "integer"
+          },
+          "injected": {
+            "default": 0,
+            "title": "Injected",
+            "type": "integer"
+          },
+          "ok": {
+            "default": 0,
+            "title": "Ok",
+            "type": "integer"
+          },
+          "stale": {
+            "default": 0,
+            "title": "Stale",
+            "type": "integer"
+          },
+          "wrong": {
+            "default": 0,
+            "title": "Wrong",
+            "type": "integer"
+          }
+        },
+        "title": "BrainUsageSummaryView",
         "type": "object"
       },
       "BudgetUpdateRequest": {
@@ -6295,6 +6444,94 @@
         "title": "PutSecretRequest",
         "type": "object"
       },
+      "PutUiPreferencesRequest": {
+        "additionalProperties": false,
+        "description": "Partial update payload for PUT /api/system/preferences.",
+        "properties": {
+          "advanced_workspace_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advanced Workspace Enabled"
+          },
+          "enabled_providers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled Providers"
+          },
+          "gemini_auto_rotate_quota": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gemini Auto Rotate Quota"
+          },
+          "gemini_embeddings_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gemini Embeddings Enabled"
+          },
+          "gemini_quota_only_models": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gemini Quota Only Models"
+          },
+          "security_gates_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Gates Enabled"
+          },
+          "show_extra_providers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Extra Providers"
+          }
+        },
+        "title": "PutUiPreferencesRequest",
+        "type": "object"
+      },
       "PutUnifiedProfileRequest": {
         "additionalProperties": false,
         "description": "Single-choice CLI tool + primary + optional small/fast model profile selection payload.",
@@ -7936,6 +8173,51 @@
         "title": "UiLogIngestResponse",
         "type": "object"
       },
+      "UiPreferencesResponse": {
+        "additionalProperties": false,
+        "description": "Persisted streamlined UI, provider visibility, and optional security toggles.",
+        "properties": {
+          "advanced_workspace_enabled": {
+            "default": false,
+            "title": "Advanced Workspace Enabled",
+            "type": "boolean"
+          },
+          "enabled_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enabled Providers",
+            "type": "array"
+          },
+          "gemini_auto_rotate_quota": {
+            "default": true,
+            "title": "Gemini Auto Rotate Quota",
+            "type": "boolean"
+          },
+          "gemini_embeddings_enabled": {
+            "default": false,
+            "title": "Gemini Embeddings Enabled",
+            "type": "boolean"
+          },
+          "gemini_quota_only_models": {
+            "default": true,
+            "title": "Gemini Quota Only Models",
+            "type": "boolean"
+          },
+          "security_gates_enabled": {
+            "default": false,
+            "title": "Security Gates Enabled",
+            "type": "boolean"
+          },
+          "show_extra_providers": {
+            "default": false,
+            "title": "Show Extra Providers",
+            "type": "boolean"
+          }
+        },
+        "title": "UiPreferencesResponse",
+        "type": "object"
+      },
       "UnifiedModelProfile": {
         "additionalProperties": false,
         "description": "Canonical single-source view of a project's CLI tool + 2-tier model profile.",
@@ -8504,6 +8786,28 @@
           }
         },
         "summary": "Get Builder State",
+        "tags": [
+          "builder",
+          "rules"
+        ]
+      }
+    },
+    "/api/builder/stop": {
+      "post": {
+        "operationId": "stop_builder_batch_api_builder_stop_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSessionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stop Builder Batch",
         "tags": [
           "builder",
           "rules"
@@ -11921,7 +12225,7 @@
     },
     "/api/projects/{project_id}/brain/audit": {
       "post": {
-        "description": "Run deterministic 0-token Memory Audit (contradictions, duplicates, broken links).",
+        "description": "Run deterministic 0-token V3.22 Memory Audit including LessonStore anchors & dead-weight.",
         "operationId": "post_brain_audit_api_projects__project_id__brain_audit_post",
         "parameters": [
           {
@@ -12009,7 +12313,7 @@
     },
     "/api/projects/{project_id}/brain/health": {
       "get": {
-        "description": "Return V8 Brain operating profile, LessonStore counts, and latest audit/self-test.",
+        "description": "Return V3.22 Brain operating profile, LessonStore counts, usage, hygiene & audit/self-test.",
         "operationId": "get_brain_health_api_projects__project_id__brain_health_get",
         "parameters": [
           {
@@ -12045,6 +12349,185 @@
           }
         },
         "summary": "Get Brain Health"
+      }
+    },
+    "/api/projects/{project_id}/brain/lessons": {
+      "get": {
+        "description": "List stored LessonStore records with content-bound confirmation codes (V3.21/V3.22).",
+        "operationId": "list_brain_lessons_api_projects__project_id__brain_lessons_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "candidate",
+                    "confirmed",
+                    "dormant",
+                    "discarded"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Brain Lessons Api Projects  Project Id  Brain Lessons Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Brain Lessons"
+      }
+    },
+    "/api/projects/{project_id}/brain/lessons/{lesson_id}/approve": {
+      "post": {
+        "description": "Confirm a candidate lesson in LessonStore.",
+        "operationId": "approve_brain_lesson_api_projects__project_id__brain_lessons__lesson_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Brain Lesson Api Projects  Project Id  Brain Lessons  Lesson Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Brain Lesson"
+      }
+    },
+    "/api/projects/{project_id}/brain/lessons/{lesson_id}/reject": {
+      "post": {
+        "description": "Discard a candidate lesson in LessonStore.",
+        "operationId": "reject_brain_lesson_api_projects__project_id__brain_lessons__lesson_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainRejectLessonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reject Brain Lesson Api Projects  Project Id  Brain Lessons  Lesson Id  Reject Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Brain Lesson"
       }
     },
     "/api/projects/{project_id}/brain/profile": {
@@ -12095,6 +12578,60 @@
           }
         },
         "summary": "Put Brain Profile"
+      }
+    },
+    "/api/projects/{project_id}/brain/recap": {
+      "get": {
+        "description": "Return deterministic 0-LLM V3.22 Brain recap over the last `days`.",
+        "operationId": "get_brain_recap_api_projects__project_id__brain_recap_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Brain Recap Api Projects  Project Id  Brain Recap Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Brain Recap"
       }
     },
     "/api/projects/{project_id}/brain/rules": {
@@ -12183,6 +12720,58 @@
         "summary": "Add Brain Rule"
       }
     },
+    "/api/projects/{project_id}/brain/search": {
+      "post": {
+        "description": "Run live V3.22 PassageRetriever search with balanced share & bilingual also_queries.",
+        "operationId": "search_brain_passages_api_projects__project_id__brain_search_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Search Brain Passages Api Projects  Project Id  Brain Search Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Brain Passages"
+      }
+    },
     "/api/projects/{project_id}/brain/selftest": {
       "post": {
         "description": "Run deterministic 0-token Brain Retrieval Self-Test with negative controls.",
@@ -12221,6 +12810,79 @@
           }
         },
         "summary": "Post Brain Selftest"
+      }
+    },
+    "/api/projects/{project_id}/brain/session-writes": {
+      "get": {
+        "description": "List non-private Brain writes recorded in `session_writes.jsonl` (V3.20).",
+        "operationId": "get_brain_session_writes_api_projects__project_id__brain_session_writes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Get Brain Session Writes Api Projects  Project Id  Brain Session Writes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Brain Session Writes"
       }
     },
     "/api/projects/{project_id}/brain/tree": {
@@ -14981,6 +15643,68 @@
         ]
       }
     },
+    "/api/system/preferences": {
+      "get": {
+        "description": "Return persisted streamlined UI, provider visibility, and optional security preferences.",
+        "operationId": "get_ui_preferences_api_system_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreferencesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Ui Preferences",
+        "tags": [
+          "system"
+        ]
+      },
+      "put": {
+        "description": "Persist updated UI, provider visibility, and optional security preferences.",
+        "operationId": "put_ui_preferences_api_system_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutUiPreferencesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreferencesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Ui Preferences",
+        "tags": [
+          "system"
+        ]
+      }
+    },
     "/api/system/self-update": {
       "post": {
         "operationId": "trigger_self_update_api_system_self_update_post",
@@ -15560,6 +16284,18 @@
       "get": {
         "description": "Return built-in and custom coding CLI tools with live compatible models and setup guides.",
         "operationId": "get_workers_catalog_api_workers_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "core_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Core Only",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15572,6 +16308,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Workers Catalog",

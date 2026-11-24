@@ -432,73 +432,6 @@ class LLMRouter:
             cooldown_s = float(exc.retry_after_s)
         self._cooldowns[(provider_name, model_id)] = now + timedelta(seconds=cooldown_s)
 
-    async def _run_fallback(
-        self,
-        *,
-        project_id: str,
-        purpose: Purpose,
-        fb_provider: str,
-        fb_model: str,
-        messages: Sequence[LLMMessage],
-        max_tokens: int,
-        temperature: float,
-        json_schema: Mapping[str, object] | None,
-        timeout_s: float,
-        cwd: Path | None = None,
-        execution_mode: Literal["plan", "accept-edits"] = "plan",
-        cache_key: str | None = None,
-        gemini_cached_content: str | None = None,
-        mode: str = "update",
-        task_id: str | None = None,
-        settings: RouterSettings,
-        now: datetime,
-        original_exc: Exception,
-    ) -> CompletionResponse:
-        try:
-            fb_client = self._check_route_policies(
-                project_id=project_id,
-                purpose=purpose,
-                provider_name=fb_provider,
-                model_id=fb_model,
-                settings=settings,
-                now=now,
-            )
-            fb_req = CompletionRequest(
-                model=fb_model,
-                messages=list(messages),
-                temperature=temperature,
-                max_tokens=max_tokens,
-                json_schema=dict(json_schema) if json_schema is not None else None,
-                timeout_s=timeout_s,
-                cwd=cwd,
-                execution_mode=execution_mode,
-                cache_key=cache_key,
-                gemini_cached_content=gemini_cached_content,
-            )
-            fb_resp = await self._invoke_with_retries(fb_client, fb_req, settings)
-        except PolicyViolation:
-            raise
-        except Exception:
-            raise original_exc from None
-
-        final_resp = fb_resp.model_copy(
-            update={
-                "provider": fb_provider,
-                "model": fb_model,
-                "used_fallback": True,
-            }
-        )
-        savings = self._record_ledger(
-            project_id=project_id,
-            provider_name=fb_provider,
-            model_id=fb_model,
-            purpose=purpose,
-            resp=final_resp,
-            mode=mode,
-            task_id=task_id,
-        )
-        return final_resp.model_copy(update={"cache_savings_usd": savings})
-
     async def complete(
         self,
         project_id: str,
@@ -513,10 +446,11 @@ class LLMRouter:
         execution_mode: Literal["plan", "accept-edits"] = "plan",
         cache_key: str | None = None,
         gemini_cached_content: str | None = None,
+        conversation_id: str | None = None,
         mode: str = "update",
         task_id: str | None = None,
     ) -> CompletionResponse:
-        """Route completion request with policies, retries, quota fallback, and cost logging."""
+        """Route completion request with policies, retries, and cost logging (NO silent fallback)."""
         routes = self.routes_for(project_id)
         route = routes.get(purpose)
         if route is None:
@@ -524,41 +458,6 @@ class LLMRouter:
 
         settings = self.settings_for(project_id)
         now = self.clock()
-
-        has_fallback = bool(
-            route.fallback_provider is not None
-            and route.fallback_provider.strip()
-            and route.fallback_model is not None
-            and route.fallback_model.strip()
-        )
-
-        # If primary is in quota cooldown and route has a fallback, skip primary
-        if has_fallback and self._is_in_cooldown(route.provider, route.model, now):
-            fb_prov = str(route.fallback_provider)
-            fb_mod = str(route.fallback_model)
-            cooldown_exc = LLMQuotaExhausted(
-                f"Primary route {route.provider}/{route.model} is in quota cooldown"
-            )
-            return await self._run_fallback(
-                project_id=project_id,
-                purpose=purpose,
-                fb_provider=fb_prov,
-                fb_model=fb_mod,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                json_schema=json_schema,
-                timeout_s=timeout_s,
-                cwd=cwd,
-                execution_mode=execution_mode,
-                cache_key=cache_key,
-                gemini_cached_content=gemini_cached_content,
-                mode=mode,
-                task_id=task_id,
-                settings=settings,
-                now=now,
-                original_exc=cooldown_exc,
-            )
 
         provider_client = self._check_route_policies(
             project_id=project_id,
@@ -580,39 +479,17 @@ class LLMRouter:
             execution_mode=execution_mode,
             cache_key=cache_key,
             gemini_cached_content=gemini_cached_content,
+            conversation_id=conversation_id,
         )
 
         try:
             resp = await self._invoke_with_retries(provider_client, req, settings)
         except Exception as exc:
-            if not classify_quota(exc):
-                raise
-            now_after = self.clock()
-            self._set_cooldown(route.provider, route.model, now_after, exc)
-            if not has_fallback:
-                raise
-            fb_prov = str(route.fallback_provider)
-            fb_mod = str(route.fallback_model)
-            return await self._run_fallback(
-                project_id=project_id,
-                purpose=purpose,
-                fb_provider=fb_prov,
-                fb_model=fb_mod,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                json_schema=json_schema,
-                timeout_s=timeout_s,
-                cwd=cwd,
-                execution_mode=execution_mode,
-                cache_key=cache_key,
-                gemini_cached_content=gemini_cached_content,
-                mode=mode,
-                task_id=task_id,
-                settings=settings,
-                now=now_after,
-                original_exc=exc,
-            )
+            if classify_quota(exc):
+                now_after = self.clock()
+                self._set_cooldown(route.provider, route.model, now_after, exc)
+            # Never silently switch to another model/provider; surface explicit error to user.
+            raise
 
         savings = self._record_ledger(
             project_id=project_id,
@@ -623,7 +500,7 @@ class LLMRouter:
             mode=mode,
             task_id=task_id,
         )
-        return resp.model_copy(update={"cache_savings_usd": savings})
+        return resp.model_copy(update={"cache_savings_usd": savings, "used_fallback": False})
 
     async def complete_structured(
         self,

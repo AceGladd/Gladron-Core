@@ -19,6 +19,7 @@ import type {
 } from "../api/types";
 import { clearRecentUiEvents, getRecentUiEvents } from "../api/uiLogger";
 import { ModelsPanel } from "../components/settings/ModelsPanel";
+import { filterVisibleModels } from "../utils/providerVisibility";
 import { useChatsStore } from "./chats";
 import { ANALYSIS_POLL_INTERVAL_MS, useProjectsStore } from "./projects";
 import { useSettingsStore } from "./settings";
@@ -181,6 +182,7 @@ describe("Per-project stores (M14)", () => {
             },
             hasMore: { c1: true },
             sending: false,
+            sendStartedAtByChatId: {},
             error: null,
           },
         },
@@ -210,6 +212,7 @@ describe("Per-project stores (M14)", () => {
             messages: { c1: [] },
             hasMore: { c1: false },
             sending: false,
+            sendStartedAtByChatId: {},
             error: null,
           },
         },
@@ -246,6 +249,7 @@ describe("Per-project stores (M14)", () => {
             messages: { c1: [] },
             hasMore: { c1: false },
             sending: false,
+            sendStartedAtByChatId: {},
             error: null,
           },
         },
@@ -484,6 +488,7 @@ describe("Per-project stores (M14)", () => {
     it("renders BrandIcon, live $/1M pricing, hourly auto-sync badge and calls syncModels", async () => {
       clearRecentUiEvents();
       useSettingsStore.setState({
+        showExtraProviders: true,
         catalog: {
           brands: [
             {
@@ -551,14 +556,14 @@ describe("Per-project stores (M14)", () => {
       expect(
         within(claudeModelRow).getByTestId("brand-icon-anthropic"),
       ).toBeInTheDocument();
-      expect(claudeModelRow).toHaveTextContent("$3.00 in · $15.00 out / 1M");
+      expect(within(claudeModelRow).queryByText(/\/ 1M/)).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId("brand-row-openai"));
       const openaiModelRow = screen.getByTestId("model-row-gpt-5");
       expect(
         within(openaiModelRow).getByTestId("brand-icon-openai"),
       ).toBeInTheDocument();
-      expect(openaiModelRow).toHaveTextContent("$2.50 in · $10.00 out / 1M");
+      expect(within(openaiModelRow).queryByText(/\/ 1M/)).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Sync models" }));
       await waitFor(() => {
@@ -569,6 +574,107 @@ describe("Per-project stores (M14)", () => {
         (ev) => ev.category === "settings.models" && ev.component === "ModelsPanel",
       );
       expect(syncLog).toBeDefined();
+    });
+
+    it("renders only 2 model slots (Prompt & Kod) when advancedWorkspaceEnabled is false and syncs linked tiers", async () => {
+      useSettingsStore.setState({
+        showExtraProviders: false,
+        advancedWorkspaceEnabled: false,
+        globalModelTiers: {
+          tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
+          tier3_reviewer: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
+        },
+        catalog: {
+          brands: [
+            {
+              id: "antigravity_cli",
+              label: "Antigravity CLI",
+              keyless: true,
+              local: false,
+              key_set: true,
+              models: 2,
+              status: "ok",
+              fetched_at: "2026-12-06T12:00:00Z",
+            },
+          ],
+          models: [
+            {
+              id: "gemini-4-neon-high",
+              provider: "antigravity_cli",
+              context_window: 200000,
+              input_price_per_mtok: 0,
+              output_price_per_mtok: 0,
+              tags: ["coding"],
+            },
+            {
+              id: "gemini-4-neon-medium",
+              provider: "antigravity_cli",
+              context_window: 200000,
+              input_price_per_mtok: 0,
+              output_price_per_mtok: 0,
+              tags: ["coding"],
+            },
+          ],
+        },
+        models: ["gemini-4-neon-high", "gemini-4-neon-medium"],
+        routesByProject: { p1: {} },
+      });
+
+      vi.spyOn(useSettingsStore.getState(), "loadCatalog").mockResolvedValue();
+      vi.spyOn(useSettingsStore.getState(), "loadGlobalModelTiers").mockResolvedValue(null);
+      const saveSpy = vi
+        .spyOn(useSettingsStore.getState(), "saveGlobalModelTiers")
+        .mockResolvedValue({
+          tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier3_reviewer: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+        });
+
+      render(createElement(ModelsPanel, { projectId: "p1" }));
+
+      expect(screen.getByTestId("simple-slot-prompt")).toBeInTheDocument();
+      expect(screen.getByTestId("simple-slot-coder")).toBeInTheDocument();
+      expect(screen.queryByTestId("tier-row-tier4_fast")).toBeNull();
+
+      fireEvent.change(screen.getByTestId("simple-model-coder"), {
+        target: { value: "gemini-4-neon-high" },
+      });
+      await waitFor(() => {
+        expect(saveSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+            tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          }),
+        );
+      });
+    });
+
+    it("filters Gemini models to quota-backed free-tier text models by default", () => {
+      const sample = [
+        { provider: "gemini", id: "gemini-4-hydrogen", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
+        { provider: "gemini", id: "gemini-3.8-flash", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
+        { provider: "gemini", id: "gemma-4-31b-it", context_window: 128_000, supports_tools: false, supports_json_mode: true },
+        { provider: "gemini", id: "gemini-3.1-pro-preview", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
+        { provider: "gemini", id: "gemini-2.0-flash", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
+        { provider: "gemini", id: "gemini-3.8-flash:batch", context_window: 1_000_000, supports_tools: false, supports_json_mode: false },
+        { provider: "gemini", id: "lyria-3-pro", context_window: 0, supports_tools: false, supports_json_mode: false },
+      ];
+
+      const quotaOnlyIds = filterVisibleModels(sample, false, true).map((m) => m.id);
+      expect(quotaOnlyIds).toEqual([
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemma-4-31b-it",
+      ]);
+
+      const allCleanIds = filterVisibleModels(sample, false, false).map((m) => m.id);
+      expect(allCleanIds).toContain("gemini-3.1-pro-preview");
+      expect(allCleanIds).not.toContain("gemini-2.0-flash");
+      expect(allCleanIds).not.toContain("gemini-3.8-flash:batch");
+      expect(allCleanIds).not.toContain("lyria-3-pro");
     });
   });
 });

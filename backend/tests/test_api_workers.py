@@ -397,8 +397,10 @@ def test_workers_catalog_lists_six_tools_models_pricing_and_setup_guide(
     assert [t["tool_id"] for t in tools] == expected_ids
 
     by_id = {t["tool_id"]: t for t in tools}
-    assert by_id["antigravity"]["binary_names"] == ["agy", "antigravity"]
-    assert by_id["antigravity"]["default_model"] == "gemini-3.8-flash"
+    assert by_id["antigravity"]["binary_names"] == ["agy"]
+    assert by_id["antigravity"]["default_model"] == "gemini-3.8-flash-high"
+    assert by_id["antigravity"]["auth_mode"] == "session_quota"
+    assert by_id["antigravity"]["requires_api_key"] is False
     assert by_id["claude_code"]["env_var_name"] == "ANTHROPIC_API_KEY"
     assert by_id["aider"]["setup_steps"][0]["command"] == "uv --version"
     assert by_id["aider"]["setup_steps"][1]["command"] == "uv tool install aider-chat"
@@ -407,7 +409,11 @@ def test_workers_catalog_lists_six_tools_models_pricing_and_setup_guide(
         steps = tool["setup_steps"]
         assert len(steps) == 5, f"Expected 5 setup steps for {tool_id}"
         assert [s["step_number"] for s in steps] == [1, 2, 3, 4, 5]
-        assert tool["env_var_name"] in steps[2]["command"]
+        if tool["env_var_name"]:
+            assert tool["env_var_name"] in steps[2]["command"]
+        else:
+            assert "agy models" in steps[2]["command"]
+            assert "session quota" in steps[2]["verification_hint"].lower()
         assert "hooks install" in steps[3]["command"]
         assert f"{tool['binary_names'][0]} --version" == steps[4]["command"]
 
@@ -588,3 +594,226 @@ def test_build_workers_router_without_model_registry_uses_default_seed_catalog(
     res = client.get("/api/workers/catalog", headers={"Authorization": f"Bearer {auth.token}"})
     assert res.status_code == 200
     assert len(res.json()["tools"]) == 6
+
+
+def test_hooks_use_workspace_roots_and_handle_non_git_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hooks router respects WorkspaceRoots and returns empty status before git init."""
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    from app.core.config import ensure_data_dirs
+    from app.core.workspace import WorkspaceRoots
+
+    data_dirs = ensure_data_dirs(tmp_path / "data")
+    engine = make_engine(data_dirs.db_path)
+    Base.metadata.create_all(bind=engine)
+    session_factory = make_session_factory(engine)
+
+    # Project created inside WorkspaceRoots default projects dir WITHOUT .git yet;
+    # Settings.allowed_project_roots is empty (mirrors live production startup).
+    uninit_dir = data_dirs.projects / "fresh_project"
+    uninit_dir.mkdir(parents=True, exist_ok=True)
+    outside_dir = tmp_path / "outside_workspace"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "main", str(outside_dir)], check=True, capture_output=True)
+
+    fresh_pid = "aaaa1111aaaa1111aaaa1111aaaa1111"
+    outside_pid = "bbbb2222bbbb2222bbbb2222bbbb2222"
+    with session_factory() as session:
+        session.add(
+            Project(
+                id=fresh_pid,
+                name="Fresh Project",
+                target_repo_path=str(uninit_dir),
+                base_branch="main",
+                spec_markdown="# Spec",
+                settings_json={},
+            )
+        )
+        session.add(
+            Project(
+                id=outside_pid,
+                name="Outside Workspace",
+                target_repo_path=str(outside_dir),
+                base_branch="main",
+                spec_markdown="# Spec",
+                settings_json={},
+            )
+        )
+        session.commit()
+
+    settings = Settings(allowed_project_roots=[])
+    workspace_roots = WorkspaceRoots(settings, data_dir=data_dirs.root)
+    auth = TokenAuth()
+    vault = SecretVault(
+        index_path=tmp_path / "ws_vault.json",
+        backend=InMemoryKeyring(),
+        trusted_backend_names=frozenset({"InMemoryKeyring"}),
+    )
+    registry = AdapterRegistry(
+        {"generic_cli": DummyAdapter("generic_cli")},
+        priority=["generic_cli"],
+    )
+    router = build_workers_router(
+        token_auth=auth,
+        registry=registry,
+        settings_store=lambda: settings,
+        save_priority=lambda _p: None,
+        vault=vault,
+        session_factory=session_factory,
+        allowed_project_roots=workspace_roots,
+    )
+    client = TestClient(
+        create_app(settings=settings, token_auth=auth, routers=[router]),
+        base_url="http://127.0.0.1:8420",
+    )
+    headers = {"Authorization": f"Bearer {auth.token}"}
+
+    # 1. GET hooks/status inside WorkspaceRoots without .git returns 200 (not 400/404)
+    st = client.get(f"/api/projects/{fresh_pid}/hooks/status", headers=headers)
+    assert st.status_code == 200
+    body = st.json()
+    assert body["git_initialized"] is False
+    assert [h["name"] for h in body["hooks"]] == ["post-commit", "pre-push"]
+    assert all(not h["installed"] for h in body["hooks"])
+
+    # 2. POST hooks/install on non-git project fails cleanly with 400 ValidationFailure
+    inst_err = client.post(f"/api/projects/{fresh_pid}/hooks/install", headers=headers)
+    assert inst_err.status_code == 400
+    assert not vault.has(f"webhook.{fresh_pid}")
+
+    # 3. POST hooks/uninstall on non-git project succeeds cleanly with 200
+    uninst = client.post(f"/api/projects/{fresh_pid}/hooks/uninstall", headers=headers)
+    assert uninst.status_code == 200
+    assert uninst.json()["git_initialized"] is False
+
+    # 4. Project outside WorkspaceRoots is still blocked (400 PathEscapeError)
+    esc = client.get(f"/api/projects/{outside_pid}/hooks/status", headers=headers)
+    assert esc.status_code == 400
+
+
+def test_sync_models_antigravity_live_cli_and_catalog_fallback(
+    ctx: WorkersApiContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """POST /api/workers/antigravity/sync-models parses live `agy models` and falls back offline."""
+    fake_bin = tmp_path / "agy.exe"
+    fake_bin.write_bytes(b"MZ")
+    monkeypatch.setattr(shutil, "which", lambda cmd: str(fake_bin) if cmd == "agy" else None)
+    monkeypatch.setattr(
+        cli_catalog,
+        "safe_run",
+        lambda args, **_kwargs: ExecResult(
+            args=tuple(args),
+            returncode=0,
+            stdout=(
+                "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+                "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n"
+            ),
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            duration_s=0.05,
+        ),
+    )
+
+    live_res = ctx.client.post("/api/workers/antigravity/sync-models", headers=ctx.headers)
+    assert live_res.status_code == 200
+    live_data = live_res.json()
+    assert live_data["tool_id"] == "antigravity"
+    assert live_data["sync_source"] == "live_cli"
+    live_ids = [m["id"] for m in live_data["models"]]
+    assert "gemini-3.8-flash-high" in live_ids
+    assert "claude-sonnet-5-5-high" in live_ids
+    agy_models = [m for m in live_data["models"] if m["provider"] == "antigravity_cli"]
+    assert len(agy_models) >= 2
+    assert all(m["input_price_per_mtok"] == 0.0 for m in agy_models)
+
+    # When binary is unavailable, fallback returns catalog entries cleanly
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "empty_localappdata"))
+    fb_res = ctx.client.post("/api/workers/antigravity/sync-models", headers=ctx.headers)
+    assert fb_res.status_code == 200
+    fb_data = fb_res.json()
+    assert fb_data["sync_source"] == "registry_cache"
+    assert len(fb_data["models"]) >= 1
+
+
+def test_project_worker_config_reviewer_roundtrip(ctx: WorkersApiContext) -> None:
+    """PUT/GET /api/projects/{id}/workers/config persists independent reviewer_tool_id/model_id."""
+    put_res = ctx.client.put(
+        f"/api/projects/{PROJECT_ID}/workers/config",
+        headers=ctx.headers,
+        json={
+            "active_tool_id": "antigravity",
+            "active_model_id": "gemini-3.8-flash-high",
+            "auto_sync_models": True,
+            "reviewer_tool_id": "antigravity",
+            "reviewer_model_id": "claude-sonnet-5-5-high",
+        },
+    )
+    assert put_res.status_code == 200
+    saved = put_res.json()
+    assert saved["active_tool_id"] == "antigravity"
+    assert saved["active_model_id"] == "gemini-3.8-flash-high"
+    assert saved["reviewer_tool_id"] == "antigravity"
+    assert saved["reviewer_model_id"] == "claude-sonnet-5-5-high"
+
+    get_res = ctx.client.get(
+        f"/api/projects/{PROJECT_ID}/workers/config",
+        headers=ctx.headers,
+    )
+    assert get_res.status_code == 200
+    fetched = get_res.json()
+    assert fetched["reviewer_tool_id"] == "antigravity"
+    assert fetched["reviewer_model_id"] == "claude-sonnet-5-5-high"
+
+
+def test_cli_catalog_caches_and_parallelizes_version_probes(
+    ctx: WorkersApiContext,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """list_cli_catalog parallelizes probes and caches binary version results across calls."""
+    import app.workers.cli_catalog as cli_catalog
+
+    cli_catalog.clear_probe_version_cache()
+    fake_bins = {
+        "opencode": tmp_path / "opencode.exe",
+        "claude": tmp_path / "claude.exe",
+    }
+    for p in fake_bins.values():
+        p.write_text("stub", encoding="utf-8")
+
+    probe_calls: list[tuple[str, ...]] = []
+
+    def fake_which(name: str) -> str | None:
+        target = fake_bins.get(name)
+        return str(target) if target is not None else None
+
+    def fake_safe_run(args: Sequence[str], *, cwd: Path, timeout_s: float) -> ExecResult:
+        _ = (cwd, timeout_s)
+        probe_calls.append(tuple(args))
+        return ExecResult(
+            args=tuple(args),
+            returncode=0,
+            stdout=f"{Path(args[0]).stem} 1.2.3\n",
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            duration_s=0.01,
+        )
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    monkeypatch.setattr(cli_catalog, "resolve_agy_binary", lambda *_a, **_k: None)
+    monkeypatch.setattr(cli_catalog, "safe_run", fake_safe_run)
+
+    first_res = ctx.client.get("/api/workers/catalog", headers=ctx.headers)
+    second_res = ctx.client.get("/api/workers/catalog", headers=ctx.headers)
+    assert first_res.status_code == 200
+    assert second_res.status_code == 200
+    first = first_res.json()["tools"]
+    second = second_res.json()["tools"]
+    assert len(first) == 6
+    assert len(second) == 6
+    # Two binaries installed -> only 2 version probes across both back-to-back catalog calls
+    assert len(probe_calls) == 2

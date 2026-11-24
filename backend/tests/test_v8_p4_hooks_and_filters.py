@@ -81,7 +81,7 @@ def test_pre_tool_guard_bom_subagent_view_clamp_corvus_cap_and_grep_redirect(tmp
     # 3. CORVUS read-once dedup: allow 1st, deny tries 2/3/4 (3 denials), ALLOW on try 5!
     small_file = tmp_path / "small.py"
     small_file.write_text("x = 1\ny = 2\n", encoding="utf-8")
-    req = {
+    req: dict[str, object] = {
         "tool_name": "view_file",
         "tool_input": {"AbsolutePath": str(small_file), "StartLine": 1, "EndLine": 2},
         "session_id": "s_corvus",

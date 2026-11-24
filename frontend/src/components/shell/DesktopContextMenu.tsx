@@ -336,6 +336,7 @@ export function DesktopContextMenu(): ReactElement | null {
     <div
       ref={menuRef}
       role="menu"
+      tabIndex={-1}
       aria-label="Edit actions"
       data-testid="desktop-context-menu"
       style={{ left: `${menu.x}px`, top: `${menu.y}px` }}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -16,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI
 from PIL import Image
 
-from app.bootstrap import Runtime
+from app.bootstrap import Runtime, RuntimeOverrides, create_production_app
 from app.core.auth import TokenAuth
 from app.core.config import DataDirs, Settings, ensure_data_dirs
 from app.core.enums import RunState
@@ -830,3 +831,449 @@ def test_launcher_run_emit_ready_json_and_flushes_flight_recorder(
     assert payload["health_url"] == f"http://127.0.0.1:{payload['port']}/api/health"
     assert payload["panel_url"] == f"http://127.0.0.1:{payload['port']}/#token={token_secret}"
     assert shutdown_reasons == ["launcher_shutdown"]
+
+
+def test_launcher_exit_on_stdin_eof_runs_lifespan_without_cross_loop_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Closing stdin with --exit-on-stdin-eof triggers clean lifespan teardown & report."""
+    data_dir = tmp_path / "graceful-data"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    (dist_dir / "index.html").write_text("<html><body>ok</body></html>", encoding="utf-8")
+
+    # Simulate parent process holding stdin open briefly, then sending "shutdown\n" and closing
+    class _PipeReader:
+        def __init__(self) -> None:
+            self._calls = 0
+
+        def readline(self) -> str:
+            self._calls += 1
+            if self._calls == 1:
+                threading.Event().wait(0.2)
+                return "shutdown\n"
+            return ""
+
+    monkeypatch.setattr(sys, "stdin", _PipeReader())
+    orig_stop_loops: list[asyncio.AbstractEventLoop] = []
+
+    def _prod_factory(settings: Settings, dirs: DataDirs) -> tuple[Runtime, FastAPI]:
+        rt, prod_app = create_production_app(
+            settings,
+            dirs,
+            overrides=RuntimeOverrides(frontend_dist=dist_dir),
+        )
+        orig_stop_all = rt.orchestrator.stop_all
+
+        async def _checked_stop_all() -> None:
+            orig_stop_loops.append(asyncio.get_running_loop())
+            await orig_stop_all()
+
+        monkeypatch.setattr(rt.orchestrator, "stop_all", _checked_stop_all)
+        return rt, prod_app
+
+    with caplog.at_level(logging.WARNING):
+        exit_code = run(
+            ["--port", "0", "--no-browser", "--no-tray", "--exit-on-stdin-eof"],
+            runtime_factory=_prod_factory,
+            mutex_factory=lambda _: _FakeMutex(True),
+        )
+
+    assert exit_code == 0
+    assert len(orig_stop_loops) == 1
+    assert "attached to a different loop" not in caplog.text
+    report_md = data_dir / "logs" / "last-session-report.md"
+    assert report_md.is_file()
+    assert "lifespan_shutdown" in report_md.read_text(encoding="utf-8")
+
+
+def test_launcher_stdin_control_survives_eof_until_explicit_shutdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With --stdin-control, bare EOF leaves backend alive while explicit shutdown exits."""
+    import io
+    import time
+
+    data_dir = tmp_path / "data_stdin_ctrl"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+    dirs = ensure_data_dirs(data_dir)
+    fake_app = FastAPI()
+
+    @fake_app.get("/api/health")
+    def _health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    class _Rt:
+        def __init__(self) -> None:
+            self.dirs = dirs
+            self.token_auth = TokenAuth("t" * 32)
+
+        def shutdown(self) -> None:
+            return None
+
+    class _FakeServer:
+        def __init__(self, _cfg: object) -> None:
+            self.should_exit = False
+            self.servers: list[object] = []
+
+        def run(self) -> None:
+            while not self.should_exit:
+                time.sleep(0.01)
+
+    monkeypatch.setattr("app.launcher.uvicorn.Server", _FakeServer)
+    monkeypatch.setattr("app.launcher._check_health", lambda _p: True)
+
+    # 1. Bare EOF under --stdin-control must NOT set exit_event
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    exit_event = threading.Event()
+    eof_survived = {"ok": False}
+
+    def _check_and_stop() -> None:
+        time.sleep(0.1)
+        eof_survived["ok"] = not exit_event.is_set()
+        exit_event.set()
+
+    watchdog = threading.Thread(target=_check_and_stop, daemon=True)
+    watchdog.start()
+    code_eof = run(
+        ["--port", "0", "--no-browser", "--no-tray", "--stdin-control"],
+        runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (_Rt(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        exit_event=exit_event,
+    )
+    watchdog.join(timeout=2.0)
+    assert code_eof == 0
+    assert eof_survived["ok"] is True
+
+    # 2. Explicit "shutdown\n" command DOES trigger exit cleanly
+    monkeypatch.setattr(sys, "stdin", io.StringIO("shutdown\n"))
+    code_cmd = run(
+        ["--port", "0", "--no-browser", "--no-tray", "--stdin-control"],
+        runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (_Rt(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+    )
+    assert code_cmd == 0
+
+
+def test_static_logo_ico_routes_and_zed_stage_skip(tmp_path: Path) -> None:
+    """Static router serves gladron_core_logo.png + .ico, and stage_assets skips missing assets_zed."""
+    import importlib.util
+
+    from PIL import Image
+    from starlette.testclient import TestClient
+
+    from app.api.static import build_static_router
+    from app.main import create_app
+
+    repo_scripts = Path(__file__).resolve().parents[2] / "scripts"
+    ico_spec = importlib.util.spec_from_file_location("generate_ico", repo_scripts / "generate_ico.py")
+    stage_spec = importlib.util.spec_from_file_location(
+        "stage_zed_assets",
+        repo_scripts / "stage_zed_assets.py",
+    )
+    assert ico_spec is not None and ico_spec.loader is not None
+    assert stage_spec is not None and stage_spec.loader is not None
+    ico_mod = importlib.util.module_from_spec(ico_spec)
+    stage_mod = importlib.util.module_from_spec(stage_spec)
+    ico_spec.loader.exec_module(ico_mod)
+    stage_spec.loader.exec_module(stage_mod)
+    generate_icon = ico_mod.generate_icon
+    stage_assets = stage_mod.stage_assets
+
+    dist = tmp_path / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>ok</body></html>", encoding="utf-8")
+
+    # Generate valid PNG and ICO assets inside dist
+    logo_png = dist / "gladron_core_logo.png"
+    img = Image.new("RGBA", (64, 64), (239, 68, 68, 255))
+    img.save(logo_png, format="PNG")
+    ico_path = tmp_path / "gladron.ico"
+    generate_icon(ico_path, logo_path=logo_png)
+    assert ico_path.is_file()
+    (dist / "favicon.ico").write_bytes(ico_path.read_bytes())
+
+    app = create_app(
+        settings=Settings(),
+        token_auth=TokenAuth("s" * 32),
+        routers=[build_static_router(dist)],
+    )
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        png_res = client.get("/gladron_core_logo.png")
+        assert png_res.status_code == 200
+        assert "image/png" in png_res.headers["content-type"]
+
+        fav_res = client.get("/favicon.ico")
+        assert fav_res.status_code == 200
+        assert "icon" in fav_res.headers["content-type"].lower()
+
+        gladron_ico_res = client.get("/gladron.ico")
+        assert gladron_ico_res.status_code == 200
+
+    # stage_assets succeeds when assets_zed/ is removed if manifest.json is already staged
+    staged_zed = tmp_path / "staged_zed"
+    staged_zed.mkdir(parents=True)
+    (staged_zed / "manifest.json").write_text('{"themes": [], "icons": []}', encoding="utf-8")
+    manifest = stage_assets(
+        source_dir=tmp_path / "nonexistent_assets_zed",
+        dest_dir=staged_zed,
+    )
+    assert manifest == {"themes": [], "icons": []}
+    assert (staged_zed / "manifest.json").is_file()
+
+    vendor_assets = tmp_path / "vendor_assets"
+    for _category, source_path, _destination in stage_mod.ASSET_SPECS:
+        source = vendor_assets / source_path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"font fixture")
+
+    for category, filename in (("icons", "ai.svg"), ("sounds", "agent_done.wav")):
+        vendor_file = vendor_assets / category / filename
+        vendor_file.parent.mkdir(parents=True, exist_ok=True)
+        vendor_file.write_bytes(b"upstream fixture")
+        replacement = staged_zed / category / filename
+        replacement.parent.mkdir(parents=True, exist_ok=True)
+        replacement.write_bytes(b"release fixture")
+
+    manifest = stage_assets(source_dir=vendor_assets, dest_dir=staged_zed)
+    for category, filename in (("icons", "ai.svg"), ("sounds", "agent_done.wav")):
+        assert (staged_zed / category / filename).read_bytes() == b"release fixture"
+        assert manifest[category][f"{category}/{filename}"]["size_bytes"] == len(b"release fixture")
+
+
+def test_launcher_runtime_shutdown_handles_closed_loop_orchestrator_tasks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_runtime_shutdown cancels orchestrator tasks across loops without cross-loop RuntimeError."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from app.core.orchestrator import Orchestrator
+    from app.launcher import resolve_mutex_name
+
+    # Isolated GLADRON_DATA_DIR & explicit GLADRON_SINGLE_INSTANCE_MUTEX override
+    assert resolve_mutex_name({"GLADRON_SINGLE_INSTANCE_MUTEX": r"Local\Custom_1"}) == r"Local\Custom_1"
+    data_mutex = resolve_mutex_name({"GLADRON_DATA_DIR": str(tmp_path / "isolated_data")})
+    assert data_mutex.startswith(r"Local\GladronCoreSingleInstance_")
+
+    other_loop = asyncio.new_event_loop()
+
+    async def _sleep_forever() -> None:
+        await asyncio.sleep(60.0)
+
+    async def _spawn_task() -> asyncio.Task[None]:
+        return asyncio.create_task(_sleep_forever())
+
+    created_task = other_loop.run_until_complete(_spawn_task())
+    try:
+        fake_services = cast(Any, SimpleNamespace())
+        fake_halt = cast(Any, SimpleNamespace())
+        orch = Orchestrator(fake_services, fake_halt)
+        runner = orch.runner("p1")
+        runner._task = created_task
+
+        class _FakeServer:
+            def __init__(self, _config: object) -> None:
+                self.should_exit = False
+                self.servers: list[object] = []
+
+            def run(self) -> None:
+                return None
+
+        fake_app = FastAPI()
+        fake_app.state._lifespan_shutdown_done = False
+        fake_rt = SimpleNamespace(orchestrator=orch, token_auth=TokenAuth("t" * 32))
+
+        done_evt = threading.Event()
+        done_evt.set()
+        data_dir = tmp_path / "launcher_data"
+        monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+        monkeypatch.setattr("app.launcher.uvicorn.Server", _FakeServer)
+        monkeypatch.setattr("app.launcher._check_health", lambda _p: True)
+
+        code = run(
+            ["--port", "0", "--no-browser", "--no-tray"],
+            runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (fake_rt, fake_app)),
+            mutex_factory=lambda _: _FakeMutex(True),
+            exit_event=done_evt,
+        )
+        assert code == 0
+        assert runner._task is None
+    finally:
+        if not created_task.done():
+            created_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            other_loop.run_until_complete(created_task)
+        other_loop.close()
+
+
+def test_launcher_early_stdin_shutdown_aborts_health_wait_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An early 'shutdown\\n' on stdin during health-check startup exits 0 promptly."""
+    import io
+    import time
+
+    data_dir = tmp_path / "early_shutdown_data"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("shutdown\n"))
+
+    # Health check never becomes ready; without early watcher this would wait 15s and exit 4.
+    monkeypatch.setattr("app.launcher._check_health", lambda _p: False)
+
+    shutdown_called = False
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("early_shutdown_token_1234567890_ab")
+
+        def shutdown(self) -> None:
+            nonlocal shutdown_called
+            shutdown_called = True
+
+    class _FakeServer:
+        def __init__(self, _config: object) -> None:
+            self.should_exit = False
+            self.servers: list[object] = []
+
+        def run(self) -> None:
+            return None
+
+    monkeypatch.setattr("app.launcher.uvicorn.Server", _FakeServer)
+    fake_app = FastAPI()
+
+    t0 = time.monotonic()
+    exit_code = run(
+        ["--port", "0", "--no-browser", "--no-tray", "--stdin-control"],
+        runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+    )
+    elapsed = time.monotonic() - t0
+
+    assert exit_code == 0
+    assert shutdown_called is True
+    assert elapsed < 3.0
+
+
+def test_launcher_server_exit_triggers_ws_shutdown_before_uvicorn_should_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_server_exit must trigger app.state.ws_shutdown before setting server.should_exit = True."""
+    data_dir = tmp_path / "ws_order_data"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+    monkeypatch.setattr("app.launcher._check_health", lambda _p: True)
+
+    order: list[str] = []
+
+    class _FakeWsShutdown:
+        def trigger(self) -> None:
+            order.append("ws_shutdown")
+
+    class _FakeServer:
+        def __init__(self, _config: object) -> None:
+            self._should_exit = False
+            self.servers: list[object] = []
+
+        @property
+        def should_exit(self) -> bool:
+            return self._should_exit
+
+        @should_exit.setter
+        def should_exit(self, value: bool) -> None:
+            self._should_exit = value
+            if value:
+                order.append("server_should_exit")
+
+        def run(self) -> None:
+            return None
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("ws_order_token_1234567890_abcdefgh")
+
+        def shutdown(self) -> None:
+            return None
+
+    fake_app = FastAPI()
+    fake_app.state.ws_shutdown = _FakeWsShutdown()
+
+    done_evt = threading.Event()
+    done_evt.set()
+
+    monkeypatch.setattr("app.launcher.uvicorn.Server", _FakeServer)
+    exit_code = run(
+        ["--port", "0", "--no-browser", "--no-tray"],
+        runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        exit_event=done_evt,
+    )
+
+    assert exit_code == 0
+    assert order == ["ws_shutdown", "server_should_exit"]
+
+
+def test_launcher_server_exit_cancels_tech_radar_before_should_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_server_exit must cancel app.state.tech_radar before setting server.should_exit = True."""
+    data_dir = tmp_path / "radar_order_data"
+    monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
+    monkeypatch.setattr("app.launcher._check_health", lambda _p: True)
+
+    order: list[str] = []
+
+    class _FakeRadar:
+        def request_cancel(self) -> None:
+            order.append("tech_radar_cancel")
+
+    class _FakeServer:
+        def __init__(self, _config: object) -> None:
+            self._should_exit = False
+            self.servers: list[object] = []
+
+        @property
+        def should_exit(self) -> bool:
+            return self._should_exit
+
+        @should_exit.setter
+        def should_exit(self, value: bool) -> None:
+            self._should_exit = value
+            if value:
+                order.append("server_should_exit")
+
+        def run(self) -> None:
+            return None
+
+    class _FakeRuntime:
+        def __init__(self) -> None:
+            self.token_auth = TokenAuth("radar_order_token_1234567890_abcde")
+
+        def shutdown(self) -> None:
+            return None
+
+    fake_app = FastAPI()
+    fake_app.state.tech_radar = _FakeRadar()
+
+    done_evt = threading.Event()
+    done_evt.set()
+
+    monkeypatch.setattr("app.launcher.uvicorn.Server", _FakeServer)
+    exit_code = run(
+        ["--port", "0", "--no-browser", "--no-tray"],
+        runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (_FakeRuntime(), fake_app)),
+        mutex_factory=lambda _: _FakeMutex(True),
+        exit_event=done_evt,
+    )
+
+    assert exit_code == 0
+    assert order == ["tech_radar_cancel", "server_should_exit"]

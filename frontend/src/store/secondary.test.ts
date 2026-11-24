@@ -8,7 +8,7 @@ import {
   vault as vaultApi,
 } from "../api/endpoints";
 import type { StreamEvent } from "../api/events";
-import { useMemoryStore } from "./memory";
+import { brainCacheKey, useMemoryStore } from "./memory";
 import { usePlanningStore } from "./planning";
 import { useSettingsStore } from "./settings";
 import { useTechIntelStore } from "./techintel";
@@ -326,10 +326,37 @@ describe("Secondary Zustand Stores", () => {
       expect(order.length).toBe(30);
 
       // doc-1.md was evicted
-      expect(cache["doc-1.md"]).toBeUndefined();
+      expect(cache[brainCacheKey("p1", "doc-1.md")]).toBeUndefined();
       // doc-31.md is present
-      expect(cache["doc-31.md"]).toBeDefined();
-      expect(order[order.length - 1]).toBe("doc-31.md");
+      expect(cache[brainCacheKey("p1", "doc-31.md")]).toBeDefined();
+      expect(order[order.length - 1]).toBe(brainCacheKey("p1", "doc-31.md"));
+    });
+
+    it("scopes fileCache entries by (projectId, filePath) across project switches", async () => {
+      const store = useMemoryStore.getState();
+
+      const brainSpy = vi
+        .spyOn(memoryApi, "brainFile")
+        .mockImplementation((pid, filePath) =>
+          Promise.resolve({
+            path: filePath,
+            content: `${pid}:${filePath}`,
+            truncated: false,
+          }),
+        );
+
+      const first = await store.loadFile("p1", ".gladron_brain/Rules.md");
+      const second = await store.loadFile("p2", ".gladron_brain/Rules.md");
+
+      expect(first.content).toBe("p1:.gladron_brain/Rules.md");
+      expect(second.content).toBe("p2:.gladron_brain/Rules.md");
+      expect(brainSpy).toHaveBeenCalledTimes(2);
+      expect(
+        store.getCachedFile("p1", ".gladron_brain/Rules.md")?.content,
+      ).toBe("p1:.gladron_brain/Rules.md");
+      expect(
+        store.getCachedFile("p2", ".gladron_brain/Rules.md")?.content,
+      ).toBe("p2:.gladron_brain/Rules.md");
     });
 
     it("updates proposal in list upon approveProposal", async () => {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import fnmatch
 import hashlib
 import json
 import re
@@ -17,7 +18,7 @@ from typing import Final, Literal
 
 from pydantic import ConfigDict, Field, ValidationError
 
-from app.core.errors import GladronError
+from app.core.errors import GladronError, ValidationFailure
 from app.core.ids import sha256_hex, to_iso_z
 from app.core.redactor import get_redactor
 from app.core.types import FrozenModel
@@ -33,10 +34,12 @@ __all__ = [
     "LessonRecord",
     "LessonStatus",
     "LessonStore",
+    "LessonUsageSummary",
     "SecretInLessonError",
     "UsageEventKind",
     "VaultMismatchError",
     "compute_symbol_sha256",
+    "confirmation_code",
     "load_brain_profile",
     "profile_config_for",
     "save_brain_profile",
@@ -108,6 +111,24 @@ class DeadWeightItem(FrozenModel):
     injections: int = Field(ge=0)
     citations: int = Field(ge=0)
     ok_verdicts: int = Field(ge=0)
+
+
+class LessonUsageSummary(FrozenModel):
+    """Aggregate usage telemetry over `note_usage` within a rolling window (V3.18/V3.22)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    injected: int = Field(default=0, ge=0)
+    cited: int = Field(default=0, ge=0)
+    ok: int = Field(default=0, ge=0)
+    wrong: int = Field(default=0, ge=0)
+    stale: int = Field(default=0, ge=0)
+    dead_weight: int = Field(default=0, ge=0)
+
+
+def confirmation_code(record: LessonRecord) -> str:
+    """Return deterministic 8-char content-bound confirmation code for a lesson (V3.21)."""
+    return sha256_hex(f"{record.id}|{record.slug}|{record.text}")[:8]
 
 
 class BrainProfileConfig(FrozenModel):
@@ -204,7 +225,10 @@ def _contains_high_confidence_secret(text: str) -> bool:
     for pat in _SECRET_PATTERNS:
         if pat.search(text):
             return True
-    redacted = get_redactor().redact(text)
+    redactor = get_redactor()
+    if redactor.has_high_confidence_secret(text):
+        return True
+    redacted = redactor.redact(text)
     return redacted != text and "[REDACTED" in redacted
 
 
@@ -361,6 +385,8 @@ class LessonStore:
         ast_anchors: Sequence[AstAnchor] = (),
     ) -> LessonRecord:
         """Stage a lesson candidate fail-closed on secrets; auto-confirm after >=3 distinct sessions."""
+        if "\x00" in text or "\x00" in slug:
+            raise ValidationFailure("NUL bytes are forbidden in lesson candidates")
         if _contains_high_confidence_secret(text):
             raise SecretInLessonError(
                 "Refusing to stage lesson candidate containing high-confidence secret pattern."
@@ -574,10 +600,129 @@ class LessonStore:
                     conn.close()
         return stale_ids
 
-    def get_injectable_lessons(self) -> list[LessonRecord]:
-        """Return confirmed lessons whose CoReMem AST anchors are still valid."""
+    def reject_lesson(self, slug_or_id: str, *, reason: str = "") -> LessonRecord | None:
+        """Explicitly discard a lesson candidate by slug or ID with audit trail (V3.21)."""
+        now = to_iso_z(datetime.now(UTC))
+        with _advisory_lock(self._lock_path):
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT id FROM lessons WHERE id = ? OR slug = ?",
+                    (slug_or_id, slug_or_id),
+                ).fetchone()
+                if row is None:
+                    conn.rollback()
+                    return None
+                lid = str(row[0])
+                conn.execute(
+                    "UPDATE lessons SET status = 'discarded', updated_at = ? WHERE id = ?",
+                    (now, lid),
+                )
+                conn.execute(
+                    "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) VALUES (?, ?, ?, ?)",
+                    ("lesson_rejected", lid, json.dumps({"reason": reason[:200]}), now),
+                )
+                full = conn.execute(
+                    """
+                    SELECT id, slug, text, scope_globs, ast_anchors_json, status,
+                           distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
+                    FROM lessons WHERE id = ?
+                    """,
+                    (lid,),
+                ).fetchone()
+                conn.commit()
+                return self._row_to_lesson(full) if full is not None else None
+            finally:
+                conn.close()
+
+    def get_injectable_lessons(
+        self,
+        *,
+        target_files: Sequence[str] | None = None,
+    ) -> list[LessonRecord]:
+        """Return confirmed lessons whose CoReMem AST anchors are valid (optionally glob-filtered)."""
         self.verify_ast_anchors()
-        return [lesson for lesson in self.list_lessons(status="confirmed") if not lesson.anchor_stale]
+        confirmed = [lesson for lesson in self.list_lessons(status="confirmed") if not lesson.anchor_stale]
+        if not target_files:
+            return confirmed
+        norm_targets = [f.replace("\\", "/").lstrip("./") for f in target_files if f.strip()]
+        if not norm_targets:
+            return confirmed
+        matched: list[LessonRecord] = []
+        for lesson in confirmed:
+            if not lesson.scope_globs:
+                matched.append(lesson)
+                continue
+            if any(
+                fnmatch.fnmatch(t, g) or fnmatch.fnmatch(t, g.replace("**/", "*"))
+                for t in norm_targets
+                for g in lesson.scope_globs
+            ):
+                matched.append(lesson)
+        return matched
+
+    def usage_summary(self, *, window_days: int = 30) -> LessonUsageSummary:
+        """Aggregate note/lesson usage counts and dead-weight count within `window_days` (V3.18/V3.22)."""
+        cutoff = to_iso_z(datetime.now(UTC) - timedelta(days=max(1, window_days)))
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT event, COUNT(*)
+                FROM note_usage
+                WHERE ts_utc >= ?
+                GROUP BY event
+                """,
+                (cutoff,),
+            ).fetchall()
+            counts = {str(r[0]): int(r[1]) for r in rows}
+        finally:
+            conn.close()
+        dead = self.find_dead_weight(window_days=window_days)
+        return LessonUsageSummary(
+            injected=counts.get("injected", 0),
+            cited=counts.get("cited", 0),
+            ok=counts.get("ok", 0),
+            wrong=counts.get("wrong", 0),
+            stale=counts.get("stale", 0),
+            dead_weight=len(dead),
+        )
+
+    def record_cited_passages(
+        self,
+        assistant_text: str,
+        injected_items: Sequence[tuple[str, str, str]],
+    ) -> list[str]:
+        """Deterministically detect which injected passages/lessons were cited in `assistant_text`."""
+        if not assistant_text.strip() or not injected_items:
+            return []
+        from app.memory.passage_retriever import normalize_bilingual_text, tokenize_bilingual
+
+        reply_norm = normalize_bilingual_text(assistant_text)
+        reply_tokens = set(tokenize_bilingual(assistant_text))
+        cited_ids: list[str] = []
+        for item_id, label, body_text in injected_items:
+            id_norm = normalize_bilingual_text(item_id)
+            label_norm = normalize_bilingual_text(label)
+            stem_norm = (
+                normalize_bilingual_text(Path(item_id).stem)
+                if "/" in item_id or "." in item_id
+                else ""
+            )
+            direct_hit = (
+                (len(id_norm) >= 4 and id_norm in reply_norm)
+                or (len(stem_norm) >= 4 and stem_norm in reply_norm)
+                or (len(label_norm) >= 5 and label_norm in reply_norm)
+            )
+            overlap_hit = False
+            if not direct_hit and body_text:
+                body_tokens = {t for t in tokenize_bilingual(body_text) if len(t) >= 5}
+                overlap_hit = len(body_tokens & reply_tokens) >= 3
+            if direct_hit or overlap_hit:
+                self.record_usage(item_id, "cited", detail=label[:120])
+                cited_ids.append(item_id)
+        return cited_ids
 
     def record_usage(
         self,

@@ -339,6 +339,12 @@ def test_static_router_endpoints_and_security(tmp_path: Path) -> None:
     (assets_dir / "app.css").write_text("body { margin: 0; }", encoding="utf-8")
     (assets_dir / "app.js").write_text("console.log('hi');", encoding="utf-8")
     (assets_dir / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    zed_dir = assets_dir / "zed"
+    zed_dir.mkdir(parents=True, exist_ok=True)
+    (zed_dir / "font.ttf").write_bytes(b"\x00\x01\x00\x00font")
+    (zed_dir / "font.woff").write_bytes(b"wOFFfont")
+    (zed_dir / "agent_done.wav").write_bytes(b"RIFF\x24\x00\x00\x00WAVE")
+    (zed_dir / "manifest.json").write_text('{"ok": true}', encoding="utf-8")
 
     # Hidden file
     (assets_dir / ".secret").write_text("hidden", encoding="utf-8")
@@ -370,6 +376,23 @@ def test_static_router_endpoints_and_security(tmp_path: Path) -> None:
 
     res_js = client.get("/assets/app.js")
     assert res_js.status_code == 200
+
+    # Zed multimedia / font / manifest extensions use proper MIME types (not octet-stream)
+    res_ttf = client.get("/assets/zed/font.ttf")
+    assert res_ttf.status_code == 200
+    assert res_ttf.headers["content-type"].startswith("font/ttf")
+
+    res_woff = client.get("/assets/zed/font.woff")
+    assert res_woff.status_code == 200
+    assert res_woff.headers["content-type"].startswith("font/woff")
+
+    res_wav = client.get("/assets/zed/agent_done.wav")
+    assert res_wav.status_code == 200
+    assert res_wav.headers["content-type"].startswith("audio/wav")
+
+    res_json = client.get("/assets/zed/manifest.json")
+    assert res_json.status_code == 200
+    assert res_json.headers["content-type"].startswith("application/json")
 
     # 3. Traversal attempts -> 404
     assert client.get("/assets/../index.html").status_code == 404
@@ -435,3 +458,109 @@ def test_assert_loopback_validations() -> None:
 
     with pytest.raises(ConfigError):
         assert_loopback("example.com")
+
+
+def test_bootstrap_wires_resolved_graphify_prefix_and_syncs_repo_rules(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """build_runtime uses resolve_graphify_command_prefix and syncs repo Rules.md on read."""
+    from app.codemap import graphify_provider as gp
+    from app.core.ids import new_id
+
+    captured_calls: list[tuple[Path | None, Path | None]] = []
+
+    def _fake_resolve(
+        *,
+        tools_dir: Path | None = None,
+        repo_root: Path | None = None,
+        verify: bool = True,
+    ) -> tuple[str, ...]:
+        captured_calls.append((tools_dir, repo_root))
+        return (sys.executable, "-m", "graphify")
+
+    monkeypatch.setattr(gp, "resolve_graphify_command_prefix", _fake_resolve)
+
+    dirs = ensure_data_dirs(tmp_path / "data")
+    repo = tmp_path / "my_repo"
+    (repo / ".gladron_brain").mkdir(parents=True)
+    (repo / ".gladron_brain" / "Rules.md").write_text(
+        "# Rules\n\n"
+        "- [R-001] **Rule:** Keep answers concise **Reason:** user preference "
+        "**Scope:** all **Source:** user **Added:** 2026-11-19\n",
+        encoding="utf-8",
+    )
+
+    overrides = _make_test_overrides(tmp_path)
+    settings = Settings(allowed_project_roots=[str(tmp_path)])
+    rt = build_runtime(settings, dirs, overrides=overrides)
+    assert len(captured_calls) >= 1
+    assert captured_calls[0][0] == dirs.tools
+
+    pid = new_id()
+    with rt.session_factory() as session:
+        session.add(
+            Project(
+                id=pid,
+                name="SyncRepo",
+                target_repo_path=str(repo),
+                base_branch="main",
+            )
+        )
+        session.commit()
+
+    headers = {"Authorization": f"Bearer {rt.token_auth.token}"}
+    with TestClient(rt.app, base_url="http://127.0.0.1:8420") as client:
+        rules_resp = client.get(f"/api/projects/{pid}/brain/rules", headers=headers)
+        assert rules_resp.status_code == 200
+        rules_data = rules_resp.json()["rules"]
+        assert len(rules_data) == 1
+        assert rules_data[0]["rule_id"] == "R-001"
+        assert rules_data[0]["text"] == "Keep answers concise"
+
+        file_resp = client.get(
+            f"/api/projects/{pid}/brain/file",
+            params={"path": "Rules.md"},
+            headers=headers,
+        )
+        assert file_resp.status_code == 200
+        assert "Keep answers concise" in file_resp.json()["content"]
+
+
+@pytest.mark.asyncio
+async def test_lifespan_suppresses_benign_proactor_winerror_10054_and_delegates_other_errors(
+    tmp_path: Path,
+) -> None:
+    """runtime_lifespan ignores Proactor WinError 10054 callbacks and delegates all other errors."""
+    dirs = ensure_data_dirs(tmp_path / "data")
+    overrides = _make_test_overrides(tmp_path)
+    rt = build_runtime(Settings(), dirs, overrides=overrides)
+
+    delegated: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+    orig_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: delegated.append(dict(ctx)))
+
+    try:
+        async with runtime_lifespan(rt):
+            benign_exc = ConnectionResetError(10054, "An existing connection was forcibly closed")
+            benign_exc.winerror = 10054
+            loop.call_exception_handler(
+                {
+                    "message": "Exception in callback _ProactorBasePipeTransport._call_connection_lost()",
+                    "exception": benign_exc,
+                }
+            )
+            assert delegated == []
+
+            other_exc = RuntimeError("unexpected loop failure")
+            loop.call_exception_handler(
+                {
+                    "message": "Task exception was never retrieved",
+                    "exception": other_exc,
+                }
+            )
+            assert len(delegated) == 1
+            assert delegated[0]["exception"] is other_exc
+    finally:
+        loop.set_exception_handler(orig_handler)

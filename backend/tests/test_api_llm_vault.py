@@ -679,6 +679,7 @@ def test_build_providers_wires_vault_at_call_time(tmp_path: Path) -> None:
         "groq",
         "openrouter",
         "ollama",
+        "antigravity_cli",
     }
     assert set(providers.keys()) == expected_names
 

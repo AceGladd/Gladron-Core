@@ -155,7 +155,6 @@ async def main() -> int:
                     )
                     s.add(p)
 
-                # Step 1: Inception on Redis + FastAPI + native-crypto
                 current_step = "inception_start"
                 print("=== Step 1: Inception Stack Challenge ===")
                 assessments = [
@@ -289,7 +288,6 @@ async def main() -> int:
                 if replace_fork is None:
                     raise RuntimeError("Expected pending replace fork for native-crypto")
 
-                # Step 2: Answer replace fork as user and rerun pipeline
                 current_step = "inception_answer"
                 print("\n=== Step 2: Answer Replace Fork ===")
                 safe_opt = next(o for o in replace_fork.options if o.id != "keep")
@@ -313,7 +311,6 @@ async def main() -> int:
                 if res2.status != "awaiting_plan_approval":
                     raise RuntimeError(f"Expected awaiting_plan_approval, got {res2.status}")
 
-                # Step 3: Decompose 3-module report, validate, and approve
                 current_step = "decompose_and_approve"
                 print("\n=== Step 3: Architecture Decomposition & Approval ===")
                 m0 = PlanModule(
@@ -374,7 +371,6 @@ async def main() -> int:
                     for rm in ready_mods:
                         print(f"  READY module: {rm.order_index} - {rm.title} ({rm.id})")
 
-                # Step 4: Generate fake contract tests and persist to brain
                 current_step = "contract_tests"
                 print("\n=== Step 4: Contract Tests Generation ===")
                 test_content = (
@@ -395,7 +391,6 @@ async def main() -> int:
                 written_test_paths = save_contract_tests(brain, 0, c_test_set)
                 print(f"Contract test files written to brain: {written_test_paths}")
 
-                # Step 5: Compile task prompt for module 1
                 current_step = "task_prompt"
                 print("\n=== Step 5: Task Prompt Compilation ===")
                 providers = default_providers(
@@ -420,7 +415,6 @@ async def main() -> int:
                 for line in compiled_task.text.splitlines()[:15]:
                     print(f"  {line}")
 
-                # Step 6: Build fix prompts for levels 2–5
                 current_step = "fix_prompts"
                 print("\n=== Step 6: Fix Prompt Headers (Levels 2–5) ===")
                 for lvl in (2, 3, 4, 5):
@@ -443,7 +437,6 @@ async def main() -> int:
                     first_line = compiled_fix.text.splitlines()[0]
                     print(f"Level {lvl}: {first_line}")
 
-                # Step 7: Run preflight verification
                 current_step = "preflight"
                 print("\n=== Step 7: Preflight Verification ===")
                 with session_scope(session_factory) as s:

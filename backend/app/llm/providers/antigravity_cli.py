@@ -155,6 +155,26 @@ class QuotaSnapshot(FrozenModel):
     warning: str = ""
 
 
+_MODEL_EFFORT_SUFFIXES: Final[tuple[tuple[str, AgyEffort], ...]] = (
+    ("-xhigh", "xhigh"),
+    ("-high", "high"),
+    ("-medium", "medium"),
+    ("-low", "low"),
+    ("-max", "max"),
+)
+
+
+def _extract_model_effort_suffix(model: str | None) -> AgyEffort | None:
+    """Return the effort tier already embedded in an `agy` model ID suffix, if any."""
+    if not model:
+        return None
+    lower = model.strip().lower()
+    for suffix, level in _MODEL_EFFORT_SUFFIXES:
+        if lower.endswith(suffix):
+            return level
+    return None
+
+
 def map_tier_to_effort(tier: str | None) -> AgyEffort:
     """Map Gladron 4-tier routing keys to verified `agy --effort` levels."""
     low = (tier or "").strip().lower()
@@ -171,7 +191,7 @@ def build_agy_command(
     *,
     binary: str,
     model: str | None,
-    mode: Literal["plan", "accept-edits", "auto"] = "auto",
+    mode: Literal["plan", "accept-edits", "auto"] = "accept-edits",
     repo_root: Path | None = None,
     effort: AgyEffort | None = None,
     tier: str | None = None,
@@ -185,7 +205,9 @@ def build_agy_command(
     prompt_arg: str | None = None,
 ) -> list[str]:
     """Build a verified `agy.EXE 1.5.14+` command with mandatory `--add-dir` hook binding."""
-    eff_mode = "auto" if mode in ("accept-edits", "auto") else "plan"
+    eff_mode = "accept-edits" if mode in ("accept-edits", "auto") else "plan"
+    model_clean = model.strip() if model and model.strip() else ""
+    embedded_effort = _extract_model_effort_suffix(model_clean)
     eff_level = effort if effort is not None else map_tier_to_effort(tier)
 
     argv: list[str] = [
@@ -194,20 +216,24 @@ def build_agy_command(
         output_format,
         "--mode",
         eff_mode,
-        "--effort",
-        eff_level,
-        "--print-timeout",
-        f"{max(1, int(timeout_s))}s",
     ]
+    if embedded_effort is None:
+        argv.extend(["--effort", eff_level])
+    argv.extend(
+        [
+            "--print-timeout",
+            f"{max(1, int(timeout_s))}s",
+        ]
+    )
     if disable_slash_commands and eff_mode == "plan":
         argv.append("--disable-slash-commands")
     if repo_root is not None:
         argv.extend(["--add-dir", str(repo_root)])
-    if model and model.strip():
-        argv.extend(["--model", model.strip()])
-    if settings_path is not None and eff_mode == "auto":
+    if model_clean:
+        argv.extend(["--model", model_clean])
+    if settings_path is not None and eff_mode == "accept-edits":
         argv.extend(["--settings", str(settings_path)])
-    if unsafe_skip_permissions and eff_mode == "auto":
+    if unsafe_skip_permissions and eff_mode == "accept-edits":
         argv.append("--dangerously-skip-permissions")
     if conversation_id and conversation_id.strip():
         argv.extend(["--conversation", conversation_id.strip()])
@@ -1111,8 +1137,15 @@ class AntigravityCliProvider(ProviderClient):
             settings_path: Path | None = None
             if effective_mode == "accept-edits":
                 settings_path = temp_dir / "ephemeral_settings.json"
+                ephemeral_settings = {
+                    "permissions": {
+                        "allow": [
+                            "command(*)",
+                        ],
+                    },
+                }
                 settings_path.write_text(
-                    json.dumps({"gladron_managed": True, "mode": "auto"}, indent=2) + "\n",
+                    json.dumps(ephemeral_settings, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                     newline="\n",
                 )
@@ -1146,7 +1179,7 @@ class AntigravityCliProvider(ProviderClient):
             argv = build_agy_command(
                 binary=binary,
                 model=request.model,
-                mode="auto" if effective_mode == "accept-edits" else "plan",
+                mode=effective_mode,
                 repo_root=work_cwd,
                 output_format="stream-json",
                 settings_path=settings_path,
@@ -1154,7 +1187,10 @@ class AntigravityCliProvider(ProviderClient):
                 conversation_id=request.conversation_id,
                 json_schema_path=schema_path,
                 unsafe_skip_permissions=self._unsafe_skip_permissions,
-                disable_slash_commands=(request.json_schema is not None),
+                disable_slash_commands=(
+                    request.json_schema is not None
+                    or (effective_mode == "plan" and not use_repo_cwd)
+                ),
                 prompt_arg=arg_prompt,
             )
 
@@ -1200,6 +1236,10 @@ class AntigravityCliProvider(ProviderClient):
         wd_tel = watchdog.telemetry()
 
         payload = wd_tel.raw_final_payload or _extract_json_object(res.stdout)
+        if isinstance(payload, Mapping) and payload.get("event") == "result":
+            inner_res = payload.get("result")
+            if isinstance(inner_res, Mapping):
+                payload = dict(inner_res)
         combined_err = f"{res.stderr}\n{res.stdout}".strip()
         if payload is None:
             if res.returncode != 0:

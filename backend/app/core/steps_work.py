@@ -11,7 +11,7 @@ import asyncio
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Final, Literal
 
@@ -19,7 +19,13 @@ from app.core.enums import FailureClass
 from app.core.errors import ExecError
 from app.core.ports import BranchInfo, RunServices
 from app.db import models_core
-from app.workers.base import DispatchHandle, TaskPackage, WorkerPoll, WorkerState
+from app.workers.base import (
+    DispatchHandle,
+    TaskPackage,
+    WorkerPoll,
+    WorkerState,
+    extract_cli_worker_from_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +130,14 @@ async def run_work(
                 .first()
             )
             is_restart = bool(current_attempt and current_attempt.ladder_level == 4)
+            if task.tool_id is None or task.model is None:
+                proj_row = session.get(models_core.Project, project_id)
+                if proj_row is not None:
+                    cfg_tool, cfg_model = extract_cli_worker_from_settings(proj_row.settings_json)
+                    next_tool = task.tool_id if task.tool_id is not None else cfg_tool
+                    next_model = task.model if task.model is not None else cfg_model
+                    if next_tool != task.tool_id or next_model != task.model:
+                        task = replace(task, tool_id=next_tool, model=next_model)
             if attempt_number > 1 and not is_restart:
                 prev_attempt = (
                     session.query(models_core.Attempt)

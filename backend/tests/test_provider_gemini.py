@@ -454,3 +454,60 @@ async def test_key_redacted_in_exception_messages() -> None:
     assert DISTINCT_KEY not in err_str
     assert DISTINCT_KEY not in err_rep
     assert "[REDACTED]" in err_str or "REDACTED" in err_str
+
+
+@pytest.mark.anyio
+async def test_complete_falls_back_when_legacy_model_no_longer_available() -> None:
+    """When Google returns 404 'no longer available' for a legacy ID, discover and retry."""
+    calls: list[str] = []
+
+    class _FallbackTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            calls.append(f"{request.method} {request.url.path}")
+            if request.method == "GET" and request.url.path.endswith("/models"):
+                models_body = {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.5-pro",
+                            "supportedGenerationMethods": ["generateContent"],
+                            "inputTokenLimit": 1048576,
+                        },
+                        {
+                            "name": "models/gemini-flash-latest",
+                            "supportedGenerationMethods": ["generateContent"],
+                            "inputTokenLimit": 1048576,
+                        },
+                    ]
+                }
+                return httpx.Response(status_code=200, json=models_body, request=request)
+            if "gemini-2.5-pro" in request.url.path:
+                body = {
+                    "error": {
+                        "message": "This model models/gemini-2.5-pro is no longer available to new users.",
+                    }
+                }
+                return httpx.Response(status_code=404, json=body, request=request)
+            ok_body = {
+                "candidates": [
+                    {
+                        "content": {"parts": [{"text": "OK"}]},
+                        "finishReason": "STOP",
+                    }
+                ],
+                "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 1},
+            }
+            return httpx.Response(status_code=200, json=ok_body, request=request)
+
+    provider = GeminiProvider(key_getter=lambda: DISTINCT_KEY, transport=_FallbackTransport())
+    res = await provider.complete(
+        CompletionRequest(
+            model="gemini-2.5-pro",
+            messages=[LLMMessage(role="user", content="Reply with OK")],
+            max_tokens=5,
+        )
+    )
+    assert res.text == "OK"
+    assert len(calls) == 3
+    assert "gemini-2.5-pro:generateContent" in calls[0]
+    assert calls[1].startswith("GET ") and calls[1].endswith("/models")
+    assert "gemini-flash-latest:generateContent" in calls[2]

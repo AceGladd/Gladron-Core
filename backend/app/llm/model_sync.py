@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import uuid
 from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from pathlib import Path
+from typing import Any, Final, Literal
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from app.core.config import ExecutionMode
 from app.core.security import SecretVault
@@ -16,13 +20,125 @@ from app.llm.execution_mode import (
 )
 from app.llm.types import ModelInfo, ProviderClient, infer_model_family
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
+    "GLOBAL_MODEL_TIERS_FILENAME",
+    "PURPOSE_TO_TIER",
+    "TIER_KEYS",
+    "ModelTiersProfile",
+    "PartialModelTiers",
+    "ProjectModelTiersResponse",
+    "TierKey",
+    "TierModelSlot",
     "UnifiedModelProfile",
+    "apply_project_model_tiers",
     "apply_unified_selection",
+    "compute_optimal_4_tiers",
+    "load_global_model_tiers",
     "provider_for_tool_id",
+    "resolve_project_model_tiers",
     "resolve_unified_profile",
+    "save_global_model_tiers",
+    "tier_for_purpose",
+    "tiers_to_legacy_routes",
     "tool_id_for_provider",
 ]
+
+TierKey = Literal["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"]
+
+TIER_KEYS: Final[tuple[TierKey, ...]] = (
+    "tier1_architect",
+    "tier2_coder",
+    "tier3_reviewer",
+    "tier4_fast",
+)
+
+GLOBAL_MODEL_TIERS_FILENAME: Final[str] = "global_model_tiers.json"
+
+PURPOSE_TO_TIER: Final[dict[str, TierKey]] = {
+    "inception": "tier1_architect",
+    "decompose": "tier1_architect",
+    "diagnose": "tier1_architect",
+    "default": "tier2_coder",
+    "chat": "tier2_coder",
+    "patch": "tier2_coder",
+    "research": "tier2_coder",
+    "audit": "tier3_reviewer",
+    "red_team": "tier3_reviewer",
+    "summarize": "tier4_fast",
+    "preflight": "tier4_fast",
+}
+
+
+class TierModelSlot(FrozenModel):
+    """Single canonical model slot bound to a provider and model ID (no silent fallback)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(min_length=1, max_length=200)
+    tool_id: str | None = None
+
+
+class ModelTiersProfile(FrozenModel):
+    """Canonical 4-tier model profile ordered from highest criticality (T1) to lightest (T4)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tier1_architect: TierModelSlot
+    tier2_coder: TierModelSlot
+    tier3_reviewer: TierModelSlot
+    tier4_fast: TierModelSlot
+
+    def slot_for(self, tier: TierKey) -> TierModelSlot:
+        """Return the resolved TierModelSlot for a given canonical TierKey."""
+        if tier == "tier1_architect":
+            return self.tier1_architect
+        if tier == "tier2_coder":
+            return self.tier2_coder
+        if tier == "tier3_reviewer":
+            return self.tier3_reviewer
+        return self.tier4_fast
+
+
+class PartialModelTiers(FrozenModel):
+    """Optional per-tier project overrides; None inherits cleanly from the Global 4-Tier Profile."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tier1_architect: TierModelSlot | None = None
+    tier2_coder: TierModelSlot | None = None
+    tier3_reviewer: TierModelSlot | None = None
+    tier4_fast: TierModelSlot | None = None
+
+    def slot_for(self, tier: TierKey) -> TierModelSlot | None:
+        if tier == "tier1_architect":
+            return self.tier1_architect
+        if tier == "tier2_coder":
+            return self.tier2_coder
+        if tier == "tier3_reviewer":
+            return self.tier3_reviewer
+        return self.tier4_fast
+
+
+class ProjectModelTiersResponse(FrozenModel):
+    """Resolved per-project 4-tier configuration with global inheritance metadata."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    use_global_models: bool = True
+    overrides: PartialModelTiers = Field(default_factory=PartialModelTiers)
+    effective: ModelTiersProfile
+    global_profile: ModelTiersProfile
+    inherited_tiers: list[TierKey] = Field(default_factory=list)
+
+
+def tier_for_purpose(purpose: str) -> TierKey:
+    """Map any legacy or canonical LLM purpose cleanly to one of the 4 canonical tiers."""
+    cleaned = purpose.strip().lower()
+    return PURPOSE_TO_TIER.get(cleaned, "tier2_coder")
 
 _TOOL_TO_PROVIDER: Final[dict[str, str]] = {
     "antigravity": "antigravity_cli",
@@ -87,6 +203,8 @@ class UnifiedModelProfile(FrozenModel):
     primary_model: str
     fast_provider: str
     fast_model: str
+    small_task_provider: str = ""
+    small_task_model: str = ""
     reviewer_provider: str
     reviewer_model: str
     execution_mode: ExecutionMode
@@ -188,18 +306,39 @@ def apply_unified_selection(
     catalog_models: Sequence[ModelInfo],
     preserve_custom_overrides: bool = False,
     execution_mode: ExecutionMode | None = None,
+    small_task_provider: str | None = None,
+    small_task_model: str | None = None,
 ) -> dict[str, Any]:
-    """Atomically synchronize cli_worker, model_preference, reviewer_worker, and llm.routes."""
+    """Atomically synchronize cli_worker, model_preference, small_task_model, and llm.routes (no fallback)."""
     out: dict[str, Any] = dict(s_json)
     eff_provider = provider_id.strip() or provider_for_tool_id(tool_id)
     eff_tool = (tool_id.strip() if tool_id and tool_id.strip() else tool_id_for_provider(eff_provider))
     eff_model = primary_model_id.strip()
 
-    fast_provider, fast_model = _pick_fast_model(eff_provider, eff_model, catalog_models)
-    rev_provider, rev_model = _pick_reviewer_model(eff_provider, eff_model, catalog_models)
+    raw_pref = out.get("model_preference")
+    prev_pref = raw_pref if isinstance(raw_pref, Mapping) else {}
 
-    fallback_provider = rev_provider if (rev_provider, rev_model) != (eff_provider, eff_model) else None
-    fallback_model = rev_model if fallback_provider is not None else None
+    if small_task_model is not None:
+        eff_small_model = small_task_model.strip()
+        eff_small_provider = (
+            (small_task_provider.strip() if small_task_provider else eff_provider)
+            if eff_small_model
+            else ""
+        )
+    else:
+        eff_small_model = str(prev_pref.get("small_task_model") or "").strip()
+        eff_small_provider = (
+            str(prev_pref.get("small_task_provider") or "").strip() or eff_provider
+            if eff_small_model
+            else ""
+        )
+
+    if eff_small_model:
+        fast_provider = eff_small_provider or eff_provider
+        fast_model = eff_small_model
+    else:
+        fast_provider, fast_model = _pick_fast_model(eff_provider, eff_model, catalog_models)
+    rev_provider, rev_model = _pick_reviewer_model(eff_provider, eff_model, catalog_models)
 
     raw_llm = out.get("llm")
     llm_cfg: dict[str, Any] = dict(raw_llm) if isinstance(raw_llm, Mapping) else {}
@@ -208,37 +347,24 @@ def apply_unified_selection(
 
     new_routes: dict[str, Any] = {}
 
-    def _route_dict(
-        prov: str,
-        mod: str,
-        *,
-        fb_prov: str | None = None,
-        fb_mod: str | None = None,
-    ) -> dict[str, Any]:
-        entry: dict[str, Any] = {"provider": prov, "model": mod, "custom": False}
-        if fb_prov and fb_mod:
-            entry["fallback_provider"] = fb_prov
-            entry["fallback_model"] = fb_mod
-        return entry
+    def _route_dict(prov: str, mod: str) -> dict[str, Any]:
+        return {"provider": prov, "model": mod, "custom": False}
 
     desired: dict[str, dict[str, Any]] = {}
     for p in _STRONG_PURPOSES:
-        desired[p] = _route_dict(
-            eff_provider, eff_model, fb_prov=fallback_provider, fb_mod=fallback_model
-        )
+        desired[p] = _route_dict(eff_provider, eff_model)
     for p in _FAST_PURPOSES:
-        desired[p] = _route_dict(
-            fast_provider, fast_model, fb_prov=eff_provider, fb_mod=eff_model
-        )
+        desired[p] = _route_dict(fast_provider, fast_model)
     for p in _REVIEW_PURPOSES:
-        desired[p] = _route_dict(
-            rev_provider, rev_model, fb_prov=eff_provider, fb_mod=eff_model
-        )
+        desired[p] = _route_dict(rev_provider, rev_model)
 
     for purpose_key, target_entry in desired.items():
         prev = existing_routes.get(purpose_key)
         if preserve_custom_overrides and isinstance(prev, Mapping) and bool(prev.get("custom", False)):
-            new_routes[purpose_key] = dict(prev)
+            cleaned_prev = dict(prev)
+            cleaned_prev.pop("fallback_provider", None)
+            cleaned_prev.pop("fallback_model", None)
+            new_routes[purpose_key] = cleaned_prev
         else:
             new_routes[purpose_key] = target_entry
 
@@ -249,6 +375,8 @@ def apply_unified_selection(
         "model": eff_model,
         "fast_provider": fast_provider,
         "fast_model": fast_model,
+        "small_task_provider": eff_small_provider,
+        "small_task_model": eff_small_model,
         "reviewer_provider": rev_provider,
         "reviewer_model": rev_model,
     }
@@ -322,8 +450,17 @@ def resolve_unified_profile(
         same = [m for m in catalog_models if m.provider == active_provider]
         primary_model = same[0].id if same else catalog_models[0].id
 
+    small_task_m = str(pref_cfg.get("small_task_model") or "").strip()
+    small_task_p = (
+        str(pref_cfg.get("small_task_provider") or "").strip() or active_provider
+        if small_task_m
+        else ""
+    )
     fast_p, fast_m = _route_pair("preflight")
-    if not fast_p or not fast_m:
+    if small_task_m:
+        fast_p = small_task_p or active_provider
+        fast_m = small_task_m
+    elif not fast_p or not fast_m:
         fast_p, fast_m = _pick_fast_model(active_provider, primary_model, catalog_models)
 
     rev_p, rev_m = _route_pair("audit")
@@ -344,7 +481,7 @@ def resolve_unified_profile(
 
     summary = (
         f"{active_tool} -> {active_provider}/{primary_model or 'unconfigured'} "
-        f"(fast: {fast_model_label(fast_m)}, review: {rev_m})"
+        f"(small/fast: {fast_model_label(small_task_m or fast_m)}, review: {rev_m})"
     )
     return UnifiedModelProfile(
         active_tool_id=active_tool,
@@ -352,6 +489,8 @@ def resolve_unified_profile(
         primary_model=primary_model,
         fast_provider=fast_p,
         fast_model=fast_m,
+        small_task_provider=small_task_p,
+        small_task_model=small_task_m,
         reviewer_provider=rev_p,
         reviewer_model=rev_m,
         execution_mode=mode,
@@ -362,3 +501,291 @@ def resolve_unified_profile(
 
 def fast_model_label(model_id: str) -> str:
     return model_id or "auto"
+
+
+def _score_architect_candidate(model: ModelInfo, *, same_provider: bool) -> tuple[int, int, str]:
+    mid = model.id.lower()
+    is_fast = any(tok in mid for tok in _FAST_TOKENS)
+    strong_rank = 0
+    if "neon" in mid:
+        strong_rank = 100
+    elif "hydrogen" in mid:
+        strong_rank = 92
+    elif "opus" in mid:
+        strong_rank = 88
+    elif "sonnet" in mid:
+        strong_rank = 84
+    elif "pro" in mid:
+        strong_rank = 78
+    elif "gpt-5" in mid or "o3" in mid or "o4" in mid:
+        strong_rank = 74
+    elif not is_fast:
+        strong_rank = 50
+    if mid.endswith("-high"):
+        effort_bonus = 20
+    elif mid.endswith("-xhigh"):
+        effort_bonus = 18
+    elif mid.endswith("-medium"):
+        effort_bonus = 10
+    else:
+        effort_bonus = 5
+    return (
+        (1000 if same_provider else 0) + strong_rank * 10 + effort_bonus - (500 if is_fast else 0),
+        model.context_window or 0,
+        mid,
+    )
+
+
+def _score_coder_candidate(model: ModelInfo, *, same_provider: bool) -> tuple[int, int, str]:
+    mid = model.id.lower()
+    is_fast = any(tok in mid for tok in _FAST_TOKENS)
+    strong_rank = 0
+    if "neon" in mid:
+        strong_rank = 95
+    elif "sonnet" in mid:
+        strong_rank = 90
+    elif "hydrogen" in mid:
+        strong_rank = 88
+    elif "opus" in mid:
+        strong_rank = 82
+    elif "pro" in mid:
+        strong_rank = 78
+    elif "argon" in mid:
+        strong_rank = 74
+    elif not is_fast:
+        strong_rank = 50
+    if mid.endswith("-medium"):
+        effort_bonus = 25
+    elif mid.endswith("-high"):
+        effort_bonus = 18
+    elif not mid.endswith("-low"):
+        effort_bonus = 10
+    else:
+        effort_bonus = 4
+    return (
+        (1000 if same_provider else 0) + strong_rank * 10 + effort_bonus - (400 if is_fast else 0),
+        model.context_window or 0,
+        mid,
+    )
+
+
+def compute_optimal_4_tiers(
+    catalog_models: Sequence[ModelInfo],
+    *,
+    preferred_provider: str = "antigravity_cli",
+) -> ModelTiersProfile:
+    """Compute an optimal 4-tier profile (T1 Architect -> T4 Fast) from the model catalog."""
+    prov = preferred_provider.strip() or "antigravity_cli"
+    same_prov = [m for m in catalog_models if m.provider == prov]
+    pool = same_prov if same_prov else list(catalog_models)
+
+    if not pool:
+        default_slot = TierModelSlot(
+            provider=prov,
+            model="gemini-4-neon-medium",
+            tool_id=tool_id_for_provider(prov),
+        )
+        return ModelTiersProfile(
+            tier1_architect=TierModelSlot(
+                provider=prov,
+                model="gemini-4-neon-high",
+                tool_id=tool_id_for_provider(prov),
+            ),
+            tier2_coder=default_slot,
+            tier3_reviewer=TierModelSlot(
+                provider=prov,
+                model="claude-sonnet-5-5-medium",
+                tool_id=tool_id_for_provider(prov),
+            ),
+            tier4_fast=TierModelSlot(
+                provider=prov,
+                model="gemini-3.8-flash-medium",
+                tool_id=tool_id_for_provider(prov),
+            ),
+        )
+
+    eff_prov = pool[0].provider
+    t1 = max(pool, key=lambda m: _score_architect_candidate(m, same_provider=(m.provider == eff_prov)))
+    t2 = max(pool, key=lambda m: _score_coder_candidate(m, same_provider=(m.provider == eff_prov)))
+    rev_prov, rev_mod = _pick_reviewer_model(t2.provider, t2.id, catalog_models or pool)
+    fast_prov, fast_mod = _pick_fast_model(t2.provider, t2.id, catalog_models or pool)
+
+    return ModelTiersProfile(
+        tier1_architect=TierModelSlot(
+            provider=t1.provider,
+            model=t1.id,
+            tool_id=tool_id_for_provider(t1.provider),
+        ),
+        tier2_coder=TierModelSlot(
+            provider=t2.provider,
+            model=t2.id,
+            tool_id=tool_id_for_provider(t2.provider),
+        ),
+        tier3_reviewer=TierModelSlot(
+            provider=rev_prov,
+            model=rev_mod,
+            tool_id=tool_id_for_provider(rev_prov),
+        ),
+        tier4_fast=TierModelSlot(
+            provider=fast_prov,
+            model=fast_mod,
+            tool_id=tool_id_for_provider(fast_prov),
+        ),
+    )
+
+
+def global_model_tiers_path(data_root: Path) -> Path:
+    """Return canonical path for the persisted Global 4-Tier Model Profile."""
+    return data_root / GLOBAL_MODEL_TIERS_FILENAME
+
+
+def load_global_model_tiers(
+    data_root: Path | None,
+    catalog_models: Sequence[ModelInfo] = (),
+    *,
+    preferred_provider: str = "antigravity_cli",
+) -> ModelTiersProfile:
+    """Load the persisted Global 4-Tier Profile or compute deterministic defaults."""
+    if data_root is not None:
+        path = global_model_tiers_path(data_root)
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, Mapping):
+                    return ModelTiersProfile.model_validate(raw)
+            except Exception as exc:
+                logger.debug("Ignoring malformed global model tiers file %s: %s", path, exc)
+    return compute_optimal_4_tiers(catalog_models, preferred_provider=preferred_provider)
+
+
+def save_global_model_tiers(data_root: Path, profile: ModelTiersProfile) -> ModelTiersProfile:
+    """Atomically persist the Global 4-Tier Model Profile to DataDirs.root."""
+    data_root.mkdir(parents=True, exist_ok=True)
+    path = global_model_tiers_path(data_root)
+    tmp = path.parent / f"{path.name}.tmp.{uuid.uuid4().hex}"
+    tmp.write_text(
+        json.dumps(profile.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    tmp.replace(path)
+    return profile
+
+
+def _parse_optional_slot(raw: object) -> TierModelSlot | None:
+    if not isinstance(raw, Mapping):
+        return None
+    prov = str(raw.get("provider") or "").strip()
+    mod = str(raw.get("model") or "").strip()
+    if not prov or not mod:
+        return None
+    tool_raw = raw.get("tool_id")
+    tool_id = (
+        str(tool_raw).strip()
+        if isinstance(tool_raw, str) and tool_raw.strip()
+        else tool_id_for_provider(prov)
+    )
+    return TierModelSlot(provider=prov, model=mod, tool_id=tool_id)
+
+
+def resolve_project_model_tiers(
+    s_json: Mapping[str, object],
+    *,
+    global_profile: ModelTiersProfile,
+) -> tuple[bool, PartialModelTiers, ModelTiersProfile, list[TierKey]]:
+    """Resolve (use_global_models, overrides, effective_profile, inherited_tiers) cleanly."""
+    raw_flag = s_json.get("use_global_models")
+    use_global = True if raw_flag is None else bool(raw_flag)
+
+    raw_tiers = s_json.get("model_tiers")
+    tiers_map = raw_tiers if isinstance(raw_tiers, Mapping) else {}
+    overrides = PartialModelTiers(
+        tier1_architect=_parse_optional_slot(tiers_map.get("tier1_architect")),
+        tier2_coder=_parse_optional_slot(tiers_map.get("tier2_coder")),
+        tier3_reviewer=_parse_optional_slot(tiers_map.get("tier3_reviewer")),
+        tier4_fast=_parse_optional_slot(tiers_map.get("tier4_fast")),
+    )
+
+    if use_global:
+        return True, overrides, global_profile, list(TIER_KEYS)
+
+    inherited: list[TierKey] = []
+    resolved: dict[TierKey, TierModelSlot] = {}
+    for tk in TIER_KEYS:
+        ov = overrides.slot_for(tk)
+        if ov is not None:
+            resolved[tk] = ov
+        else:
+            resolved[tk] = global_profile.slot_for(tk)
+            inherited.append(tk)
+
+    effective = ModelTiersProfile(
+        tier1_architect=resolved["tier1_architect"],
+        tier2_coder=resolved["tier2_coder"],
+        tier3_reviewer=resolved["tier3_reviewer"],
+        tier4_fast=resolved["tier4_fast"],
+    )
+    return False, overrides, effective, inherited
+
+
+def tiers_to_legacy_routes(profile: ModelTiersProfile) -> dict[str, dict[str, Any]]:
+    """Expand a 4-tier profile into legacy per-purpose route dicts (zero silent fallback)."""
+    routes: dict[str, dict[str, Any]] = {}
+    for purpose_key, tier_key in PURPOSE_TO_TIER.items():
+        slot = profile.slot_for(tier_key)
+        routes[purpose_key] = {
+            "provider": slot.provider,
+            "model": slot.model,
+            "custom": False,
+        }
+    return routes
+
+
+def apply_project_model_tiers(
+    s_json: Mapping[str, object],
+    *,
+    use_global_models: bool,
+    overrides: PartialModelTiers | None,
+    global_profile: ModelTiersProfile,
+) -> dict[str, Any]:
+    """Persist project 4-tier inheritance settings and synchronize legacy route/worker fields."""
+    out: dict[str, Any] = dict(s_json)
+    out["use_global_models"] = bool(use_global_models)
+    eff_overrides = overrides if overrides is not None else PartialModelTiers()
+    stored_overrides: dict[str, Any] = {}
+    for tk in TIER_KEYS:
+        slot = eff_overrides.slot_for(tk)
+        if slot is not None:
+            stored_overrides[tk] = slot.model_dump(mode="json")
+    out["model_tiers"] = stored_overrides
+
+    _use_g, _ov, effective, _inh = resolve_project_model_tiers(out, global_profile=global_profile)
+
+    raw_llm = out.get("llm")
+    llm_cfg: dict[str, Any] = dict(raw_llm) if isinstance(raw_llm, Mapping) else {}
+    llm_cfg["routes"] = tiers_to_legacy_routes(effective)
+    out["llm"] = llm_cfg
+
+    t2 = effective.tier2_coder
+    t3 = effective.tier3_reviewer
+    t4 = effective.tier4_fast
+    out["model_preference"] = {
+        "provider": t2.provider,
+        "model": t2.model,
+        "fast_provider": t4.provider,
+        "fast_model": t4.model,
+        "small_task_provider": t4.provider,
+        "small_task_model": t4.model,
+        "reviewer_provider": t3.provider,
+        "reviewer_model": t3.model,
+    }
+    out["cli_worker"] = {
+        "active_tool_id": t2.tool_id or tool_id_for_provider(t2.provider),
+        "active_model_id": t2.model,
+        "auto_sync_models": True,
+    }
+    out["reviewer_worker"] = {
+        "active_tool_id": t3.tool_id or tool_id_for_provider(t3.provider),
+        "active_model_id": t3.model,
+    }
+    return out

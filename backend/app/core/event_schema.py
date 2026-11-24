@@ -199,6 +199,15 @@ class TelemetryUpdated(EventPayload):
     tokens_out: int
 
 
+class ChatTaskStage(EventPayload):
+    chat_id: str
+    stage: str
+    attempt: int = 1
+    max_attempts: int = 1
+    message: str
+    detail: dict[str, object] = Field(default_factory=dict)
+
+
 EVENT_MODELS: Final[Mapping[str, type[FrozenModel]]] = {
     "run_state_changed": RunStateChanged,
     "module_status_changed": ModuleStatusChanged,
@@ -221,6 +230,7 @@ EVENT_MODELS: Final[Mapping[str, type[FrozenModel]]] = {
     "project_updated": ProjectUpdated,
     "slice_applied": SliceApplied,
     "telemetry_updated": TelemetryUpdated,
+    "chat_task_stage": ChatTaskStage,
 }
 
 MODEL_TO_TYPE: Final[Mapping[type[FrozenModel], str]] = {

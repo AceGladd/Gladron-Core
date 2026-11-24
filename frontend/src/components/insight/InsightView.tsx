@@ -19,10 +19,12 @@ import {
   techintel as techintelApi,
 } from "../../api/endpoints";
 import type {
+  ApplyAllProposalsResponse,
   BudgetStatus,
   PrivacyConfig,
   QueryResult,
 } from "../../api/types";
+import { useSettingsStore } from "../../store/settings";
 import {
   Badge,
   Button,
@@ -51,6 +53,20 @@ export interface CodeMapStatus {
   notes?: string | null | undefined;
   state?: string | undefined;
   status?: string | undefined;
+  has_report?: boolean | undefined;
+}
+
+function hasAvailableReport(status: CodeMapStatus | null | undefined): boolean {
+  if (!status) return false;
+  if (typeof status.has_report === "boolean") {
+    return status.has_report;
+  }
+  return Boolean(
+    status.provider ||
+      status.state === "OK" ||
+      status.state === "DEGRADED" ||
+      status.built_at,
+  );
 }
 
 export interface CodeMapViewProps {
@@ -59,7 +75,6 @@ export interface CodeMapViewProps {
   initialStatus?: CodeMapStatus | undefined;
   initialReport?: string | undefined;
   tokenSavings?: number | string | undefined;
-  fetchGraphHtml?: ((projectId: string) => Promise<string>) | undefined;
   className?: string | undefined;
 }
 
@@ -153,7 +168,6 @@ export interface InsightViewProps {
   initialCodeMapStatus?: CodeMapStatus | undefined;
   initialCodeMapReport?: string | undefined;
   tokenSavings?: number | string | undefined;
-  fetchGraphHtml?: ((projectId: string) => Promise<string>) | undefined;
   initialComponents?: Record<string, unknown> | LockComponent[] | undefined;
   initialProposals?: UpdateProposalItem[] | undefined;
   initialProfiles?: Record<string, unknown> | DependencyProfileData[] | undefined;
@@ -169,8 +183,6 @@ export interface InsightViewProps {
 // ============================================================================
 // Helpers & Utilities
 // ============================================================================
-
-export const MAX_GRAPH_SIZE_BYTES = 5_000_000; // 5 MB size cap
 
 function toStr(val: unknown, fallback = ""): string {
   if (typeof val === "string") return val;
@@ -202,21 +214,6 @@ export function formatRelativeTime(isoDate: string, nowMs = Date.now()): string 
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) return `${diffDays}d ago`;
   return new Date(then).toISOString().slice(0, 10);
-}
-
-export async function fetchGraphHtml(projectId: string): Promise<string> {
-  const url = `/api/projects/${encodeURIComponent(projectId)}/codemap/graph.html`;
-  const headers: Record<string, string> = {
-    Accept: "text/html, text/plain, */*",
-  };
-  const res = await fetch(url, {
-    method: "GET",
-    headers,
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to load graph: HTTP ${res.status}`);
-  }
-  return res.text();
 }
 
 function normalizeComponents(raw: unknown): LockComponent[] {
@@ -318,7 +315,6 @@ export function CodeMapView({
   initialStatus,
   initialReport,
   tokenSavings,
-  fetchGraphHtml: customFetchGraph,
   className,
 }: CodeMapViewProps): ReactElement {
   const [fetchedStatus, setFetchedStatus] = useState<CodeMapStatus | null>(null);
@@ -330,12 +326,6 @@ export function CodeMapView({
   const report: string | null = refreshedReport ?? initialReport ?? fetchedReport;
 
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [graphVisible, setGraphVisible] = useState(false);
-  const [graphHtml, setGraphHtml] = useState<string | null>(null);
-  const [graphLoading, setGraphLoading] = useState(false);
-  const [graphError, setGraphError] = useState<string | null>(null);
-  const [scriptsAllowed, setScriptsAllowed] = useState(false);
-  const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   // Query Box state
   const [activeQueryTab, setActiveQueryTab] = useState<"query" | "path" | "explain">("query");
@@ -352,29 +342,30 @@ export function CodeMapView({
   const targetInputId = useId();
   const symbolInputId = useId();
 
-  // Load status and report on mount if not provided
+  // Load status and report on mount if not provided (avoid 404 on /report before first build)
   useEffect(() => {
     let isMounted = true;
-    if (initialStatus === undefined) {
-      void (async () => {
+    void (async () => {
+      let activeStatus: CodeMapStatus | undefined = initialStatus;
+      if (initialStatus === undefined) {
         try {
           const res = await codemapApi.status(projectId);
-          if (isMounted) setFetchedStatus(res);
+          if (!isMounted) return;
+          setFetchedStatus(res);
+          activeStatus = res;
         } catch {
-          // Fallback handled in UI
+          return;
         }
-      })();
-    }
-    if (initialReport === undefined) {
-      void (async () => {
+      }
+      if (initialReport === undefined && hasAvailableReport(activeStatus)) {
         try {
           const repRes = await codemapApi.report(projectId);
           if (isMounted) setFetchedReport(repRes.report);
         } catch {
           // Fallback handled in UI
         }
-      })();
-    }
+      }
+    })();
     return () => {
       isMounted = false;
     };
@@ -383,45 +374,23 @@ export function CodeMapView({
   const handleRefresh = async (): Promise<void> => {
     setIsRefreshing(true);
     try {
-      await codemapApi.refresh(projectId);
-      const [newStatus, newReport] = await Promise.allSettled([
-        codemapApi.status(projectId),
-        codemapApi.report(projectId),
-      ]);
-      if (newStatus.status === "fulfilled") {
-        setRefreshedStatus(newStatus.value);
+      try {
+        await codemapApi.refresh(projectId);
+      } catch {
+        return;
       }
-      if (newReport.status === "fulfilled") {
-        setRefreshedReport(newReport.value.report);
+      try {
+        const newStatus = await codemapApi.status(projectId);
+        setRefreshedStatus(newStatus);
+        if (hasAvailableReport(newStatus)) {
+          const newReport = await codemapApi.report(projectId);
+          setRefreshedReport(newReport.report);
+        }
+      } catch {
+        // Fallback handled in UI
       }
     } finally {
       setIsRefreshing(false);
-    }
-  };
-
-  const handleLoadGraph = async (): Promise<void> => {
-    if (graphHtml !== null) {
-      setGraphVisible(true);
-      return;
-    }
-    setGraphVisible(true);
-    setGraphLoading(true);
-    setGraphError(null);
-    try {
-      const fetcher = customFetchGraph ?? fetchGraphHtml;
-      const html = await fetcher(projectId);
-      if (html.length > MAX_GRAPH_SIZE_BYTES) {
-        setGraphError("Graph HTML exceeds size limit (5 MB)");
-        setGraphHtml(null);
-      } else {
-        setGraphHtml(html);
-        setGraphError(null);
-      }
-    } catch (err) {
-      setGraphError(err instanceof Error ? err.message : "Failed to load graph");
-      setGraphHtml(null);
-    } finally {
-      setGraphLoading(false);
     }
   };
 
@@ -568,94 +537,6 @@ export function CodeMapView({
             className="mt-3 text-xs text-[var(--color-fg-muted)] font-mono"
           >
             Measured token savings from skeleton selection: {tokenSavings} tokens
-          </div>
-        )}
-      </Card>
-
-      {/* Graph Visualizer Section */}
-      <Card
-        title="Code Map Visualizer"
-        actions={
-          <div className="flex items-center gap-2">
-            {!graphVisible ? (
-              <Button
-                variant="primary"
-                size="sm"
-                loading={graphLoading}
-                onClick={() => {
-                  void handleLoadGraph();
-                }}
-              >
-                View graph
-              </Button>
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setGraphVisible(false)}
-              >
-                Hide graph
-              </Button>
-            )}
-          </div>
-        }
-      >
-        {graphVisible ? (
-          <div className="space-y-3" data-testid="graph-container">
-            {/* Script Permission Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded-md text-xs">
-              <div className="flex items-center gap-2 text-[var(--color-fg-muted)]">
-                <span>Isolated iframe status:</span>
-                <span className="font-mono text-[var(--color-fg)]">
-                  sandbox=&quot;{scriptsAllowed ? "allow-scripts" : ""}&quot;
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant={scriptsAllowed ? "danger" : "secondary"}
-                  size="sm"
-                  onClick={() => {
-                    if (!scriptsAllowed) {
-                      setShowConfirmModal(true);
-                    } else {
-                      setScriptsAllowed(false);
-                    }
-                  }}
-                >
-                  {scriptsAllowed
-                    ? "Disable interactive scripts"
-                    : "Enable interactive graph (runs scripts in an isolated frame)"}
-                </Button>
-              </div>
-            </div>
-
-            {/* Error State (Size cap or Network failure) */}
-            {graphError ? (
-              <div
-                role="alert"
-                data-testid="graph-error"
-                className="p-4 bg-red-950/50 border border-red-800 rounded-md text-sm text-red-200"
-              >
-                {graphError}
-              </div>
-            ) : graphLoading ? (
-              <div className="p-8 text-center text-sm text-[var(--color-fg-muted)]">
-                Loading graph document...
-              </div>
-            ) : graphHtml ? (
-              <iframe
-                data-testid="codemap-iframe"
-                title="Code map graph"
-                referrerPolicy="no-referrer"
-                sandbox={scriptsAllowed ? "allow-scripts" : ""}
-                srcDoc={graphHtml}
-                className="w-full h-96 border border-[var(--color-border)] rounded-md bg-white"
-              />
-            ) : null}
-          </div>
-        ) : (
-          <div className="p-6 text-center text-sm text-[var(--color-fg-muted)]">
-            Click &quot;View graph&quot; to inspect interactive structural dependency topologies.
           </div>
         )}
       </Card>
@@ -840,35 +721,6 @@ export function CodeMapView({
           </div>
         </Card>
       )}
-
-      {/* Modal to confirm running scripts in iframe */}
-      <Modal
-        open={showConfirmModal}
-        title="Enable interactive graph scripts?"
-        onClose={() => setShowConfirmModal(false)}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setShowConfirmModal(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setScriptsAllowed(true);
-                setShowConfirmModal(false);
-              }}
-            >
-              Enable scripts
-            </Button>
-          </div>
-        }
-      >
-        <p className="text-sm text-[var(--color-fg-muted)] leading-relaxed">
-          Interactive graphs execute embedded scripts in an isolated frame
-          (<code>sandbox=&quot;allow-scripts&quot;</code>). Scripts cannot access your session, cookies,
-          or the parent application, but may execute code. Enable only for trusted code map repositories.
-        </p>
-      </Modal>
     </div>
   );
 }
@@ -911,6 +763,16 @@ export function RadarView({
 
   const [refreshedAt, setRefreshedAt] = useState<string | null>(initialRefreshedAt ?? null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isApplyingAll, setIsApplyingAll] = useState(false);
+  const [applyAllResult, setApplyAllResult] = useState<ApplyAllProposalsResponse | null>(null);
+  const [radarError, setRadarError] = useState<string | null>(null);
+
+  // Shared Global Doctor state from Zustand
+  const doctorResults = useSettingsStore((s) => s.doctorResults);
+  const doctorLoading = useSettingsStore((s) => s.loading.doctor);
+  const doctorFixing = useSettingsStore((s) => s.doctorFixing);
+  const runDoctor = useSettingsStore((s) => s.runDoctor);
+  const fixDoctor = useSettingsStore((s) => s.fixDoctor);
 
   // Filter & Sort state
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -964,6 +826,7 @@ export function RadarView({
 
   const handleForceRefresh = async (): Promise<void> => {
     setIsRefreshing(true);
+    setRadarError(null);
     try {
       await techintelApi.refresh({ project_id: projectId, force: true });
       const nowIso = new Date().toISOString();
@@ -983,20 +846,62 @@ export function RadarView({
       if (profsRes.status === "fulfilled") {
         setRefreshedProfiles(normalizeProfiles(profsRes.value));
       }
+    } catch (err: unknown) {
+      setRadarError(err instanceof Error ? err.message : "Failed to refresh Tech Radar");
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  const handleApplyAllAutoVerify = async (): Promise<void> => {
+    setIsApplyingAll(true);
+    setRadarError(null);
+    try {
+      const res = await techintelApi.applyAll({ project_id: projectId });
+      setApplyAllResult(res);
+      if (res.applied.length > 0) {
+        setApprovedProposalIds((prev) => {
+          const next = new Set(prev);
+          for (const item of res.applied) {
+            next.add(item.proposal_id);
+          }
+          return next;
+        });
+      }
+      const [compsRes, propsRes] = await Promise.allSettled([
+        techintelApi.components(projectId),
+        techintelApi.updates(projectId),
+      ]);
+      if (compsRes.status === "fulfilled") {
+        setRefreshedComponents(normalizeComponents(compsRes.value));
+      }
+      if (propsRes.status === "fulfilled") {
+        setRefreshedProposals(normalizeProposals(propsRes.value));
+      }
+    } catch (err: unknown) {
+      setRadarError(
+        err instanceof Error ? err.message : "Failed to apply updates with auto-verify",
+      );
+    } finally {
+      setIsApplyingAll(false);
     }
   };
 
   const handleConfirmMaint = async (): Promise<void> => {
     if (!selectedProposalToMaint) return;
     setIsCreatingMaint(true);
+    setRadarError(null);
     try {
       await techintelApi.maint({
         project_id: projectId,
         update_proposal_id: selectedProposalToMaint.id,
       });
       setApprovedProposalIds((prev) => new Set(prev).add(selectedProposalToMaint.id));
+      setSelectedProposalToMaint(null);
+    } catch (err: unknown) {
+      setRadarError(
+        err instanceof Error ? err.message : "Failed to create maintenance module",
+      );
       setSelectedProposalToMaint(null);
     } finally {
       setIsCreatingMaint(false);
@@ -1095,18 +1000,137 @@ export function RadarView({
             Last refreshed: {refreshedAt ? formatRelativeTime(refreshedAt) : "Never"}
           </span>
         </div>
-        <Button
-          variant="primary"
-          size="sm"
-          loading={isRefreshing}
-          disabled={isRefreshing}
-          onClick={() => {
-            void handleForceRefresh();
-          }}
-        >
-          Refresh now (force)
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            data-testid="radar-update-all-btn"
+            loading={isApplyingAll}
+            disabled={isApplyingAll || isRefreshing}
+            onClick={() => {
+              void handleApplyAllAutoVerify();
+            }}
+          >
+            Update All (Auto-Verify)
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={isRefreshing}
+            disabled={isRefreshing || isApplyingAll}
+            onClick={() => {
+              void handleForceRefresh();
+            }}
+          >
+            Refresh now (force)
+          </Button>
+        </div>
       </div>
+
+      {applyAllResult && (
+        <div
+          role="status"
+          data-testid="radar-apply-all-result"
+          className={`rounded-md border px-3 py-2.5 text-xs space-y-1 ${
+            applyAllResult.status === "rolled_back"
+              ? "border-amber-500/40 bg-amber-950/30 text-amber-200"
+              : "border-emerald-500/40 bg-emerald-950/30 text-emerald-200"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">{applyAllResult.summary}</span>
+            <Badge
+              tone={
+                applyAllResult.status === "rolled_back"
+                  ? "warning"
+                  : applyAllResult.llm_tokens_used === 0
+                    ? "success"
+                    : "info"
+              }
+            >
+              {applyAllResult.llm_tokens_used === 0
+                ? "0 LLM tokens"
+                : `${applyAllResult.llm_tokens_used} LLM tokens`}
+            </Badge>
+          </div>
+          {applyAllResult.skipped.length > 0 && (
+            <div className="text-[11px] opacity-90">
+              Skipped vulnerable: {applyAllResult.skipped.map((s) => s.component_id).join(", ")}
+            </div>
+          )}
+          {applyAllResult.rolled_back.length > 0 && (
+            <div className="text-[11px] opacity-90">
+              Rolled back: {applyAllResult.rolled_back.map((r) => r.component_id).join(", ")}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Shared Global Doctor & System Health */}
+      <Card
+        title="Global System Health (Doctor)"
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="radar-doctor-run-btn"
+              loading={doctorLoading && !doctorFixing}
+              disabled={doctorLoading}
+              onClick={() => void runDoctor()}
+            >
+              Run Diagnostics
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="radar-doctor-fix-btn"
+              loading={doctorFixing}
+              disabled={doctorLoading || doctorFixing}
+              onClick={() => void fixDoctor()}
+            >
+              Fix Safe Issues
+            </Button>
+          </div>
+        }
+      >
+        <div data-testid="radar-global-doctor-panel" className="text-xs space-y-2">
+          {doctorResults ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                tone={
+                  doctorResults.overall === "FAIL"
+                    ? "danger"
+                    : doctorResults.overall === "WARN"
+                      ? "warning"
+                      : "success"
+                }
+              >
+                Overall: {doctorResults.overall ?? (doctorResults.ok ? "OK" : "FAIL")}
+              </Badge>
+              <span className="text-[var(--color-fg-muted)]">
+                {doctorResults.checks.filter((c) => c.status === "OK").length} OK ·{" "}
+                {doctorResults.checks.filter((c) => c.status === "WARN").length} WARN ·{" "}
+                {doctorResults.checks.filter((c) => c.status === "FAIL").length} FAIL
+              </span>
+            </div>
+          ) : (
+            <p className="text-[var(--color-fg-muted)]">
+              Shared global diagnostics across all projects, CLIs, and runtimes. Click Run Diagnostics to inspect.
+            </p>
+          )}
+        </div>
+      </Card>
+
+      {radarError && (
+        <div
+          role="alert"
+          data-testid="radar-error-banner"
+          className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+        >
+          {radarError}
+        </div>
+      )}
 
       {/* Lock Components Table */}
       <Card
@@ -1354,7 +1378,7 @@ export function RadarView({
 
             {/* Reasons */}
             <div className="space-y-1.5">
-              <div className="font-semibold text-[var(--color-fg)]">Reasons & Policies</div>
+              <div className="font-semibold text-[var(--color-fg)]">Reasons &amp; Policies</div>
               {Array.isArray(selectedProfile.profile_json?.["reasons"]) ? (
                 <ul className="list-disc pl-5 space-y-1 text-[var(--color-fg-muted)]" data-testid="profile-reasons">
                   {(selectedProfile.profile_json["reasons"] as string[]).map((r, i) => (
@@ -1370,7 +1394,7 @@ export function RadarView({
 
             {/* Evidence items with clickable external links */}
             <div className="space-y-1.5">
-              <div className="font-semibold text-[var(--color-fg)]">Evidence & Provenance</div>
+              <div className="font-semibold text-[var(--color-fg)]">Evidence &amp; Provenance</div>
               {selectedProfile.evidence_json && selectedProfile.evidence_json.length > 0 ? (
                 <div className="space-y-2" data-testid="profile-evidence-list">
                   {selectedProfile.evidence_json.map((ev, idx) => {
@@ -1688,7 +1712,6 @@ export function InsightView({
   initialCodeMapStatus,
   initialCodeMapReport,
   tokenSavings,
-  fetchGraphHtml: customFetchGraph,
   initialComponents,
   initialProposals,
   initialProfiles,
@@ -1718,7 +1741,6 @@ export function InsightView({
             initialStatus={initialCodeMapStatus}
             initialReport={initialCodeMapReport}
             tokenSavings={tokenSavings}
-            fetchGraphHtml={customFetchGraph}
           />
         )}
         {activeTab === "radar" && (

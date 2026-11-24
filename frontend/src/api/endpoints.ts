@@ -32,8 +32,13 @@ import {
   type BrainAuditSummary,
   type BrainFileResponse,
   type BrainHealthResponse,
+  type BrainLessonRecord,
   type BrainOperatingProfile,
+  type BrainRecapReport,
+  type BrainSearchRequest,
+  type BrainSearchResponse,
   type BrainSelfTestSummary,
+  type BrainSessionWriteRecord,
   type BrainTreeResponse,
   type BudgetStatus,
   type BuilderHandoffResponse,
@@ -75,8 +80,19 @@ import {
   type ErrorEventRecordDTO,
   type NormalizedDoctorCheck,
   type PatchProjectRequest,
+  type PatchUiPreferencesRequest,
   type DeleteChatResponse,
   type DeleteCustomCliResponse,
+  type PromptCompileRequest,
+  type PromptCompileResponse,
+  type PromptSynthesizeRequest,
+  type PromptSynthesizeResponse,
+  type PromptVerifyRequest,
+  type PromptVerifyResponse,
+  type GoogleProSemanticSearchRequest,
+  type GoogleProSemanticSearchResponse,
+  type GoogleProStatusResponse,
+  type UiPreferences,
   type ExecutionMode,
   type ExecutionModePreflight,
   type ExplainRequestBody,
@@ -677,14 +693,21 @@ export const planning = {
     );
   },
 
-  // POST /api/projects/{project_id}/autobuild/{action}
+  // POST /api/projects/{project_id}/autobuild/pause | resume | abort
   async controlAutoBuild(
     projectId: string,
     action: "pause" | "resume" | "abort",
   ): Promise<{ ok: boolean; state: string; message: string }> {
+    const encodedId = encodeURIComponent(projectId);
+    const path =
+      action === "pause"
+        ? `/api/projects/${encodedId}/autobuild/pause`
+        : action === "resume"
+          ? `/api/projects/${encodedId}/autobuild/resume`
+          : `/api/projects/${encodedId}/autobuild/abort`;
     return request<{ ok: boolean; state: string; message: string }>(
       "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/autobuild/${action}`,
+      path,
     );
   },
 };
@@ -744,6 +767,75 @@ export const memory = {
     return request<BrainSelfTestSummary>(
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/brain/selftest`,
+    );
+  },
+
+  // GET /api/projects/{project_id}/brain/lessons
+  async brainLessons(
+    projectId: string,
+    status?: "candidate" | "confirmed" | "dormant" | "discarded",
+  ): Promise<BrainLessonRecord[]> {
+    return request<BrainLessonRecord[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/lessons`,
+      status ? { query: { status } } : undefined,
+    );
+  },
+
+  // POST /api/projects/{project_id}/brain/lessons/{lesson_id}/approve
+  async approveBrainLesson(
+    projectId: string,
+    lessonId: string,
+  ): Promise<BrainLessonRecord> {
+    return request<BrainLessonRecord>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/lessons/${encodeURIComponent(lessonId)}/approve`,
+    );
+  },
+
+  // POST /api/projects/{project_id}/brain/lessons/{lesson_id}/reject
+  async rejectBrainLesson(
+    projectId: string,
+    lessonId: string,
+    reason = "",
+  ): Promise<BrainLessonRecord> {
+    return request<BrainLessonRecord>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/lessons/${encodeURIComponent(lessonId)}/reject`,
+      { body: { reason } },
+    );
+  },
+
+  // POST /api/projects/{project_id}/brain/search
+  async searchBrain(
+    projectId: string,
+    body: BrainSearchRequest,
+  ): Promise<BrainSearchResponse> {
+    return request<BrainSearchResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/search`,
+      { body },
+    );
+  },
+
+  // GET /api/projects/{project_id}/brain/recap
+  async brainRecap(projectId: string, days = 1): Promise<BrainRecapReport> {
+    return request<BrainRecapReport>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/recap`,
+      { query: { days } },
+    );
+  },
+
+  // GET /api/projects/{project_id}/brain/session-writes
+  async brainSessionWrites(
+    projectId: string,
+    days = 30,
+  ): Promise<BrainSessionWriteRecord[]> {
+    return request<BrainSessionWriteRecord[]>(
+      "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/brain/session-writes`,
+      { query: { days } },
     );
   },
 
@@ -1092,6 +1184,11 @@ export const builder = {
     });
   },
 
+  // POST /api/builder/stop
+  async stop(): Promise<BuilderSessionState> {
+    return request<BuilderSessionState>("POST", "/api/builder/stop");
+  },
+
   // POST /api/builder/handoff
   async handoff(): Promise<BuilderHandoffResponse> {
     return request<BuilderHandoffResponse>("POST", "/api/builder/handoff", {
@@ -1437,8 +1534,13 @@ export const workers = {
   },
 
   // GET /api/workers/catalog
-  async catalog(): Promise<CliToolCatalogResponse> {
-    return request<CliToolCatalogResponse>("GET", "/api/workers/catalog");
+  // GET /api/workers/catalog
+  async catalog(opts?: { coreOnly?: boolean }): Promise<CliToolCatalogResponse> {
+    return request<CliToolCatalogResponse>(
+      "GET",
+      "/api/workers/catalog",
+      opts?.coreOnly ? { query: { core_only: true } } : undefined,
+    );
   },
 
   // POST /api/workers/{tool_id}/verify
@@ -1755,6 +1857,16 @@ export const doctor = {
 };
 
 export const system = {
+  // GET /api/system/preferences
+  async getPreferences(): Promise<UiPreferences> {
+    return request<UiPreferences>("GET", "/api/system/preferences");
+  },
+
+  // PUT /api/system/preferences
+  async updatePreferences(body: PatchUiPreferencesRequest): Promise<UiPreferences> {
+    return request<UiPreferences>("PUT", "/api/system/preferences", { body });
+  },
+
   // POST /api/system/self-update
   async selfUpdate(
     body?: SelfUpdateTriggerRequest,
@@ -1808,6 +1920,62 @@ export const harness = {
       "POST",
       `/api/projects/${encodeURIComponent(projectId)}/harness/rollback`,
       { body },
+    );
+  },
+};
+
+
+// ============================================================================
+// Prompt Studio (0-Token Compiler, 1-Call Synthesizer, Optional Verifier)
+// ============================================================================
+
+export const promptStudio = {
+  // POST /api/projects/{pid}/prompt-studio/compile
+  async compile(pid: string, body: PromptCompileRequest): Promise<PromptCompileResponse> {
+    return request<PromptCompileResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/prompt-studio/compile`,
+      { body },
+    );
+  },
+
+  // POST /api/projects/{pid}/prompt-studio/synthesize
+  async synthesize(
+    pid: string,
+    body: PromptSynthesizeRequest,
+  ): Promise<PromptSynthesizeResponse> {
+    return request<PromptSynthesizeResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/prompt-studio/synthesize`,
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
+    );
+  },
+
+  // POST /api/projects/{pid}/prompt-studio/verify
+  async verify(pid: string, body: PromptVerifyRequest = {}): Promise<PromptVerifyResponse> {
+    return request<PromptVerifyResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/prompt-studio/verify`,
+      { body },
+    );
+  },
+};
+
+export const googlePro = {
+  // GET /api/google-pro/status
+  async status(): Promise<GoogleProStatusResponse> {
+    return request<GoogleProStatusResponse>("GET", "/api/google-pro/status");
+  },
+
+  // POST /api/projects/{pid}/google-pro/semantic-search
+  async semanticSearch(
+    pid: string,
+    body: GoogleProSemanticSearchRequest,
+  ): Promise<GoogleProSemanticSearchResponse> {
+    return request<GoogleProSemanticSearchResponse>(
+      "POST",
+      `/api/projects/${encodeURIComponent(pid)}/google-pro/semantic-search`,
+      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
     );
   },
 };

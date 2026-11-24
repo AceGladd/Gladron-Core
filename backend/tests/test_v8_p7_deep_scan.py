@@ -6,8 +6,9 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
+from pytest import MonkeyPatch
 
 from app.api.doctor import build_doctor_router
 from app.core.auth import TokenAuth
@@ -22,7 +23,7 @@ from app.doctor.deep_scan import (
     DeepScanRunView,
     generate_fix_prompt_markdown,
 )
-from app.doctor.engine import CheckStatus, DoctorReport
+from app.doctor.engine import DoctorReport
 
 
 def test_checks_wiring_detects_unwired_module_and_passes_when_wired(tmp_path: Path) -> None:
@@ -179,7 +180,10 @@ def test_deep_scan_rest_api_start_poll_latest_and_cancel(tmp_path: Path) -> None
     auth = TokenAuth(token)
 
     def _fake_doctor(_quick: bool, _groups: Any) -> DoctorReport:
-        return DoctorReport(overall=CheckStatus.OK, counts={"OK": 1}, results=[])
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
+        return DoctorReport(results=(), started_at=now, finished_at=now)
 
     def _slow_prober(model_id: str) -> tuple[int, str, list[dict[str, object]]]:
         import time
@@ -232,3 +236,84 @@ def test_deep_scan_rest_api_start_poll_latest_and_cancel(tmp_path: Path) -> None
         # Unknown scan returns 404
         missing_r = client.get("/api/doctor/deep-scan/ds_unknown", headers=headers)
         assert missing_r.status_code == 404
+
+
+def test_checks_wiring_unwraps_included_routers_and_encoded_template_paths(
+    tmp_path: Path,
+) -> None:
+    endpoints_path = tmp_path / "frontend" / "src" / "api" / "endpoints.ts"
+    endpoints_path.parent.mkdir(parents=True)
+    endpoints_path.write_text(
+        "export const api = {\n"
+        '  init: () => request("POST", "/api/builder/init"),\n'
+        '  item: (pid: string, mid: string) => request(\n'
+        '    "GET",\n'
+        '    `/api/projects/${encodeURIComponent(pid)}/modules/${encodeURIComponent(mid)}/diff`,\n'
+        "  ),\n"
+        '  ghost: (pid: string) => request("POST", `/api/projects/${encodeURIComponent(pid)}/missing`),\n'
+        "};\n",
+        encoding="utf-8",
+    )
+
+    builder_router = APIRouter(prefix="/api/builder")
+
+    @builder_router.post("/init")
+    def _init() -> dict[str, bool]:
+        return {"ok": True}
+
+    projects_router = APIRouter(prefix="/api/projects")
+
+    @projects_router.get("/{pid}/modules/{mid}/diff")
+    def _diff(pid: str, mid: str) -> dict[str, str]:
+        return {"pid": pid, "mid": mid}
+
+    app = FastAPI()
+    app.include_router(builder_router)
+    app.include_router(projects_router)
+
+    res1 = scan_frontend_backend_routes(tmp_path, app)
+    assert not res1.ok
+    assert res1.modules_scanned == 3
+    assert [i.symbol_name for i in res1.issues] == ["/api/projects/{param}/missing"]
+
+    @projects_router.post("/{pid}/missing")
+    def _missing(pid: str) -> dict[str, str]:
+        return {"pid": pid}
+
+    res2 = scan_frontend_backend_routes(tmp_path, app)
+    assert res2.ok
+    assert res2.modules_scanned == 3
+    assert res2.issues == []
+
+
+def test_t3_optional_binaries_skip_when_absent_and_pass_when_resolved(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    import sys
+
+    from app.doctor import deep_scan
+
+    def _fake_resolve(bin_name: str, _repo_root: Path) -> list[str] | None:
+        if bin_name == "graphify":
+            return [sys.executable, "-c", "print('graphify 0.9.90')"]
+        if bin_name == "bandit":
+            return [sys.executable, "-c", "import sys; print('broken'); sys.exit(2)"]
+        return None
+
+    monkeypatch.setattr(deep_scan, "_resolve_binary_version_cmd", _fake_resolve)
+
+    probes = dict(deep_scan._build_t3_probes(tmp_path))
+    graphify_res = probes["Binary Tool: graphify (optional)"]()
+    rtk_res = probes["Binary Tool: rtk (optional)"]()
+    pyright_res = probes["Binary Tool: pyright-langserver (optional)"]()
+    bandit_res = probes["Binary Tool: bandit (optional)"]()
+
+    assert graphify_res.status == "PASS"
+    assert "graphify 0.9.90" in graphify_res.output_summary
+    assert rtk_res.status == "SKIPPED"
+    assert "output_proxy" in rtk_res.output_summary
+    assert pyright_res.status == "SKIPPED"
+    assert "tree-sitter" in pyright_res.output_summary
+    assert bandit_res.status == "WARN"
+    assert bandit_res.error_detail is not None and "exited 2" in bandit_res.error_detail

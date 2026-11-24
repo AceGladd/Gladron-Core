@@ -86,12 +86,10 @@ export function InceptionWizard({
 
   const [currentStep, setCurrentStep] = useState<InceptionStep>(initialStep);
 
-  // Step 1: Report input
   const [reportSpec, setReportSpec] = useState(
     "Target system: Windows 11 desktop runner with minimal runtime footprint.",
   );
 
-  // Step 3: Decisions
   const activeForks: InceptionFork[] =
     customForks ??
     (inception?.forks && Array.isArray(inception.forks)
@@ -105,7 +103,6 @@ export function InceptionWizard({
   );
   const [submittingForkId, setSubmittingForkId] = useState<string | null>(null);
 
-  // Step 4: ADRs state
   const [adrList, setAdrList] = useState<AdrDoc[]>(
     customAdrs ?? [
       {
@@ -261,7 +258,7 @@ export function InceptionWizard({
                     : "bg-muted-bg/50 text-muted/50 cursor-not-allowed"
               }`}
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/10 font-mono text-[11px]">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/10 font-mono text-[0.6875rem]">
                 {s.step}
               </span>
               <span>{s.title}</span>
@@ -576,7 +573,7 @@ export function InceptionWizard({
                     <span className="font-semibold text-foreground">{pkg.name}</span>
                     <Badge tone="warning">ESTIMATE — build a trial package to know</Badge>
                   </div>
-                  <div className="space-y-1 text-muted text-[11px]">
+                  <div className="space-y-1 text-muted text-[0.6875rem]">
                     <div>
                       <strong className="text-foreground">Pros:</strong> {pkg.pros.join(", ")}
                     </div>
@@ -630,10 +627,10 @@ export function InceptionWizard({
                   {/* Enforce Block List */}
                   {adr.enforce && Object.keys(adr.enforce).length > 0 && (
                     <div className="rounded bg-muted-bg p-2.5 text-xs space-y-1">
-                      <span className="font-semibold text-muted text-[11px] block">
+                      <span className="font-semibold text-muted text-[0.6875rem] block">
                         Enforced Rules:
                       </span>
-                      <ul className="list-disc pl-4 font-mono text-[11px] text-foreground space-y-0.5">
+                      <ul className="list-disc pl-4 font-mono text-[0.6875rem] text-foreground space-y-0.5">
                         {Object.entries(adr.enforce).map(([k, v]) => (
                           <li key={k}>
                             {k}: {String(v)}

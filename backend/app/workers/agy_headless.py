@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shutil
 import threading
 import tomllib
 import uuid
@@ -16,6 +17,7 @@ from typing import Final
 from app.core.enums import FailureClass
 from app.core.safe_exec import DEFAULT_ENV_ALLOWLIST, safe_run
 from app.core.types import ProbeResult
+from app.llm.providers.antigravity_cli import resolve_agy_binary
 from app.workers.base import (
     DispatchHandle,
     TaskPackage,
@@ -47,6 +49,8 @@ class AgyFacts:
     error_types: tuple[str, ...]
     text_key: str
     missing: tuple[str, ...]
+    mode_flags: tuple[str, ...] = ()
+    permission_flag: str = ""
 
 
 def load_agy_facts(path: Path | None = None) -> AgyFacts:
@@ -70,6 +74,9 @@ def load_agy_facts(path: Path | None = None) -> AgyFacts:
     cwd_mode = str(cli.get("cwd_mode", ""))
     raw_needs_tty = cli.get("needs_tty", "")
     needs_tty: bool | str = raw_needs_tty if isinstance(raw_needs_tty, bool) else str(raw_needs_tty)
+    raw_mode_flags = cli.get("mode_flags", [])
+    mode_flags = tuple(str(x) for x in raw_mode_flags) if isinstance(raw_mode_flags, list) else ()
+    permission_flag = str(cli.get("permission_flag", ""))
 
     patterns = data.get("patterns", {})
     raw_quota = patterns.get("quota", [])
@@ -117,6 +124,8 @@ def load_agy_facts(path: Path | None = None) -> AgyFacts:
         error_types=error_types,
         text_key=text_key,
         missing=tuple(missing_keys),
+        mode_flags=mode_flags,
+        permission_flag=permission_flag,
     )
 
 
@@ -130,15 +139,29 @@ class AgyHeadlessAdapter(WorkerAdapter):
         *,
         facts: AgyFacts,
         model: str | None = None,
+        dangerously_skip_permissions: bool = False,
         runner_factory: Callable[..., ManagedProcess] = ManagedProcess,
         env_allowlist: Iterable[str] = DEFAULT_ENV_ALLOWLIST,
     ) -> None:
         self._facts: Final[AgyFacts] = facts
         self._model: Final[str | None] = model
+        self._dangerously_skip_permissions: Final[bool] = dangerously_skip_permissions
         self._runner_factory: Final[Callable[..., ManagedProcess]] = runner_factory
         self._env_allowlist: Final[tuple[str, ...]] = tuple(env_allowlist)
         self._handles: dict[str, ManagedProcess] = {}
         self._lock: threading.Lock = threading.Lock()
+
+    def _resolve_executable(self) -> list[str]:
+        exe_list = [part for part in self._facts.executable if part]
+        if (
+            len(exe_list) == 1
+            and Path(exe_list[0]).stem.lower() in ("agy", "antigravity")
+            and shutil.which(exe_list[0]) is None
+        ):
+            resolved = resolve_agy_binary(exe_list)
+            if resolved is not None:
+                return [resolved]
+        return exe_list
 
     def probe(self) -> ProbeResult:
         """Probe agy CLI readiness, checking for missing facts, TTY requirements, and version."""
@@ -157,7 +180,7 @@ class AgyHeadlessAdapter(WorkerAdapter):
                 detail="UNVERIFIED: ConPTY not implemented",
             )
 
-        cmd = [*self._facts.executable, "--version"]
+        cmd = [*self._resolve_executable(), "--version"]
         try:
             res = safe_run(cmd, cwd=Path.cwd(), timeout_s=15.0, env_allowlist=self._env_allowlist)
             if res.returncode != 0 or res.timed_out:
@@ -187,7 +210,7 @@ class AgyHeadlessAdapter(WorkerAdapter):
 
         short_instruction = f"Read the file {rel_prompt} and execute it exactly."
 
-        argv: list[str] = list(self._facts.executable)
+        argv: list[str] = self._resolve_executable()
         stdin_text: str | None = None
 
         if self._facts.print_flag:
@@ -205,9 +228,18 @@ class AgyHeadlessAdapter(WorkerAdapter):
         if self._facts.stream_flag:
             argv.append(self._facts.stream_flag)
 
-        if self._model and self._facts.model_flag:
+        argv.extend(flag for flag in self._facts.mode_flags if flag)
+        if self._dangerously_skip_permissions and self._facts.permission_flag:
+            argv.append(self._facts.permission_flag)
+
+        effective_model = (
+            task.model.strip()
+            if task.model and task.model.strip()
+            else self._model
+        )
+        if effective_model and self._facts.model_flag:
             argv.append(self._facts.model_flag)
-            argv.append(self._model)
+            argv.append(effective_model)
 
         handle_id = f"agy_{uuid.uuid4().hex[:12]}"
         proc = self._runner_factory(
@@ -280,7 +312,14 @@ class AgyHeadlessAdapter(WorkerAdapter):
             if isinstance(item_data, dict):
                 parsed_events.append(item_data)
 
-        has_error_event = any(
+        non_success_finals = [
+            evt
+            for evt in parsed_events
+            if str(evt.get(self._facts.type_key, "")).strip() in self._facts.final_types
+            and str(evt.get("status") or "").strip().upper()
+            not in ("", "SUCCESS", "OK", "COMPLETED")
+        ]
+        has_error_event = bool(non_success_finals) or any(
             str(evt.get(self._facts.type_key, "")) in self._facts.error_types
             for evt in parsed_events
         )
@@ -295,10 +334,15 @@ class AgyHeadlessAdapter(WorkerAdapter):
             failure_class = (
                 FailureClass.QUOTA if fc == FailureClass.QUOTA else FailureClass.INFRA
             )
+            detail = (
+                f"Process failed (exit {exit_code}, status={non_success_finals[-1].get('status')})"
+                if non_success_finals
+                else f"Process failed (exit {exit_code})"
+            )
             return WorkerPoll(
                 state=WorkerState.FAILED,
                 failure_class=failure_class,
-                detail=f"Process failed (exit {exit_code})",
+                detail=detail,
                 exit_code=exit_code,
                 output_tail=out_tail or err_tail,
             )

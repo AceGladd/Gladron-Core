@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-10-28T19:21:47Z",
+  "generated_at": "2026-12-10T16:04:39Z",
   "policy_sha256": "ecc18212d1a311efc8f1820689125304ce934a8f95a837f28b3098b7f5c65b87",
   "components": [
     {
@@ -2241,11 +2241,11 @@
     {
       "id": "dompurify",
       "kind": "npm-package",
-      "pinned": "3.4.17",
-      "pinned_released_at": "2026-10-12T12:41:28Z",
-      "latest_stable": "3.4.17",
-      "latest_released_at": "2026-10-12T12:41:28Z",
-      "status": "CURRENT",
+      "pinned": "3.5.0",
+      "pinned_released_at": "2026-11-22T14:32:04Z",
+      "latest_stable": "3.5.1",
+      "latest_released_at": "2026-12-02T11:06:40Z",
+      "status": "BEHIND_PATCH",
       "eol_date": null,
       "vulns": [],
       "license": "(MPL-2.0 OR Apache-2.0)",
@@ -2253,20 +2253,25 @@
         "binary_artifact": true,
         "native_build_required": false
       },
-      "rejected_newer": [],
+      "rejected_newer": [
+        {
+          "version": "3.5.1",
+          "reason": "Below the policy's 14-day minimum release age."
+        }
+      ],
       "sources": [
         {
           "url": "https://registry.npmjs.org/dompurify",
-          "retrieved_at": "2026-10-28T19:24:12Z",
-          "sha256": "4f762c78ab349db2a982b9cb698e1c0f56b5e446440ec0f798e1ae24e0993add"
+          "retrieved_at": "2026-12-10T16:04:39Z",
+          "sha256": "5d8bf8e3f624fe7f2c8b5143d0f8467ee432c2abdb5da5c6d5e69f0ce8d1ffa1"
         },
         {
           "url": "https://api.osv.dev/v1/query",
-          "retrieved_at": "2026-10-28T19:24:13Z",
+          "retrieved_at": "2026-12-10T16:04:39Z",
           "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
         }
       ],
-      "decision": "pinned by policy",
+      "decision": "Security update for GHSA-qm7q-q8h9-jg8q and GHSA-hrxw-jjj6-2g2j. Vite substitutes the pinned package for Monaco's bundled sanitizer.",
       "adr": null
     },
     {
@@ -3004,7 +3009,7 @@
     {
       "id": "python",
       "kind": "runtime",
-      "pinned": "3.15.2",
+      "pinned": "3.11.9",
       "pinned_released_at": "2026-10-25T00:00:00Z",
       "latest_stable": "3.15.2",
       "latest_released_at": "2026-10-25T00:00:00Z",
@@ -3030,7 +3035,7 @@
     {
       "id": "node",
       "kind": "runtime",
-      "pinned": "26.13.0",
+      "pinned": "24.14.0",
       "pinned_released_at": "2026-10-28T00:00:00Z",
       "latest_stable": "26.13.0",
       "latest_released_at": "2026-10-28T00:00:00Z",
@@ -3108,7 +3113,7 @@
     {
       "id": "git-for-windows",
       "kind": "tool",
-      "pinned": "v2.56.0.windows.2",
+      "pinned": "v2.51.1.windows.1",
       "pinned_released_at": "2026-10-05T21:42:10Z",
       "latest_stable": "v2.56.0.windows.4",
       "latest_released_at": "2026-10-26T07:05:26Z",

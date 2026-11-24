@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.chats import build_chats_router
+from app.benchmark.schema import TokenBreakdown
 from app.core.auth import TokenAuth
 from app.core.deep_analyzer import DiscoveredVerifySuite
 from app.core.errors import GladronError
@@ -33,7 +34,7 @@ from app.core.verify_hardening import detect_reward_hacking, scrub_test_env
 from app.db.base import Base
 from app.db.models_core import Project
 from app.db.session import make_engine, make_session_factory, session_scope
-from app.harness.engine import ChangeRequest, ChangeResult, HarnessEngine, TokenBreakdown
+from app.harness.engine import ChangeRequest, ChangeResult, HarnessEngine
 from app.llm.types import CompletionResponse, LLMMessage, Purpose, Usage
 from app.memory.brain_store import BrainStore
 from app.memory.context_builder import BatchCompactionPolicy, CompactionState
@@ -251,7 +252,7 @@ def test_agent_mode_blocks_before_task_loop_on_preflight_failure(tmp_path: Path)
         build_chats_router(
             token_auth=auth,
             session_factory=session_factory,
-            router=router,  # type: ignore[arg-type]
+            router=router,
             brain_for=lambda _pid: BrainStore(tmp_path / "brain"),
             task_loop=mock_task_loop,
         )
@@ -375,7 +376,7 @@ async def test_hard_stop_retry_approval_and_abort_zero_extra_tokens(tmp_path: Pa
         build_chats_router(
             token_auth=auth,
             session_factory=session_factory,
-            router=router,  # type: ignore[arg-type]
+            router=router,
             brain_for=lambda _pid: brain,
             task_loop=loop,
         )
@@ -404,7 +405,9 @@ async def test_hard_stop_retry_approval_and_abort_zero_extra_tokens(tmp_path: Pa
     assert abort_res.status_code == 200
     assert "aborted by user" in abort_res.json()["system_message"]["content"].lower()
     assert router.calls == 1
-    assert load_retry_ticket(brain, "rt_abort_test").status == "aborted"  # type: ignore[union-attr]
+    persisted_abort_ticket = load_retry_ticket(brain, "rt_abort_test")
+    assert persisted_abort_ticket is not None
+    assert persisted_abort_ticket.status == "aborted"
 
     # Create a ticket bound to chat_id and test decision="retry" -> executes exactly 1 resumed attempt!
     retry_ticket = PendingRetryTicket(

@@ -28,10 +28,12 @@ from app.api.codemap import build_codemap_router
 from app.api.control import build_control_router
 from app.api.doctor import build_doctor_router
 from app.api.flight_log import build_flight_log_router, install_flight_log_middleware
+from app.api.google_pro import build_google_pro_router
 from app.api.harness import build_harness_router
 from app.api.llm import build_llm_router
 from app.api.memory import build_memory_router
 from app.api.planning import build_planning_router
+from app.api.prompt_studio import build_prompt_studio_router
 from app.api.static import build_static_router
 from app.api.system import build_system_router
 from app.api.techintel import build_techintel_router
@@ -957,6 +959,11 @@ def build_runtime(
         llm_providers = dict(overrides.provider_clients)
     else:
         llm_providers = build_providers(vault)
+    gemini_client = llm_providers.get("gemini")
+    if gemini_client is not None and hasattr(gemini_client, "_auto_rotate_quota_fn"):
+        gemini_client._auto_rotate_quota_fn = (
+            lambda: active_settings[0].gemini_auto_rotate_quota
+        )
 
     llm_registry = ModelRegistry(cache_path=dirs.cache / "models.json", providers=llm_providers)
     default_mode_routes = make_execution_mode_default_routes_fn(
@@ -1171,6 +1178,12 @@ def build_runtime(
         save_settings(updated, dirs.root)
         active_settings[0] = updated
 
+    def _save_ui_preferences(updates: dict[str, object]) -> Settings:
+        updated = active_settings[0].model_copy(update=updates)
+        save_settings(updated, dirs.root)
+        active_settings[0] = updated
+        return updated
+
     def _webhook_url_for(_pid: str) -> str:
         cur = active_settings[0]
         return f"http://{cur.api_host}:{cur.api_port}/api/webhooks/git-event"
@@ -1281,6 +1294,28 @@ def build_runtime(
         diff_reviewer=diff_reviewer,
     )
     g_rules_path = global_rules_path(dirs.root)
+
+    async def _semantic_search_for_task(
+        repo: Path,
+        brain: BrainStore,
+        query: str,
+    ) -> list[str]:
+        if not active_settings[0].gemini_embeddings_enabled:
+            return []
+        api_key = vault.get("gemini")
+        if not api_key or not api_key.strip():
+            return []
+        from app.llm.google_pro import SemanticEmbeddingIndex
+
+        idx = SemanticEmbeddingIndex(brain.root / "semantic_embeddings.db")
+        res = await idx.sync_and_search(
+            repo_root=repo,
+            query=query,
+            api_key=api_key.strip(),
+            top_k=5,
+        )
+        return [h.path for h in res.hits if h.score >= 0.25]
+
     task_loop = AutonomousTaskLoop(
         router=llm_router,
         brain_for=brain_for,
@@ -1298,6 +1333,8 @@ def build_runtime(
         max_attempts=3,
         global_rules_path=g_rules_path,
         data_root=dirs.root,
+        security_gates_enabled_fn=lambda: active_settings[0].security_gates_enabled,
+        semantic_search_fn=_semantic_search_for_task,
     )
     project_builder_service = ProjectBuilderService(
         dirs=dirs,
@@ -1348,7 +1385,18 @@ def build_runtime(
         )
 
     def _discover_live_models() -> list[str]:
-        return [m.id for m in llm_registry.list() if m.id]
+        from app.llm.model_sync import TIER_KEYS, load_global_model_tiers
+
+        profile = load_global_model_tiers(dirs.root, llm_registry.list())
+        seen: set[str] = set()
+        selected: list[str] = []
+        for tier_key in TIER_KEYS:
+            slot = profile.slot_for(tier_key)
+            mid = slot.model.strip()
+            if mid and mid not in seen:
+                seen.add(mid)
+                selected.append(mid)
+        return selected
 
     deep_scan_manager = DeepScanManager(
         repo_root=repo_root,
@@ -1371,7 +1419,7 @@ def build_runtime(
             map_manager=map_manager,
             brain_for=brain_for,
             codemap_registry=codemap_registry,
-            llm_router=llm_router,
+            llm_router=None,
             event_log=event_log,
         ),
         build_chats_router(
@@ -1383,6 +1431,7 @@ def build_runtime(
             task_loop=task_loop,
             event_log=event_log,
             global_rules_path=g_rules_path,
+            hooks=hook_engine,
             quota_status_fn=lambda: (
                 round(
                     100.0
@@ -1402,7 +1451,7 @@ def build_runtime(
             session_factory=session_factory,
             brain_for=brain_for,
             builder_service=project_builder_service,
-            llm_router=llm_router,
+            llm_router=None,
         ),
         build_harness_router(
             token_auth=token_auth,
@@ -1487,6 +1536,24 @@ def build_runtime(
             token_auth=token_auth,
             repo_root=repo_root,
             flight_recorder=flight_recorder,
+            settings_store=lambda: active_settings[0],
+            save_preferences=_save_ui_preferences,
+        ),
+        build_prompt_studio_router(
+            token_auth=token_auth,
+            session_factory=session_factory,
+            dirs=dirs,
+            llm_router=llm_router,
+            llm_providers=llm_providers,
+            graph_for=_load_latest_graph,
+            global_rules_path=g_rules_path,
+        ),
+        build_google_pro_router(
+            token_auth=token_auth,
+            session_factory=session_factory,
+            vault=vault,
+            settings_store=lambda: active_settings[0],
+            brain_for=brain_for,
         ),
         build_workers_router(
             token_auth=token_auth,

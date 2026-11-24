@@ -20,13 +20,31 @@ class AdapterRegistry:
         adapters: Mapping[str, WorkerAdapter],
         *,
         priority: Sequence[str],
+        aliases: Mapping[str, str] | None = None,
     ) -> None:
         self._adapters: dict[str, WorkerAdapter] = dict(adapters)
         for name in priority:
             if name not in self._adapters:
                 raise ConfigError(f"Unknown adapter name in priority: {name}")
         self._priority: tuple[str, ...] = tuple(priority)
+        self._aliases: dict[str, str] = dict(aliases or {})
         self.attempts_log: list[str] = []
+
+    def register(self, adapter: WorkerAdapter, *, prioritize: bool = False) -> None:
+        """Register or replace a worker adapter dynamically at runtime."""
+        self._adapters[adapter.name] = adapter
+        if adapter.name not in self._priority:
+            if prioritize:
+                self._priority = (adapter.name, *self._priority)
+            else:
+                self._priority = (*self._priority, adapter.name)
+
+    def unregister(self, name: str) -> bool:
+        """Remove a worker adapter and purge it from the priority ordering."""
+        existed = name in self._adapters
+        self._adapters.pop(name, None)
+        self._priority = tuple(item for item in self._priority if item != name)
+        return existed
 
     async def probe_all(self) -> dict[str, ProbeResult]:
         """Probe all registered adapters, converting exceptions to failed ProbeResults."""
@@ -47,10 +65,27 @@ class AdapterRegistry:
             results[name] = probe_res
         return results
 
-    async def select(self, *, exclude: Collection[str] = ()) -> WorkerAdapter:
-        """Select highest priority adapter that is not excluded and passes probe."""
-        probe_details: dict[str, object] = {}
+    def _candidate_order(self, preferred: str | None) -> list[str]:
+        candidates: list[str] = []
+        if preferred and preferred.strip():
+            pref = preferred.strip()
+            resolved = self._aliases.get(pref, pref)
+            if resolved in self._adapters:
+                candidates.append(resolved)
         for name in self._priority:
+            if name not in candidates:
+                candidates.append(name)
+        return candidates
+
+    async def select(
+        self,
+        *,
+        exclude: Collection[str] = (),
+        preferred: str | None = None,
+    ) -> WorkerAdapter:
+        """Select preferred or highest priority adapter that is not excluded and passes probe."""
+        probe_details: dict[str, object] = {}
+        for name in self._candidate_order(preferred):
             if name in exclude:
                 continue
             adapter = self._adapters[name]
@@ -86,7 +121,7 @@ class AdapterRegistry:
         excluded: set[str] = set()
 
         while True:
-            adapter = await self.select(exclude=excluded)
+            adapter = await self.select(exclude=excluded, preferred=task.tool_id)
             attempt = 0
             while True:
                 attempt_num = attempt + 1

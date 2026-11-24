@@ -139,6 +139,7 @@ interface M14Options {
   analysis?: Record<string, AnalysisState>;
   routes?: Record<string, Record<string, unknown>>;
   fallbackReply?: boolean;
+  startInFocus?: boolean;
 }
 
 interface M14Harness {
@@ -184,6 +185,11 @@ function message(
 }
 
 async function setupM14(page: Page, options: M14Options = {}): Promise<M14Harness> {
+  if (!options.startInFocus) {
+    await page.addInitScript(() => {
+      window.history.replaceState(null, "", `/?ui=pro${window.location.hash}`);
+    });
+  }
   const base = await setupMockBackend(page, { projectId: "" });
   let chatCounter = 10;
   const state: M14Harness["state"] = {
@@ -217,6 +223,9 @@ async function setupM14(page: Page, options: M14Options = {}): Promise<M14Harnes
 
     if (
       pathname === "/api/workers/catalog" ||
+      pathname === "/api/workers/custom-clis" ||
+      pathname === "/api/llm/execution-mode" ||
+      /^\/api\/projects\/[^/]+\/execution-mode(\/preflight)?$/.test(pathname) ||
       /^\/api\/workers\/[^/]+\/verify$/.test(pathname) ||
       /^\/api\/projects\/[^/]+\/workers\/config$/.test(pathname) ||
       pathname === "/api/logs/ui" ||
@@ -249,7 +258,7 @@ async function setupM14(page: Page, options: M14Options = {}): Promise<M14Harnes
     }
 
     if (pathname === "/api/workers/priority" && method === "GET") {
-      return json(["claude", "codex", "opencode"]);
+      return json({ priority: ["claude", "codex", "opencode"] });
     }
 
     if (pathname === "/api/workers/priority" && method === "PUT") {
@@ -742,11 +751,15 @@ test.describe("M14 project-first experience", () => {
       projects,
       chats: { p1: [session("a1", "Alpha chat")] },
       messages: { a1: [message("m1", "assistant", "M15 verification ready")] },
+      startInFocus: true,
     });
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/#token=bootstrap_token_123");
     await expect(page.getByTestId("layout-workbench")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId("focus-workspace")).toBeVisible({ timeout: 5000 });
+    await page.getByTestId("ui-mode-toggle-pro").click();
+    await expect(page.getByTestId("telemetry-tab-flight")).toBeVisible({ timeout: 5000 });
 
     const bgColor = await page.evaluate(() =>
       getComputedStyle(document.documentElement).getPropertyValue("--color-background").trim(),
@@ -787,6 +800,7 @@ test.describe("M14 project-first experience", () => {
     expect(Math.abs(modalBox.x + modalBox.width / 2 - viewport.width / 2)).toBeLessThan(80);
 
     await page.getByTestId("settings-nav-workers").click();
+    await expect(page.getByTestId("execution-mode-section")).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId("cli-tool-wizard")).toBeVisible({ timeout: 5000 });
     await page.getByTestId("cli-tool-card-opencode").click();
     await expect(page.getByTestId("cli-setup-steps")).toBeVisible({ timeout: 5000 });

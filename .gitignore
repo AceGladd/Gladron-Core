@@ -20,6 +20,7 @@ build/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+.hypothesis/
 .coverage
 htmlcov/
 graphify-out/
@@ -28,3 +29,62 @@ spikes/out/
 spikes/tools/
 spikes/**/samples-private/
 *.log
+
+# Local runtime, browser data, and Windows build artifacts
+*.exe
+/logs/
+/backend/cache/
+/backend/events/
+/backend/logs/
+/backend/projects/
+/backend/tools/
+/backend/worktrees/
+/frontend/playwright-report/
+/frontend/test-results/
+/frontend/dist.staging/
+/frontend/dist.prev/
+/src-tauri/target/
+
+# Local agent state and scratch repositories
+/.agents/
+/.gladron_brain/*
+!/.gladron_brain/scripts/
+/assets_zed/
+/docs/v5_transformation/
+/gladron_core_prompt/
+/mewtop_web/
+/prompts/
+
+# Local database sidecars
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+
+# Generated reports and local tool configuration
+/docs/screens/
+/audit/perf.json
+/.aiexclude
+/.clineignore
+/.geminiignore
+
+# Only the shipped Brain tools belong in this directory
+/.gladron_brain/scripts/*
+!/.gladron_brain/scripts/compile.py
+!/.gladron_brain/scripts/doctor.py
+!/.gladron_brain/scripts/flush.py
+
+# Private drafting and prompt collections
+/prompt/
+/prompt_archive/
+/docs/prompt/
+/docs/prompts/
+/docs/prompt_archive/
+/docs/agent-prompts/
+/docs/private/
+/private/

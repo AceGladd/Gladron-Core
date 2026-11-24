@@ -76,7 +76,6 @@ def run_demo() -> int:
                     proposals=proposals,
                 )
 
-                # Step (a): on_user_correction with origin user_chat -> proposal_created
                 current_step = "a"
                 print("Step (a): on_user_correction with origin user_chat")
                 out_a = hooks.on_user_correction(
@@ -88,7 +87,6 @@ def run_demo() -> int:
                 if out_a.status != "proposal_created" or out_a.proposal_id is None:
                     raise RuntimeError(f"Expected proposal_created, got {out_a.status}")
 
-                # Step (b): the same text with origin handoff -> ignored
                 current_step = "b"
                 print("Step (b): on_user_correction with origin handoff")
                 out_b = hooks.on_user_correction(
@@ -100,7 +98,6 @@ def run_demo() -> int:
                 if out_b.status != "ignored":
                     raise RuntimeError(f"Expected ignored, got {out_b.status}")
 
-                # Step (c): ProposalService.approve with UserActor -> rule R-001
                 current_step = "c"
                 print("Step (c): ProposalService.approve")
                 actor = UserActor(name="demo-user", channel="cli")
@@ -112,7 +109,6 @@ def run_demo() -> int:
                 if len(rules) != 1 or rules[0].rule_id != "R-001":
                     raise RuntimeError(f"Expected rule R-001, got {rules}")
 
-                # Step (d): compile a context for the module with default providers
                 current_step = "d"
                 print("Step (d): compile context for module")
                 adrs = AdrService(session_factory, brain_for=brain_for)
@@ -133,7 +129,6 @@ def run_demo() -> int:
                 if "R-001" not in built.text:
                     raise RuntimeError("Expected R-001 text inside compiled context")
 
-                # Step (e): write mirror block into sample AGENTS.md and assert user text is unchanged
                 current_step = "e"
                 print("Step (e): write mirror block into AGENTS.md")
                 writer = MirrorWriter(
@@ -148,14 +143,12 @@ def run_demo() -> int:
                 if MARKER_BEGIN not in agents_after:
                     raise RuntimeError("Generated rules block missing from AGENTS.md")
 
-                # Step (f): on_module_end regenerates Last-Session.md/Threads.md
                 current_step = "f"
                 print("Step (f): on_module_end regenerates Last-Session.md and Threads.md")
                 hooks.on_module_end(PROJECT_ID, MODULE_ID)
                 if not brain.exists("Last-Session.md") or not brain.exists("Threads.md"):
                     raise RuntimeError("Expected Last-Session.md and Threads.md to exist in brain")
 
-                # Step (g): run flush and compile with fake LLM disabled
                 current_step = "g"
                 print("Step (g): run flush and compile with disabled LLM")
                 disabled_llm = DisabledLLM()

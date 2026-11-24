@@ -242,14 +242,14 @@ class BrainStore:
         return p.exists()
 
     def read_text(self, rel: str, *, max_bytes: int = MAX_FILE_BYTES) -> str:
-        """Read text from file, verifying presence and size bounds."""
+        """Read text from file, stripping UTF-8 BOM and verifying size bounds."""
         p = self.resolve(rel)
         if not p.is_file():
             raise NotFoundError(f"file not found: {rel}")
         data = p.read_bytes()
         if len(data) > max_bytes:
             raise ValidationFailure(f"file size {len(data)} exceeds max_bytes {max_bytes}")
-        return data.decode("utf-8", errors="replace")
+        return data.decode("utf-8-sig", errors="replace")
 
     def read_bytes(self, rel: str, *, max_bytes: int = MAX_BINARY_BYTES) -> bytes:
         """Read binary data from file, verifying presence and size bounds."""
@@ -262,9 +262,11 @@ class BrainStore:
         return data
 
     def write_text(self, rel: str, text: str, *, redact: bool = True) -> str:
-        """Atomically write text with redaction and protection enforcement."""
+        """Atomically write text with NUL-byte rejection, redaction and protection enforcement."""
         if rel in PROTECTED_RELS:
             raise PolicyViolation("protected brain file")
+        if "\x00" in text:
+            raise ValidationFailure("NUL bytes are forbidden in Brain text files")
 
         norm = text.replace("\r\n", "\n").replace("\r", "\n")
         if redact:
@@ -278,16 +280,18 @@ class BrainStore:
         return rel
 
     def append_text(self, rel: str, text: str) -> str:
-        """Append text to file under a per-file lock with redaction."""
+        """Append text to file under a per-file lock with NUL-byte guard and redaction."""
         if rel in PROTECTED_RELS:
             raise PolicyViolation("protected brain file")
+        if "\x00" in text:
+            raise ValidationFailure("NUL bytes are forbidden in Brain text files")
 
         p = self.resolve(rel)
         with self._file_lock(rel):
             existing = ""
             if p.is_file():
                 raw = p.read_bytes()
-                existing = raw.decode("utf-8", errors="replace")
+                existing = raw.decode("utf-8-sig", errors="replace")
 
             norm = text.replace("\r\n", "\n").replace("\r", "\n")
             norm = self._redactor.redact(norm)
@@ -314,6 +318,8 @@ class BrainStore:
         """Atomically write protected memory files requiring an authenticated UserActor."""
         if rel not in PROTECTED_RELS:
             raise ValidationFailure(f"path {rel!r} is not a protected file")
+        if "\x00" in text:
+            raise ValidationFailure("NUL bytes are forbidden in Brain text files")
         require_user(actor)
 
         norm = text.replace("\r\n", "\n").replace("\r", "\n")

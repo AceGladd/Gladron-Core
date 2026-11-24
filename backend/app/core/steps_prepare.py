@@ -8,6 +8,7 @@ dispatch-ready TaskPackages.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.enums import ModuleKind, ModuleStatus
+from app.core.errors import ExecError, NotFoundError
 from app.core.event_schema import AttemptStarted, MapStatusEvent, PreflightResultEvent, emit
 from app.core.ladder import consecutive_repeats, next_ladder_level
 from app.core.ports import (
@@ -25,10 +27,11 @@ from app.core.ports import (
 )
 from app.core.types import FrozenModel
 from app.db import models_core
+from app.git.repo import GitError
 from app.llm.preflight import PreflightReport
 from app.llm.prompts import CompiledPrompt, FixReport
 from app.notify.base import build_notification
-from app.workers.base import TaskPackage
+from app.workers.base import TaskPackage, extract_cli_worker_from_settings
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +160,6 @@ async def prepare_module(
     forced_module_id: str | None = None,
 ) -> PrepareOutcome:
     """Execute the preparation pipeline for a project module in documented order."""
-    # Step 1: Select the module or honor forced_module_id
     with services.session_factory() as session:
         if forced_module_id is not None:
             mod = (
@@ -222,25 +224,29 @@ async def prepare_module(
                     ),
                 )
 
-        # Step 2: Mark IN_PROGRESS and set Project.current_module_id
         module.status = ModuleStatus.IN_PROGRESS
         project.current_module_id = module.id
         session.commit()
 
         module_order = module.order_index
 
-    # Step 3: Git hooks check and installation
-    if not services.git.hooks_ok(project_id):
-        services.git.install_hooks(project_id)
+    try:
         if not services.git.hooks_ok(project_id):
-            return PrepareOutcome(
-                kind="blocked",
-                module_id=selected_module_id,
-                reason="git hooks are not installed",
-            )
+            services.git.install_hooks(project_id)
+            if not services.git.hooks_ok(project_id):
+                return PrepareOutcome(
+                    kind="blocked",
+                    module_id=selected_module_id,
+                    reason="git hooks are not installed",
+                )
 
-    # Step 4: Branch preparation and ref storage
-    branch = services.git.prepare_branch(project_id, selected_module_id)
+        branch = services.git.prepare_branch(project_id, selected_module_id)
+    except (GitError, ExecError, NotFoundError, OSError) as exc:
+        return PrepareOutcome(
+            kind="blocked",
+            module_id=selected_module_id,
+            reason=f"git repository not ready: {exc}",
+        )
     with services.session_factory() as session:
         mod = (
             session.query(models_core.Module)
@@ -255,6 +261,23 @@ async def prepare_module(
     # Step 5: Code map freshness check (failures never block)
     try:
         map_res = await services.maps.ensure_fresh(project_id, base_head=branch.base_sha)
+        if map_res.ok and map_res.out_dir is not None:
+            publisher = getattr(services.maps, "publish_to_worktree", None)
+            if callable(publisher):
+                try:
+                    maybe_awaitable = publisher(
+                        project_id,
+                        worktree=branch.worktree,
+                        trusted_dir=map_res.out_dir,
+                    )
+                    if inspect.isawaitable(maybe_awaitable):
+                        await maybe_awaitable
+                except Exception as pub_exc:
+                    logger.warning(
+                        "Failed to publish code map into worktree %s: %s",
+                        branch.worktree,
+                        pub_exc,
+                    )
         map_payload: dict[str, object] = {
             "module_id": selected_module_id,
             "ok": map_res.ok,
@@ -284,10 +307,8 @@ async def prepare_module(
         ),
     )
 
-    # Step 6: Memory mirror synchronization
     services.memory.refresh_mirror(project_id, selected_module_id)
 
-    # Step 7: Prompt compilation
     with services.session_factory() as session:
         proj = (
             session.query(models_core.Project)
@@ -402,7 +423,6 @@ async def prepare_module(
             preflight_notes=(),
         )
 
-    # Step 8: Preflight gate execution
     preflight = await services.preflight.run(
         project_id,
         selected_module_id,
@@ -454,9 +474,13 @@ async def prepare_module(
             preflight_notes=preflight.advisory_notes,
         )
 
-    # Step 10: Create or reuse Attempt row and build TaskPackage
     started_at = services.clock()
+    cli_tool_id: str | None = None
+    cli_model_id: str | None = None
     with services.session_factory() as session:
+        proj_row = session.get(models_core.Project, project_id)
+        if proj_row is not None:
+            cli_tool_id, cli_model_id = extract_cli_worker_from_settings(proj_row.settings_json)
         if open_attempt is not None:
             attempt_row = (
                 session.query(models_core.Attempt)
@@ -522,6 +546,8 @@ async def prepare_module(
         handoff_path=handoff_path,
         context_sha256=prompt.sha256,
         branch=branch.branch,
+        tool_id=cli_tool_id,
+        model=cli_model_id,
     )
 
     sections_map = {s.name: s.tokens for s in (prompt.sections or ())}

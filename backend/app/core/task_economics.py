@@ -48,6 +48,7 @@ class TaskEconomicsRecord(FrozenModel):
     worker_tool: str = "antigravity_cli"
     provider: str = "antigravity_cli"
     model: str = "unknown"
+    model_tier: Literal["primary", "small_fast"] = "primary"
     gear_used: GearKind = "gear2_cli"
     zone_a_variant: ZoneAVariant = "minimal"
     zone_a_tokens: int = Field(default=0, ge=0)

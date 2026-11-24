@@ -193,8 +193,13 @@ async def test_live_refresh_merges_new_id_and_preserves_seed_metadata(
 @pytest.mark.asyncio
 async def test_no_key_status_for_missing_keys_and_offline_local(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Missing vault keys yield 'no_key' status rather than 'error:...'."""
+    monkeypatch.setattr(
+        "app.llm.providers.antigravity_cli.resolve_agy_binary",
+        lambda *_args, **_kwargs: None,
+    )
     vault = SecretVault(
         index_path=tmp_path / "vault.json",
         backend=InMemoryKeyring(),
@@ -320,6 +325,10 @@ def test_cli_json_output_is_valid_and_deterministic(
         orig_registry_init(self, *args, **kwargs)
 
     monkeypatch.setattr(ModelRegistry, "__init__", offline_registry_init)
+    monkeypatch.setattr(
+        "app.llm.providers.antigravity_cli.resolve_agy_binary",
+        lambda *_args, **_kwargs: None,
+    )
 
     data_dir = tmp_path / "cli_data"
     rc1 = sync_mod.main(

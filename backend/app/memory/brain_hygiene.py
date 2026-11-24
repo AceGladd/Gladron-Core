@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from app.core.ids import sha256_hex
+from app.core.redactor import get_redactor
 from app.memory.actor import UserActor
 from app.memory.brain_store import BrainStore
 from app.memory.context_builder import ROOT_RULES_MAX_TOKENS, estimate_tokens
@@ -21,13 +22,19 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "BRAIN_TOKEN_CAPS",
     "GRADUATED_RULES_FILE",
+    "LATEST_RULES_MARKER",
     "LESSONS_FILE",
     "LESSON_COUNTS_FILE",
+    "PIN_MARKER_RE",
     "ROOT_RULES_MAX_TOKENS",
     "GraduatedLinterRule",
+    "check_brain_hygiene_notices",
+    "count_omitted_pinned_rules",
     "decay_stale_rules",
+    "diff_rule_lines",
     "evaluate_graduated_rules",
     "graduate_rule_to_linter",
+    "is_pinned_rule_line",
     "prune_brain_files",
     "record_verified_lesson",
     "write_scoped_agent_rule",
@@ -36,6 +43,9 @@ __all__ = [
 LESSONS_FILE: Final[str] = "Lessons.md"
 LESSON_COUNTS_FILE: Final[str] = ".lesson_counts.json"
 GRADUATED_RULES_FILE: Final[str] = "graduated_rules.json"
+LATEST_RULES_MARKER: Final[str] = "<!-- beyin:rules-order=latest -->"
+PIN_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"<!--\s*(?:beyin|gladron):pin\s*-->", re.IGNORECASE)
+_FENCE_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
 BRAIN_TOKEN_CAPS: Final[dict[str, int]] = {
     "Core.md": 450,
@@ -68,55 +78,186 @@ def _dedupe_bullets(text: str) -> str:
     return "\n".join(kept).strip()
 
 
+def _strip_inline_backticks(line: str) -> str:
+    """Remove balanced inline backtick code spans on a single line (V3.18/V3.19)."""
+    if "`" not in line:
+        return line
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if line[i] != "`":
+            out.append(line[i])
+            i += 1
+            continue
+        end = i
+        while end < n and line[end] == "`":
+            end += 1
+        run_len = end - i
+        j = end
+        close_end: int | None = None
+        while j < n:
+            if line[j] != "`":
+                j += 1
+                continue
+            k = j
+            while k < n and line[k] == "`":
+                k += 1
+            if k - j == run_len:
+                close_end = k
+                break
+            j = k
+        if close_end is None:
+            out.append(line[i:end])
+            i = end
+        else:
+            i = close_end
+    return "".join(out)
+
+
+def is_pinned_rule_line(line: str, *, inside_fence: bool = False) -> bool:
+    """Return True if a rule line has `<!-- beyin:pin -->` outside fences & inline code (V3.18/V3.19)."""
+    if inside_fence:
+        return False
+    return PIN_MARKER_RE.search(_strip_inline_backticks(line)) is not None
+
+
+def _annotate_fenced_lines(lines: Sequence[str]) -> list[tuple[str, bool]]:
+    out: list[tuple[str, bool]] = []
+    fence: str | None = None
+    for ln in lines:
+        m = _FENCE_LINE_RE.match(ln)
+        if fence is not None:
+            out.append((ln, True))
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not ln[m.end() :].strip()
+            ):
+                fence = None
+            continue
+        if m:
+            fence = m.group(1)
+            out.append((ln, True))
+            continue
+        out.append((ln, False))
+    return out
+
+
 def _trim_markdown_to_tokens(text: str, max_tokens: int, *, keep_tail: bool = False) -> str:
-    """Trim markdown text cleanly to fit max_tokens without breaking lines."""
+    """Trim markdown text cleanly to fit max_tokens, honoring pin & latest-order markers (V3.16/V3.18)."""
     cleaned = _dedupe_bullets(text)
     if estimate_tokens(cleaned) <= max_tokens:
         return cleaned + "\n" if cleaned else ""
 
     lines = cleaned.splitlines()
-    if keep_tail:
-        header: list[str] = []
-        body: list[str] = []
-        for ln in lines:
-            if not body and (ln.startswith("#") or not ln.strip()):
-                header.append(ln)
-            else:
-                body.append(ln)
-        selected: list[str] = []
-        header_tokens = estimate_tokens("\n".join(header))
-        budget = max(50, max_tokens - header_tokens)
-        used = 0
-        for ln in reversed(body):
-            cost = estimate_tokens(ln)
-            if selected and used + cost > budget:
-                break
-            selected.append(ln)
-            used += cost
-        selected.reverse()
-        return "\n".join([*header, *selected]).strip() + "\n"
+    first_nonempty = next((ln.strip() for ln in lines if ln.strip()), "")
+    latest_order = keep_tail or (first_nonempty == LATEST_RULES_MARKER)
 
     # Preserve "## Verification commands" footer if present in Rules.md
     verify_idx = -1
-    for idx, ln in enumerate(lines):
-        if ln.strip().lower().startswith("## verification commands"):
-            verify_idx = idx
-            break
+    if not keep_tail:
+        for idx, ln in enumerate(lines):
+            if ln.strip().lower().startswith("## verification commands"):
+                verify_idx = idx
+                break
     footer_lines = lines[verify_idx:] if verify_idx != -1 else []
     body_lines = lines[:verify_idx] if verify_idx != -1 else lines
     footer_cost = estimate_tokens("\n".join(footer_lines))
     budget = max(50, max_tokens - footer_cost)
 
-    kept_body: list[str] = []
-    used = 0
+    header: list[str] = []
+    content_lines: list[str] = []
     for ln in body_lines:
-        cost = estimate_tokens(ln)
-        if kept_body and used + cost > budget:
-            break
-        kept_body.append(ln)
+        if not content_lines and (
+            ln.startswith("#") or not ln.strip() or ln.strip() == LATEST_RULES_MARKER
+        ):
+            header.append(ln)
+        else:
+            content_lines.append(ln)
+
+    header_tokens = estimate_tokens("\n".join(header))
+    content_budget = max(40, budget - header_tokens)
+    annotated = _annotate_fenced_lines(content_lines)
+
+    # V3.18: Pinned rules take up to 50% of content budget first, in source order.
+    pin_cap = max(20, content_budget // 2)
+    pinned_indices: set[int] = set()
+    pin_used = 0
+    for idx, (ln, fenced) in enumerate(annotated):
+        if is_pinned_rule_line(ln, inside_fence=fenced):
+            cost = estimate_tokens(ln)
+            if pin_used + cost <= pin_cap:
+                pinned_indices.add(idx)
+                pin_used += cost
+
+    remaining_budget = max(0, content_budget - pin_used)
+    chosen_indices: set[int] = set(pinned_indices)
+    used = 0
+    order = range(len(content_lines) - 1, -1, -1) if latest_order else range(len(content_lines))
+    for idx in order:
+        if idx in chosen_indices:
+            continue
+        cost = estimate_tokens(content_lines[idx])
+        if (chosen_indices or used > 0) and used + cost > remaining_budget:
+            if latest_order:
+                break
+            continue
+        chosen_indices.add(idx)
         used += cost
-    combined = [*kept_body, "", *footer_lines] if footer_lines else kept_body
+
+    selected = [content_lines[i] for i in sorted(chosen_indices)]
+    combined = [*header, *selected]
+    if footer_lines:
+        combined = [*combined, "", *footer_lines]
     return "\n".join(combined).strip() + "\n"
+
+
+def count_omitted_pinned_rules(text: str, max_tokens: int = ROOT_RULES_MAX_TOKENS) -> int:
+    """Count `<!-- beyin:pin -->` rules that cannot fit within half of `max_tokens` (V3.18)."""
+    lines = text.splitlines()
+    annotated = _annotate_fenced_lines(lines)
+    pin_cap = max(20, max_tokens // 2)
+    used = 0
+    omitted = 0
+    for ln, fenced in annotated:
+        if is_pinned_rule_line(ln, inside_fence=fenced):
+            cost = estimate_tokens(ln)
+            if used + cost <= pin_cap:
+                used += cost
+            else:
+                omitted += 1
+    return omitted
+
+
+def diff_rule_lines(before: str, after: str) -> list[str]:
+    """Return redacted summary of added/removed rule lines between two Rules.md snapshots (V3.22)."""
+    redactor = get_redactor()
+    before_set = {ln.strip() for ln in before.splitlines() if ln.strip().startswith("- ")}
+    after_set = {ln.strip() for ln in after.splitlines() if ln.strip().startswith("- ")}
+    changes = [f"+ {redactor.redact(ln)}" for ln in sorted(after_set - before_set)]
+    changes.extend(f"- {redactor.redact(ln)}" for ln in sorted(before_set - after_set))
+    return changes
+
+
+def check_brain_hygiene_notices(brain: BrainStore) -> list[str]:
+    """Return read-only hygiene notices for oversized Brain files or omitted pinned rules (V3.22)."""
+    notices: list[str] = []
+    for rel_path, cap in BRAIN_TOKEN_CAPS.items():
+        if not brain.exists(rel_path):
+            continue
+        raw = brain.read_text(rel_path)
+        toks = estimate_tokens(raw)
+        if toks > cap:
+            notices.append(f"{rel_path} exceeds cap ({toks}/{cap} tokens).")
+        if rel_path == "Rules.md":
+            omitted_pins = count_omitted_pinned_rules(raw, cap)
+            if omitted_pins > 0:
+                notices.append(
+                    f"Rules.md has {omitted_pins} pinned rule(s) exceeding the 50% pin budget."
+                )
+    return notices
 
 
 def prune_brain_files(brain: BrainStore) -> dict[str, int]:

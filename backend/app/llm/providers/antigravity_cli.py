@@ -1111,11 +1111,7 @@ class AntigravityCliProvider(ProviderClient):
             settings_path: Path | None = None
             if effective_mode == "accept-edits":
                 settings_path = temp_dir / "ephemeral_settings.json"
-                settings_path.write_text(
-                    json.dumps({"gladron_managed": True, "mode": "auto"}, indent=2) + "\n",
-                    encoding="utf-8",
-                    newline="\n",
-                )
+                settings_path.write_text("{}\n", encoding="utf-8", newline="\n")
 
             schema_path: Path | None = None
             if request.json_schema is not None:

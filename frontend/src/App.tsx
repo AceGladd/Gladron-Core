@@ -1,7 +1,7 @@
 /**
  * Main Antigravity 2.0 application shell:
  * - Minimal TopBar & Project Tree Sidebar (no bottom StatusBar or left ActivityBar)
- * - Skippable 850ms custom-logo startup splash overlay (disabled in test mode)
+ * - Skippable custom-logo startup splash overlay (disabled in test mode)
  * - Center Project Header Bar with project title, 5-stage traffic-light progress bar,
  *   and right-hand side-by-side split panel triggers
  * - Live interactive ChatPane + docked side-by-side split inspector pane
@@ -57,7 +57,7 @@ import {
 } from "./components/shell/shell";
 import { TelemetryDock } from "./components/telemetry/telemetry";
 import { isHaltedState, OverrideBanner, TriageConsole } from "./components/triage/TriageConsole";
-import { GladronLogo } from "./components/ui/BrandIcon";
+import { StartupSplash } from "./components/ui/StartupSplash";
 import { Button, Card, ErrorBoundary } from "./components/ui/primitives";
 import { CommandPalette, Modal, type CommandItem } from "./components/ui/primitives2";
 import { useChatsStore } from "./store/chats";
@@ -613,6 +613,7 @@ export function App(): ReactElement {
   const advancedWorkspaceEnabled = useSettingsStore((s) => s.advancedWorkspaceEnabled);
 
   const [splashVisible, setSplashVisible] = useState<boolean>(!isTestMode && !isMini);
+  const dismissSplash = useCallback(() => setSplashVisible(false), []);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("chat");
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(null);
   const [drawerProjectId, setDrawerProjectId] = useState(activeProjectId);
@@ -655,17 +656,6 @@ export function App(): ReactElement {
   const activeRun = activeProjectId ? byProject[activeProjectId] : undefined;
   const runState = activeRun?.runState ?? "IDLE";
   const modules = activeRun?.modules ?? [];
-
-  // Startup splash overlay (~850ms, skippable)
-  useEffect(() => {
-    if (!splashVisible) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setSplashVisible(false);
-    }, 850);
-    return () => window.clearTimeout(timer);
-  }, [splashVisible]);
 
   // Sync active color theme onto document root
   useEffect(() => {
@@ -1060,22 +1050,15 @@ export function App(): ReactElement {
   }
 
   // Full-Screen Authentication and Network States
+  const splash = (status === "booting" || splashVisible) && (
+    <StartupSplash ready={status === "ready"} onDismiss={dismissSplash} />
+  );
   if (status === "booting") {
     return (
-      <main className="flex h-screen w-screen items-center justify-center bg-background p-0">
+      <>
         <h1 className="sr-only">Gladron Core</h1>
-        <div
-          role="status"
-          aria-label="Loading session"
-          className="flex flex-col items-center justify-center gap-4 text-center"
-        >
-          <GladronLogo size={104} className="block gladron-splash-logo" />
-          <span className="block pl-[0.08em] text-center text-lg font-semibold leading-none tracking-[0.08em] text-[#ef4444]">
-            Gladron Core
-          </span>
-          <span className="sr-only">Connecting to Gladron Core...</span>
-        </div>
-      </main>
+        {splash}
+      </>
     );
   }
 
@@ -1427,22 +1410,7 @@ export function App(): ReactElement {
     <>
       <h1 className="sr-only">Gladron Core</h1>
 
-      {splashVisible && (
-        <button
-          type="button"
-          data-testid="startup-splash-overlay"
-          aria-label="Skip Gladron Core startup splash"
-          onClick={() => setSplashVisible(false)}
-          className="gladron-splash-overlay fixed inset-0 z-50 m-0 flex h-full w-full cursor-pointer items-center justify-center border-0 bg-background p-0 text-center"
-        >
-          <div className="flex flex-col items-center justify-center gap-4 text-center">
-            <GladronLogo size={104} className="block gladron-splash-logo" />
-            <span className="block pl-[0.08em] text-center text-lg font-semibold leading-none tracking-[0.08em] text-[#ef4444]">
-              Gladron Core
-            </span>
-          </div>
-        </button>
-      )}
+      {splash}
 
       <Layout
         sidebar={

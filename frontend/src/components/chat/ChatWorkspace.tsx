@@ -51,6 +51,7 @@ import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
 import { filterVisibleBrands, filterVisibleModels } from "../../utils/providerVisibility";
+import { ModelControls } from "./ModelControls";
 import { firstModelSlot, ModelPicker, selectableProviders } from "../settings/ModelPicker";
 import { useVirtualList } from "../telemetry/useVirtualList";
 import { SafeMarkdown } from "../SafeMarkdown";
@@ -656,7 +657,7 @@ export function ChatWorkspace({
     : askProvider && firstModelSlot(askProvider.id, models);
   const activeTiers = projectModelTiers?.effective ?? globalModelTiers;
   const useGlobalModels = projectModelTiers?.use_global_models ?? true;
-  const modelPickerClass = "max-w-40 rounded-md border border-border bg-raised px-1.5 py-0.5 text-[0.6875rem] text-foreground disabled:opacity-60";
+  const modelPickerClass = "h-6 min-w-0 max-w-40 cursor-pointer rounded border border-transparent bg-transparent px-0.5 text-[0.6875rem] [field-sizing:content] [&>option]:bg-raised [&>optgroup]:bg-raised hover:border-border hover:bg-raised focus-visible:border-primary text-foreground disabled:opacity-60";
   const persistSlot = (slot: "prompt" | "coder", entry: TierModelSlot): void => {
     const tiers: PartialModelTiers = { ...projectModelTiers?.overrides };
     if (slot === "prompt") {
@@ -1535,33 +1536,25 @@ export function ChatWorkspace({
               )}
 
               {chatMode === "agent" && (
-                <div data-testid="composer-dual-model-bar" className="flex flex-wrap items-center gap-1.5">
-                  <label
-                    className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[0.6875rem] text-muted"
-                    title="Use global models from Settings"
-                  >
-                    <input
-                      type="checkbox"
-                      data-testid="composer-use-default-models"
-                      checked={useGlobalModels}
-                      disabled={sending || savingModels}
-                      onChange={(event) => {
-                        void saveProjectModelTiers(projectId, {
-                          use_global_models: event.target.checked,
-                          tiers: projectModelTiers?.overrides ?? {},
-                        }).catch((error: unknown) =>
-                          setSendError(error instanceof Error ? error.message : "Could not save models"),
-                        );
-                      }}
-                    />
-                    Defaults
-                  </label>
+                <ModelControls
+                  key={projectId + ":" + useGlobalModels}
+                  defaults={useGlobalModels}
+                  disabled={sending || savingModels}
+                  onDefaultsChange={(checked) => {
+                    void saveProjectModelTiers(projectId, {
+                      use_global_models: checked,
+                      tiers: projectModelTiers?.overrides ?? {},
+                    }).catch((error: unknown) =>
+                      setSendError(error instanceof Error ? error.message : "Could not save models"),
+                    );
+                  }}
+                >
                   {([
                     ["prompt", "Prompt", activeTiers?.tier1_architect],
                     ["coder", "Code", activeTiers?.tier2_coder],
                   ] as const).map(([slot, label, value]) => (
-                    <div key={slot} className="inline-flex flex-wrap items-center gap-1">
-                      <span className="text-[0.6875rem] text-muted">{label}</span>
+                    <div key={slot} className="inline-flex max-w-full flex-wrap items-center rounded-lg border border-border bg-raised/40 px-0.5">
+                      <span className="px-1 text-[0.6875rem] text-muted">{label}</span>
                       <ModelPicker
                         label={label}
                         value={value}
@@ -1579,7 +1572,7 @@ export function ChatWorkspace({
                       />
                     </div>
                   ))}
-                </div>
+                </ModelControls>
               )}
               {chatMode === "ask" && (
                 <ModelPicker

@@ -3,6 +3,7 @@ import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CatalogModel, ProviderBrand, TierModelSlot } from "../../api/types";
+import { ModelCatalog } from "./ModelCatalog";
 import { ModelPicker } from "./ModelPicker";
 
 function brand(id: string, label: string, ready = true): ProviderBrand {
@@ -16,10 +17,10 @@ function catalogModel(provider: string, id: string): CatalogModel {
 }
 
 const brands = [
-  brand("antigravity_cli", "Antigravity"),
+  brand("antigravity_cli", "Antigravity · Session Quota"),
   brand("gemini", "Google Gemini"),
   brand("gemini_cli", "Gemini CLI"),
-  brand("codex_cli", "Codex CLI"),
+  brand("codex_cli", "ChatGPT Pro · Codex CLI"),
   brand("openai", "OpenAI", false),
 ];
 const models = [
@@ -76,6 +77,8 @@ describe("ModelPicker", () => {
     const provider = screen.getByTestId("provider");
 
     expect(within(provider).queryByRole("option", { name: "Google API" })).toBeNull();
+    expect(within(provider).getByRole("option", { name: "Antigravity" })).toBeInTheDocument();
+    expect(within(provider).getByRole("option", { name: "Codex CLI" })).toBeInTheDocument();
     fireEvent.change(provider, { target: { value: "antigravity_cli" } });
     expect(screen.getByTestId("model")).toHaveValue("gemini-neon");
     expect(screen.getByTestId("effort")).toHaveValue("gemini-neon-high");
@@ -91,5 +94,24 @@ describe("ModelPicker", () => {
     fireEvent.change(screen.getByTestId("model"), { target: { value: "plain-model" } });
     expect(screen.queryByTestId("effort")).toBeNull();
     expect(change).toHaveBeenLastCalledWith({ provider: "codex_cli", model: "plain-model" });
+  });
+});
+
+describe("ModelCatalog", () => {
+  it("lists each base once, filters by name and keeps assignment controls out of the list", () => {
+    const select = vi.fn();
+    render(<ModelCatalog brands={brands} models={models} activeBrandId="codex_cli" onSelect={select} />);
+    const list = within(screen.getByRole("list", { name: "Models" }));
+    expect(list.getAllByRole("listitem")).toHaveLength(2);
+    expect(list.getByText("gpt-astra")).toBeInTheDocument();
+    expect(list.queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("brand-row-codex_cli")).toHaveTextContent(/Codex CLI.*2$/);
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "ASTRA" } });
+    expect(list.getAllByRole("listitem")).toHaveLength(1);
+    expect(list.queryByText("plain-model")).toBeNull();
+    fireEvent.click(screen.getByTestId("brand-row-antigravity_cli"));
+    expect(select).toHaveBeenCalledWith("antigravity_cli");
+    expect(search).toHaveValue("");
   });
 });

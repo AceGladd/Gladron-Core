@@ -1214,6 +1214,9 @@ describe("ChatWorkspace", () => {
         .mockRejectedValue(new Error("Test harness does not mutate preferences"));
       render(<ChatWorkspace projectId="p1" />);
       expect(screen.queryByTestId("composer-cli-tool-select")).toBeNull();
+      expect(screen.queryByTestId("composer-coder-provider")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show model selectors" }));
+      expect(saveSpy).not.toHaveBeenCalled();
       const code = screen.getByTestId("composer-coder-provider");
       expect(code.querySelector('option[value="gemini"]')).toBeNull();
       expect(code.querySelector('option[value="codex_cli"]')).not.toBeNull();

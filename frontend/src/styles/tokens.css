@@ -229,40 +229,94 @@ code,
   -webkit-user-select: text;
 }
 
-@keyframes gladron-splash-logo {
-  0% {
-    opacity: 0;
-    transform: scale(0.86);
-    filter: drop-shadow(0 0 0 rgba(225, 29, 72, 0));
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1.03);
-    filter: drop-shadow(0 0 28px rgba(225, 29, 72, 0.55));
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-    filter: drop-shadow(0 0 18px rgba(225, 29, 72, 0.35));
-  }
+.core-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse 320px 240px at 50% calc(50% - 44px), #ef233c10, transparent),
+    var(--color-background);
+  transition: opacity 180ms ease-out;
 }
 
-@keyframes gladron-splash-overlay {
-  0%,
-  72% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
+.core-splash[data-leaving="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
-.gladron-splash-overlay {
-  animation: gladron-splash-overlay 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.core-splash-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 144px;
+  height: 144px;
 }
 
-.gladron-splash-logo {
-  animation: gladron-splash-logo 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.core-splash-mark::before,
+.core-splash-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid #ef444426;
+}
+
+.core-splash-mark::after {
+  border-color: #ef444499 transparent;
+  inset: -1px;
+  mask-image: linear-gradient(110deg, transparent 30%, black 80%);
+}
+
+.core-splash-name {
+  margin: 18px 0 8px;
+  padding-left: 0.14em;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.core-splash-name span { color: #ef4444; }
+
+.core-splash-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+  letter-spacing: 0.045em;
+}
+
+.core-splash-signal {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 9px #ef444488;
+}
+
+@keyframes core-arrive {
+  from { opacity: 0; transform: translateY(6px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes core-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes core-pulse {
+  to { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .core-splash-mark { animation: core-arrive 460ms ease-out both; }
+  .core-splash-mark::after { animation: core-orbit 2.4s linear infinite; }
+  .core-splash-name { animation: core-arrive 420ms ease-out 240ms both; }
+  .core-splash-status { animation: core-arrive 340ms ease-out 440ms both; }
+  .core-splash-signal { animation: core-pulse 700ms ease-in-out infinite alternate; }
 }
 
 @media (prefers-reduced-motion: reduce) {

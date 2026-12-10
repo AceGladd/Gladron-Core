@@ -11,7 +11,14 @@ interface ModelChoice {
   variants: { id: string; effort?: string }[];
 }
 
-function modelChoices(provider: string, models: readonly CatalogModel[]): ModelChoice[] {
+export function providerLabel({ id, label }: Pick<ProviderBrand, "id" | "label">): string {
+  if (id === "antigravity_cli") return "Antigravity";
+  if (id === "codex_cli") return "Codex CLI";
+  if (id === "gemini") return "Google API";
+  return label;
+}
+
+export function modelChoices(provider: string, models: readonly CatalogModel[]): ModelChoice[] {
   const groups = new Map<string, ModelChoice>();
   for (const { id } of models) {
     const match = provider === "antigravity_cli"
@@ -100,8 +107,8 @@ export function ModelPicker({
   const cliProviders = providers.filter(({ id }) => isCliModelProvider(id));
   const apiProviders = providers.filter(({ id }) => !isCliModelProvider(id));
 
-  const renderProvider = ({ id, label: name }: ProviderBrand): ReactElement => (
-    <option key={id} value={id}>{id === "gemini" ? "Google API" : name}</option>
+  const renderProvider = (brand: ProviderBrand): ReactElement => (
+    <option key={brand.id} value={brand.id}>{providerLabel(brand)}</option>
   );
 
   return (
@@ -127,7 +134,7 @@ export function ModelPicker({
         {apiProviders.length > 0 && <optgroup label="API">{apiProviders.map(renderProvider)}</optgroup>}
         {!inherited && provider && !providers.some(({ id }) => id === provider) && (
           <option value={provider} disabled>
-            {(provider === "gemini" ? "Google API" : brands.find(({ id }) => id === provider)?.label ?? provider) + " (unavailable)"}
+            {providerLabel(brands.find(({ id }) => id === provider) ?? { id: provider, label: provider }) + " (unavailable)"}
           </option>
         )}
       </select>

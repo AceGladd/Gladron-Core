@@ -17,7 +17,7 @@ import { logUiEvent } from "../../api/uiLogger";
 import { useSettingsStore } from "../../store/settings";
 import { filterVisibleBrands, filterVisibleModels } from "../../utils/providerVisibility";
 import { ModelPicker, selectableProviders } from "./ModelPicker";
-import { BrandIcon } from "../ui/BrandIcon";
+import { ModelCatalog } from "./ModelCatalog";
 import { Badge, Button, Card } from "../ui/primitives";
 
 export interface TierMeta {
@@ -278,7 +278,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
 
   const [draftTiers, setDraftTiers] = useState<ModelTiersProfile | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -296,14 +295,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
     selectedBrand && brands.some((b) => b.id === selectedBrand)
       ? selectedBrand
       : (brands[0]?.id ?? "");
-  const activeBrand = brands.find((brand) => brand.id === activeBrandId) ?? null;
-  const brandModels = models.filter((model) => model.provider === activeBrandId);
-  const visibleModels = brandModels.filter(
-    (model) =>
-      search.trim() === "" ||
-      model.id.toLowerCase().includes(search.trim().toLowerCase()),
-  );
-
   const effectiveTiers: ModelTiersProfile =
     draftTiers ??
     globalModelTiers ??
@@ -558,150 +549,12 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
         </div>
       </Card>
 
-      <div className="flex min-h-[240px] gap-3">
-        <div
-          className="w-56 shrink-0 space-y-1 overflow-y-auto rounded border border-border bg-card p-2"
-          aria-label="Brands"
-          data-testid="brand-list"
-        >
-          {brands.map((brand) => {
-            const selected = brand.id === activeBrandId;
-            const keyStatus = keyStatusText(brand);
-            return (
-              <button
-                key={brand.id}
-                type="button"
-                data-testid={`brand-row-${brand.id}`}
-                aria-current={selected ? "true" : undefined}
-                onClick={() => setSelectedBrand(brand.id)}
-                className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-left transition-colors ${
-                  selected
-                    ? "bg-muted-bg text-foreground"
-                    : "text-muted hover:bg-muted-bg hover:text-foreground"
-                }`}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <BrandIcon brand={brand.id} size={14} />
-                    <span className="truncate font-medium">{brand.label}</span>
-                  </span>
-                  <span className="shrink-0 text-[0.625rem]">{brand.models}</span>
-                </span>
-                <span className="flex items-center gap-1.5 text-[0.625rem]">
-                  <span
-                    aria-hidden="true"
-                    className={`inline-block h-1.5 w-1.5 rounded-full ${
-                      brand.status === "ok"
-                        ? "bg-success"
-                        : brand.status === "no_key"
-                          ? "bg-muted"
-                          : "bg-warning"
-                    }`}
-                  />
-                  <span>{brand.status}</span>
-                  <span>· {keyStatus}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-2.5 rounded border border-border bg-card p-3">
-          {activeBrand && (
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
-              <div className="flex items-center gap-2">
-                <BrandIcon brand={activeBrand.id} size={16} />
-                <span className="text-sm font-semibold text-foreground">{activeBrand.label}</span>
-              </div>
-              <span className="text-[0.6875rem] text-muted">{keyStatusText(activeBrand)}</span>
-            </div>
-          )}
-
-          <input
-            type="search"
-            aria-label="Search models"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search models…"
-            className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-          />
-
-          {visibleModels.length === 0 ? (
-            <p className="p-4 text-center text-xs text-muted">No models for this brand.</p>
-          ) : (
-            <ul className="max-h-56 space-y-1.5 overflow-y-auto">
-              {visibleModels.map((model) => (
-                <li
-                  key={`${model.provider}:${model.id}`}
-                  data-testid={`model-row-${model.id}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-raised px-3 py-1.5"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <BrandIcon brand={model.provider} size={14} />
-                    <span className="truncate font-mono text-xs text-foreground">
-                      {model.id}
-                    </span>
-                  </span>
-                  <span className="flex items-center gap-1">
-                    {advancedWorkspaceEnabled
-                      ? TIER_METADATA.map((t) => {
-                          const active =
-                            effectiveTiers[t.key].provider === model.provider &&
-                            effectiveTiers[t.key].model === model.id;
-                          return (
-                            <Button
-                              key={t.key}
-                              size="sm"
-                              variant={active ? "primary" : "ghost"}
-                              aria-pressed={active}
-                              onClick={() =>
-                                updateTierSlot(t.key, {
-                                  provider: model.provider,
-                                  model: model.id,
-                                })
-                              }
-                            >
-                              {t.shortLabel.split(" ")[0]}
-                            </Button>
-                          );
-                        })
-                      : SIMPLE_MODEL_SLOTS.map((simple) => {
-                          const active =
-                            effectiveTiers[simple.primaryKey].provider === model.provider &&
-                            effectiveTiers[simple.primaryKey].model === model.id;
-                          return (
-                            <Button
-                              key={simple.id}
-                              size="sm"
-                              variant={active ? "primary" : "ghost"}
-                              aria-pressed={active}
-                              onClick={() =>
-                                updateSimpleSlot(simple.id, {
-                                  provider: model.provider,
-                                  model: model.id,
-                                })
-                              }
-                            >
-                              {simple.shortLabel}
-                            </Button>
-                          );
-                        })}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
+      <ModelCatalog
+        brands={brands}
+        models={models}
+        activeBrandId={activeBrandId}
+        onSelect={setSelectedBrand}
+      />
     </div>
   );
-}
-
-function keyStatusText(brand: ProviderBrand): string {
-  if (brand.id === "antigravity_cli") {
-    return brand.key_set ? "Session Quota · Ready" : "CLI Not Detected";
-  }
-  if (brand.key_set) return "Key set";
-  if (brand.keyless) return brand.local ? "Local" : "Session Quota";
-  return "No key";
 }

@@ -1,8 +1,12 @@
-# Gladron Core
+<h1 align="center">Gladron Core</h1>
 
-<img src="gladron_core_logo.png" alt="Gladron Core logo" width="120">
+<p align="center">
+  <img src="gladron_core_logo.png" alt="Gladron Core logo" width="500">
+</p>
 
-[English](#english) · [Türkçe](#türkçe)
+<p align="center">
+  <a href="#english">English</a> · <a href="#türkçe">Türkçe</a>
+</p>
 
 ## English
 

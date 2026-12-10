@@ -449,10 +449,10 @@ class LLMRouter:
         conversation_id: str | None = None,
         mode: str = "update",
         task_id: str | None = None,
+        route_override: Route | None = None,
     ) -> CompletionResponse:
         """Route completion request with policies, retries, and cost logging (NO silent fallback)."""
-        routes = self.routes_for(project_id)
-        route = routes.get(purpose)
+        route = route_override or self.routes_for(project_id).get(purpose)
         if route is None:
             raise ConfigError(f"no model configured for purpose {purpose}")
 

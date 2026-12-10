@@ -1687,6 +1687,18 @@ class AutonomousTaskLoop:
             if isinstance(pref, Mapping)
             else None
         )
+        has_tiers = (
+            "use_global_models" in s_json
+            or "model_tiers" in s_json
+            or (self._data_root is not None and global_model_tiers_path(self._data_root).is_file())
+        )
+        if has_tiers:
+            global_profile = load_global_model_tiers(self._data_root)
+            _, _, tiers, _ = resolve_project_model_tiers(s_json, global_profile=global_profile)
+            coder = tiers.tier2_coder
+            if coder.provider in ("antigravity_cli", "codex_cli"):
+                tool_id = "codex" if coder.provider == "codex_cli" else "antigravity"
+                return tool_id, coder.model, coder.provider, small_prov, small_model, s_json
         return tool_id, model_id, chat_prov, small_prov, small_model, s_json
 
     async def _dispatch_external_cli(
@@ -2126,6 +2138,7 @@ class AutonomousTaskLoop:
         use_external_cli = bool(
             tool_id
             and tool_id not in ("antigravity", "agy_headless")
+            and chat_provider != "codex_cli"
             and self._adapter_registry is not None
             and tool_id in getattr(self._adapter_registry, "_adapters", {})
         )

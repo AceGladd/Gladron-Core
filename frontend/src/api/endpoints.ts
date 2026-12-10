@@ -454,12 +454,13 @@ export const chats = {
     chatId: string,
     content: string,
     mode: "agent" | "ask" = "agent",
+    askModel?: { provider: string; model: string },
   ): Promise<SendMessageResponse> {
     return request<SendMessageResponse>(
       "POST",
       `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/messages`,
       {
-        body: { content, mode },
+        body: { content, mode, ...(askModel ? { ask_model: askModel } : {}) },
         timeoutMs: mode === "agent" ? 0 : LONG_LLM_TIMEOUT_MS,
       },
     );

@@ -5,15 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import platform
+import re
 import shutil
+import subprocess
 import tempfile
+import threading
+import time
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
+from queue import Empty, Full, Queue
 from typing import Final, Literal
 
 from app.core.errors import ExecError
-from app.core.safe_exec import DEFAULT_ENV_ALLOWLIST, safe_run
+from app.core.safe_exec import DEFAULT_ENV_ALLOWLIST, build_env, safe_run
 from app.llm.types import (
     CompletionRequest,
     CompletionResponse,
@@ -30,12 +36,10 @@ from app.llm.types import (
 )
 
 __all__ = [
-    "CODEX_DEFAULT_MODELS",
     "DEFAULT_CODEX_HEALTH_TIMEOUT_S",
     "DEFAULT_CODEX_TIMEOUT_S",
     "CodexCliProvider",
     "build_codex_command",
-    "has_codex_session_auth",
     "read_codex_configured_model",
     "resolve_codex_binary",
 ]
@@ -55,72 +59,10 @@ _CODEX_ENV_ALLOWLIST: Final[tuple[str, ...]] = (
     "NO_PROXY",
 )
 
-CODEX_DEFAULT_MODELS: Final[tuple[ModelInfo, ...]] = (
-    ModelInfo(
-        id="gpt-5.3-codex",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning"],
-    ),
-    ModelInfo(
-        id="gpt-5.2-codex",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning"],
-    ),
-    ModelInfo(
-        id="gpt-5.1-codex",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning"],
-    ),
-    ModelInfo(
-        id="gpt-5.1-codex-mini",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning", "cheap"],
-    ),
-    ModelInfo(
-        id="gpt-5",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning"],
-    ),
-    ModelInfo(
-        id="o3",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning"],
-    ),
-    ModelInfo(
-        id="o4-mini",
-        provider="codex_cli",
-        context_window=200_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding", "reasoning", "cheap"],
-    ),
-    ModelInfo(
-        id="gpt-4.1",
-        provider="codex_cli",
-        context_window=1_000_000,
-        input_price_per_mtok=0.0,
-        output_price_per_mtok=0.0,
-        tags=["coding"],
-    ),
-)
+_CODEX_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
+_EFFORT_RE = re.compile(r"[a-z][a-z0-9_]{0,19}")
+_LOGIN_TTL_S = 15.0
+_MODELS_TTL_S = 300.0
 
 
 def _codex_home_dir() -> Path:
@@ -132,55 +74,178 @@ def _codex_home_dir() -> Path:
 
 
 def resolve_codex_binary(configured: str = "codex") -> str | None:
-    """Locate the `codex` CLI binary on PATH or common Windows npm global locations."""
+    """Resolve Codex without launching a Windows command script."""
     candidate = configured.strip() or "codex"
     direct = shutil.which(candidate)
-    if direct:
-        return direct
-
-    path_obj = Path(candidate)
-    if path_obj.is_file():
-        return str(path_obj)
-
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA", "").strip()
-        localappdata = os.environ.get("LOCALAPPDATA", "").strip()
-        search_dirs: list[Path] = []
+    path = Path(direct or candidate)
+    if os.name != "nt":
+        return str(path) if direct or path.is_file() else None
+    if path.suffix.lower() == ".exe" and path.is_file():
+        return str(path)
+    if path.suffix.lower() in (".cmd", ".bat") or candidate == "codex":
+        npm_roots = [path.parent] if direct or path.is_absolute() else []
+        appdata = os.environ.get("APPDATA")
         if appdata:
-            search_dirs.append(Path(appdata) / "npm")
-        if localappdata:
-            search_dirs.append(Path(localappdata) / "Programs" / "nodejs")
-        search_dirs.append(Path.home() / ".npm-global")
-        for directory in search_dirs:
-            for name in ("codex.cmd", "codex.exe", "codex"):
-                probe = directory / name
-                if probe.is_file():
-                    return str(probe)
+            npm_roots.append(Path(appdata) / "npm")
+        arch = {"amd64": ("x64", "x86_64"), "arm64": ("arm64", "aarch64")}.get(
+            platform.machine().lower()
+        )
+        if arch is not None:
+            npm_arch, rust_arch = arch
+            for root in npm_roots:
+                package = root / "node_modules" / "@openai" / "codex"
+                paths = (
+                    package / "node_modules" / "@openai" / f"codex-win32-{npm_arch}",
+                    root / "node_modules" / "@openai" / f"codex-win32-{npm_arch}",
+                    package,
+                )
+                for base in paths:
+                    target = base / "vendor" / f"{rust_arch}-pc-windows-msvc"
+                    for bin_dir in ("bin", "codex"):
+                        binary = target / bin_dir / "codex.exe"
+                        if binary.is_file():
+                            return str(binary)
+        if candidate == "codex":
+            return shutil.which("codex.exe")
     return None
 
 
-def has_codex_session_auth(codex_home: Path | None = None) -> bool:
-    """Return True if `~/.codex/auth.json` contains a non-empty OAuth/session credential."""
-    auth_path = (codex_home or _codex_home_dir()) / "auth.json"
-    if not auth_path.is_file():
-        return False
+def _split_model_choice(choice: str) -> tuple[str, str | None]:
+    model, separator, effort = choice.partition(":")
+    if not _CODEX_MODEL_RE.fullmatch(model) or (separator and not _EFFORT_RE.fullmatch(effort)):
+        raise LLMBadRequest("Invalid Codex model or reasoning effort.")
+    return model, effort if separator else None
+
+
+def _query_codex_models(binary: str, cwd: Path) -> list[ModelInfo]:
+    """Read picker-visible models and efforts from Codex's local stdio app server."""
+    lines: Queue[str | None] = Queue(maxsize=32)
+    deadline = time.monotonic() + DEFAULT_CODEX_HEALTH_TIMEOUT_S
+    # The executable was located by resolve_codex_binary; the argument is fixed.
     try:
-        raw = auth_path.read_text(encoding="utf-8")
-        data: object = json.loads(raw)
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict) or not data:
-        return False
-    tokens = data.get("tokens")
-    if isinstance(tokens, dict) and any(
-        isinstance(v, str) and bool(v.strip()) for v in tokens.values()
-    ):
-        return True
-    for key in ("access_token", "id_token", "refresh_token", "OPENAI_API_KEY"):
-        val = data.get(key)
-        if isinstance(val, str) and val.strip():
-            return True
-    return False
+        process = subprocess.Popen(  # noqa: S603  # nosec B603
+            [binary, "app-server"],
+            cwd=cwd,
+            env=build_env(_CODEX_ENV_ALLOWLIST),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError as exc:
+        raise LLMProviderDown("Could not start the Codex model catalog.") from exc
+
+    stdin = process.stdin
+    stdout = process.stdout
+    if stdin is None or stdout is None:
+        process.kill()
+        process.wait(timeout=2.0)
+        raise LLMProviderDown("Could not open Codex catalog pipes.")
+    stopped = threading.Event()
+
+    def read_lines() -> None:
+        try:
+            while not stopped.is_set():
+                line = stdout.readline(1_000_001)
+                if not line or len(line) > 1_000_000:
+                    lines.put(None, timeout=0.1)
+                    return
+                lines.put(line, timeout=0.1)
+        except (OSError, Full):
+            return
+
+    def send(message: dict[str, object]) -> None:
+        stdin.write(json.dumps(message) + "\n")
+        stdin.flush()
+
+    def response(request_id: int) -> dict[str, object]:
+        while (remaining := deadline - time.monotonic()) > 0:
+            line = lines.get(timeout=remaining)
+            if line is None:
+                break
+            payload: object = json.loads(line)
+            if isinstance(payload, dict) and payload.get("id") == request_id:
+                result = payload.get("result")
+                if isinstance(result, dict):
+                    return {str(key): value for key, value in result.items()}
+                break
+        raise LLMProviderDown("Codex did not return a model catalog.")
+
+    reader = threading.Thread(target=read_lines, daemon=True)
+    reader.start()
+    try:
+        send({
+            "id": 0,
+            "method": "initialize",
+            "params": {"clientInfo": {"name": "gladron_core", "version": "1"}},
+        })
+        response(0)
+        send({"method": "initialized"})
+        models: list[ModelInfo] = []
+        cursor: str | None = None
+        for request_id in range(1, 11):
+            params: dict[str, object] = {"includeHidden": False, "limit": 50}
+            if cursor is not None:
+                params["cursor"] = cursor
+            send({"id": request_id, "method": "model/list", "params": params})
+            page = response(request_id)
+            data = page.get("data")
+            if not isinstance(data, list):
+                raise LLMProviderDown("Codex returned an invalid model catalog.")
+            models.extend(_catalog_entries(data))
+            next_cursor = page.get("nextCursor")
+            if not isinstance(next_cursor, str) or not next_cursor:
+                return models
+            cursor = next_cursor
+        raise LLMProviderDown("Codex model catalog exceeded the supported page limit.")
+    except (OSError, Empty, ValueError) as exc:
+        raise LLMProviderDown("Could not read the Codex model catalog.") from exc
+    finally:
+        stopped.set()
+        process.kill()
+        process.wait(timeout=2.0)
+        reader.join(timeout=0.5)
+        stdin.close()
+        stdout.close()
+
+
+def _catalog_entries(data: list[object]) -> list[ModelInfo]:
+    models: list[ModelInfo] = []
+    for item in data:
+        if not isinstance(item, dict) or item.get("hidden"):
+            continue
+        model = item.get("model")
+        if not isinstance(model, str) or not _CODEX_MODEL_RE.fullmatch(model):
+            continue
+        supported = item.get("supportedReasoningEfforts")
+        efforts = (
+            [
+                entry["reasoningEffort"]
+                for entry in supported
+                if isinstance(entry, dict)
+                and isinstance(entry.get("reasoningEffort"), str)
+                and _EFFORT_RE.fullmatch(entry["reasoningEffort"])
+            ]
+            if isinstance(supported, list)
+            else []
+        )
+        default = item.get("defaultReasoningEffort")
+        if isinstance(default, str) and default in efforts:
+            efforts = [default, *(effort for effort in efforts if effort != default)]
+        ids = [f"{model}:{effort}" for effort in dict.fromkeys(efforts)] or [model]
+        models.extend(
+            ModelInfo(
+                id=model_id,
+                provider="codex_cli",
+                input_price_per_mtok=0.0,
+                output_price_per_mtok=0.0,
+                tags=["coding", "reasoning"] if efforts else ["coding"],
+            )
+            for model_id in ids
+        )
+    return models
 
 
 def read_codex_configured_model(codex_home: Path | None = None) -> str | None:
@@ -205,6 +270,7 @@ def build_codex_command(
     output_file: Path,
     model: str | None = None,
     cwd: Path | None = None,
+    effort: str | None = None,
     mode: Literal["readonly", "full-auto"] = "readonly",
 ) -> list[str]:
     """Build a non-interactive `codex exec` command reading the prompt from stdin (`-`)."""
@@ -217,10 +283,12 @@ def build_codex_command(
     ]
     if model and model.strip():
         argv.extend(["--model", model.strip()])
+    if effort is not None:
+        argv.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
     if cwd is not None:
         argv.extend(["-C", str(cwd)])
     if mode == "full-auto":
-        argv.append("--full-auto")
+        argv.extend(["--sandbox", "workspace-write"])
     else:
         argv.extend(["--sandbox", "read-only"])
     argv.append("-")
@@ -257,7 +325,6 @@ def _classify_codex_failure(returncode: int | None, stdout: str, stderr: str) ->
     """Translate Codex CLI non-zero exit output into typed Gladron LLM errors."""
     combined = f"{stderr}\n{stdout}".strip()
     low = combined.lower()
-    snippet = combined[:400] if combined else f"codex exited with code {returncode}"
 
     if any(
         tok in low
@@ -273,7 +340,7 @@ def _classify_codex_failure(returncode: int | None, stdout: str, stderr: str) ->
     ):
         raise LLMAuthError(
             "ChatGPT Pro Codex CLI is not authenticated. Run `codex login` in a terminal "
-            f"and sign in with your ChatGPT account. ({snippet})"
+            "and sign in with your ChatGPT account."
         )
     if any(
         tok in low
@@ -285,15 +352,15 @@ def _classify_codex_failure(returncode: int | None, stdout: str, stderr: str) ->
             "upgrade to",
         )
     ):
-        raise LLMQuotaExhausted(f"ChatGPT Pro Codex CLI quota exhausted: {snippet}")
+        raise LLMQuotaExhausted("Codex CLI subscription quota exhausted.")
     if any(tok in low for tok in ("rate limit", "too many requests", "429")):
-        raise LLMRateLimited(f"ChatGPT Pro Codex CLI rate limited: {snippet}")
+        raise LLMRateLimited("Codex CLI is rate limited.")
     if any(
         tok in low
         for tok in ("unknown model", "model not found", "invalid model", "does not exist")
     ):
-        raise LLMBadRequest(f"ChatGPT Pro Codex CLI rejected model: {snippet}")
-    raise LLMProviderDown(f"ChatGPT Pro Codex CLI failed (exit {returncode}): {snippet}")
+        raise LLMBadRequest("Codex CLI rejected the selected model or reasoning effort.")
+    raise LLMProviderDown(f"Codex CLI failed (exit {returncode}).")
 
 
 class CodexCliProvider(ProviderClient):
@@ -314,6 +381,14 @@ class CodexCliProvider(ProviderClient):
         self._binary = binary
         self._timeout_s = max(10.0, float(timeout_s))
         self._default_cwd = default_cwd
+        self._cache_lock = threading.Lock()
+        self._login_cache: tuple[str, float, bool] | None = None
+        self._model_cache: tuple[str, float, list[ModelInfo]] | None = None
+
+    def _working_dir(self) -> Path:
+        if self._default_cwd is not None and self._default_cwd.is_dir():
+            return self._default_cwd
+        return Path.cwd()
 
     def _resolve_or_raise(self) -> str:
         resolved = resolve_codex_binary(self._binary)
@@ -324,9 +399,34 @@ class CodexCliProvider(ProviderClient):
             )
         return resolved
 
+    def _check_login(self, *, force: bool = False) -> bool:
+        binary = resolve_codex_binary(self._binary)
+        if binary is None:
+            return False
+        with self._cache_lock:
+            cached = self._login_cache
+            if not force and cached and cached[0] == binary and cached[1] > time.monotonic():
+                return cached[2]
+            try:
+                result = safe_run(
+                    [binary, "login", "status"],
+                    cwd=self._working_dir(),
+                    timeout_s=DEFAULT_CODEX_HEALTH_TIMEOUT_S,
+                    env_allowlist=_CODEX_ENV_ALLOWLIST,
+                )
+            except ExecError:
+                ready = False
+            else:
+                status = f"{result.stdout}\n{result.stderr}".lower()
+                ready = result.returncode == 0 and not result.timed_out and "using chatgpt" in status
+            if not ready:
+                self._model_cache = None
+            self._login_cache = (binary, time.monotonic() + _LOGIN_TTL_S, ready)
+            return ready
+
     def is_available(self) -> bool:
-        """Return True when the `codex` binary is installed and ChatGPT session auth exists."""
-        return resolve_codex_binary(self._binary) is not None and has_codex_session_auth()
+        """Check the CLI's own ChatGPT login, including OS credential storage."""
+        return self._check_login()
 
     async def complete(self, req: CompletionRequest) -> CompletionResponse:
         binary = self._resolve_or_raise()
@@ -336,9 +436,10 @@ class CodexCliProvider(ProviderClient):
         if not prompt:
             raise LLMBadRequest("Codex CLI completion request has empty prompt.")
 
-        cwd = self._default_cwd if self._default_cwd and self._default_cwd.is_dir() else Path.cwd()
+        cwd = req.cwd or self._working_dir()
         timeout_s = max(10.0, float(req.timeout_s or self._timeout_s))
-        model_id = req.model.strip() if req.model and req.model.strip() else "gpt-5.3-codex"
+        choice = req.model.strip()
+        model, effort = _split_model_choice(choice) if choice else (None, None)
 
         def _run_sync() -> tuple[str, str, int | None, bool, float]:
             with tempfile.TemporaryDirectory(prefix="gladron_codex_") as tmp_dir:
@@ -346,9 +447,10 @@ class CodexCliProvider(ProviderClient):
                 cmd = build_codex_command(
                     binary=binary,
                     output_file=out_file,
-                    model=model_id,
+                    model=model,
                     cwd=cwd,
-                    mode="readonly",
+                    effort=effort,
+                    mode="full-auto" if req.execution_mode == "accept-edits" else "readonly",
                 )
                 result = safe_run(
                     cmd,
@@ -369,7 +471,7 @@ class CodexCliProvider(ProviderClient):
         try:
             text, stderr, returncode, timed_out, _duration_s = await asyncio.to_thread(_run_sync)
         except ExecError as exc:
-            raise LLMProviderDown(f"Failed to launch Codex CLI: {exc}") from exc
+            raise LLMProviderDown("Failed to launch Codex CLI.") from exc
 
         if timed_out:
             raise LLMTimeout(f"Codex CLI timed out after {timeout_s:.1f}s.")
@@ -380,7 +482,7 @@ class CodexCliProvider(ProviderClient):
         out_tokens = max(1, len(text) // 4) if text else 0
         return CompletionResponse(
             text=text,
-            model=model_id,
+            model=choice or read_codex_configured_model() or "default",
             provider=self.name,
             usage=Usage(
                 tokens_in=in_tokens,
@@ -389,36 +491,20 @@ class CodexCliProvider(ProviderClient):
             finish_reason="stop",
         )
 
+    def _list_models(self) -> list[ModelInfo]:
+        binary = self._resolve_or_raise()
+        if not self._check_login():
+            return []
+        with self._cache_lock:
+            cached = self._model_cache
+            if cached and cached[0] == binary and cached[1] > time.monotonic():
+                return list(cached[2])
+            models = _query_codex_models(binary, self._working_dir())
+            self._model_cache = (binary, time.monotonic() + _MODELS_TTL_S, models)
+            return list(models)
+
     async def list_models(self) -> list[ModelInfo]:
-        models: list[ModelInfo] = list(CODEX_DEFAULT_MODELS)
-        configured = read_codex_configured_model()
-        if configured and not any(m.id == configured for m in models):
-            models.insert(
-                0,
-                ModelInfo(
-                    id=configured,
-                    provider=self.name,
-                    context_window=200_000,
-                    input_price_per_mtok=0.0,
-                    output_price_per_mtok=0.0,
-                    tags=["coding", "reasoning"],
-                ),
-            )
-        return models
+        return await asyncio.to_thread(self._list_models)
 
     async def health_check(self) -> bool:
-        binary = resolve_codex_binary(self._binary)
-        if not binary:
-            return False
-        cwd = self._default_cwd if self._default_cwd and self._default_cwd.is_dir() else Path.cwd()
-        try:
-            res = await asyncio.to_thread(
-                safe_run,
-                [binary, "--version"],
-                cwd=cwd,
-                timeout_s=DEFAULT_CODEX_HEALTH_TIMEOUT_S,
-                env_allowlist=_CODEX_ENV_ALLOWLIST,
-            )
-        except ExecError:
-            return False
-        return not (res.timed_out or res.returncode != 0)
+        return await asyncio.to_thread(self._check_login, force=True)

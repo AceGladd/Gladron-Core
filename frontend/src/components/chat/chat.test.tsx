@@ -7,7 +7,7 @@ import {
   planning as planningApi,
   workers as workersApi,
 } from "../../api/endpoints";
-import type { ChatMessage, ChatSession } from "../../api/types";
+import type { CatalogResponse, ChatMessage, ChatSession } from "../../api/types";
 import { clearRecentUiEvents, getRecentUiEvents } from "../../api/uiLogger";
 import { useChatsStore } from "../../store/chats";
 import { usePlanningStore } from "../../store/planning";
@@ -1142,6 +1142,91 @@ describe("ChatWorkspace", () => {
   });
 
   describe("Base Model & Effort Tier Popovers", () => {
+    const catalog: CatalogResponse = {
+      brands: [
+        ["gemini", "Google API", true],
+        ["codex_cli", "ChatGPT Pro · Codex CLI", true],
+        ["antigravity_cli", "Antigravity", true],
+        ["gemini_cli", "Gemini CLI", true],
+        ["openai", "OpenAI", false],
+      ].map(([id, label, ready]) => ({
+        id: String(id), label: String(label), key_set: Boolean(ready),
+        keyless: false, local: false, models: 1, status: "ok", fetched_at: null,
+      })),
+      models: [
+        ["gemini", "gemini-3-flash-preview"],
+        ["gemini_cli", "gemini-cli-model"],
+        ["antigravity_cli", "gemini-4-neon-high"],
+        ["antigravity_cli", "gemini-4-neon-low"],
+        ["codex_cli", "gpt-6.2-astra:high"],
+        ["codex_cli", "gpt-6.2-astra:low"],
+        ["codex_cli", "plain-model"],
+        ["openai", "unsupported-api-model"],
+      ].map(([provider, id]) => ({
+        provider: provider!, id: id!, context_window: null, input_price_per_mtok: null,
+        output_price_per_mtok: null, tags: [],
+      })),
+    };
+
+    function mockPickerCatalog(): void {
+      useSettingsStore.setState({
+        catalog,
+        showExtraProviders: true,
+        enabledProviders: ["antigravity_cli", "codex_cli", "gemini"],
+        routes: {},
+        routesByProject: {},
+        geminiQuotaOnlyModels: false,
+      });
+      vi.spyOn(useSettingsStore.getState(), "loadCatalog").mockResolvedValue();
+      vi.spyOn(useSettingsStore.getState(), "loadGlobalModelTiers").mockResolvedValue(null);
+      vi.spyOn(useSettingsStore.getState(), "loadProjectModelTiers").mockResolvedValue(null);
+    }
+
+    it("dispatches the selected Ask provider and effort without changing the Edit profile", async () => {
+      mockConversations();
+      mockPickerCatalog();
+      const sendSpy = vi.spyOn(useChatsStore.getState(), "send").mockResolvedValue();
+      render(<ChatWorkspace projectId="p1" defaultMode="ask" />);
+      await screen.findByText("hello from alpha");
+
+      const provider = screen.getByTestId("composer-ask-provider");
+      expect(provider).toHaveValue("gemini");
+      expect(screen.queryByRole("option", { name: "Gemini CLI" })).toBeNull();
+      expect(screen.queryByRole("option", { name: "OpenAI" })).toBeNull();
+      expect(screen.queryByTestId("composer-ask-effort")).toBeNull();
+
+      fireEvent.change(provider, { target: { value: "codex_cli" } });
+      expect(screen.getByTestId("composer-ask-model")).toHaveValue("gpt-6.2-astra");
+      fireEvent.change(screen.getByTestId("composer-ask-effort"), { target: { value: "gpt-6.2-astra:low" } });
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Explain this project" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(sendSpy).toHaveBeenCalledWith("p1", "c1", "Explain this project", "ask", {
+        provider: "codex_cli", model: "gpt-6.2-astra:low",
+      }));
+      fireEvent.change(screen.getByTestId("composer-ask-model"), { target: { value: "plain-model" } });
+      expect(screen.queryByTestId("composer-ask-effort")).toBeNull();
+    });
+
+    it("offers only connected CLIs for Code and saves supported effort with the model", async () => {
+      mockConversations();
+      mockPickerCatalog();
+      const saveSpy = vi.spyOn(useSettingsStore.getState(), "saveProjectModelTiers")
+        .mockRejectedValue(new Error("Test harness does not mutate preferences"));
+      render(<ChatWorkspace projectId="p1" />);
+      expect(screen.queryByTestId("composer-cli-tool-select")).toBeNull();
+      const code = screen.getByTestId("composer-coder-provider");
+      expect(code.querySelector('option[value="gemini"]')).toBeNull();
+      expect(code.querySelector('option[value="codex_cli"]')).not.toBeNull();
+      fireEvent.change(code, { target: { value: "antigravity_cli" } });
+      await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("p1", {
+        use_global_models: false,
+        tiers: {
+          tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+        },
+      }));
+    });
+
     it("parses effort tier suffixes and humanizes base model labels cleanly", () => {
       expect(formatBaseModelLabel("gemini-4-hydrogen")).toBe("Gemini 4 Hydrogen");
       expect(parseModelVariant("gemini-4-hydrogen-xhigh")).toEqual({
@@ -1156,128 +1241,6 @@ describe("ChatWorkspace", () => {
         baseLabel: "Gemini 3.8 Flash",
         tier: "high",
       });
-    });
-
-    it("removes model selection dropdowns and shows read-only Active Models Strip", () => {
-      mockConversations();
-      const openSettingsSpy = vi.fn();
-      const tiers = {
-        tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-        tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
-        tier3_reviewer: { provider: "antigravity_cli", model: "claude-sonnet-5-5-medium" },
-        tier4_fast: { provider: "antigravity_cli", model: "gemini-3.8-flash-medium" },
-      };
-      useSettingsStore.setState({
-        globalModelTiers: tiers,
-        projectModelTiers: {
-          p1: {
-            project_id: "p1",
-            use_global_models: true,
-            overrides: {},
-            effective: tiers,
-            global_profile: tiers,
-            inherited_tiers: ["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"],
-          },
-        },
-      });
-
-      render(<ChatWorkspace projectId="p1" onOpenSettings={openSettingsSpy} />);
-
-      // No model selection dropdowns in the composer
-      expect(screen.queryByTestId("composer-base-model-trigger")).toBeNull();
-      expect(screen.queryByTestId("composer-effort-tier-trigger")).toBeNull();
-      expect(screen.queryByTestId("composer-cli-tool-select")).toBeNull();
-
-      // Read-only Active Models Strip shows all 4 tiers + Global badge + Settings link
-      const strip = screen.getByTestId("active-models-strip");
-      expect(strip).toHaveTextContent("Global");
-      expect(strip).toHaveTextContent("T1: gemini-4-neon-high");
-      expect(strip).toHaveTextContent("T2: gemini-4-neon-medium");
-      expect(strip).toHaveTextContent("T3: claude-sonnet-5-5-medium");
-      expect(strip).toHaveTextContent("T4: gemini-3.8-flash-medium");
-
-      fireEvent.click(screen.getByTestId("active-models-open-settings-btn"));
-      expect(openSettingsSpy).toHaveBeenCalledWith("models");
-    });
-
-    it("switches between Agent 4-Tier Panel with live tier highlight and Ask single-model dropdown", () => {
-      mockConversations();
-      const saveRoutesSpy = vi
-        .spyOn(useSettingsStore.getState(), "saveRoutes")
-        .mockResolvedValue(undefined);
-      const tiers = {
-        tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-        tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
-        tier3_reviewer: { provider: "antigravity_cli", model: "claude-sonnet-5-5-medium" },
-        tier4_fast: { provider: "antigravity_cli", model: "gemini-3.8-flash-medium" },
-      };
-      useSettingsStore.setState({
-        globalModelTiers: tiers,
-        projectModelTiers: {
-          p1: {
-            project_id: "p1",
-            use_global_models: true,
-            overrides: {},
-            effective: tiers,
-            global_profile: tiers,
-            inherited_tiers: ["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"],
-          },
-        },
-      });
-      useChatsStore.setState((state) => ({
-        taskStageByProject: {
-          ...state.taskStageByProject,
-          p1: {
-            stage: "verifying",
-            attempt: 1,
-            max_attempts: 3,
-            message: "Reviewing changes...",
-            detail: {
-              active_tier: "tier3_reviewer",
-              active_provider: "antigravity_cli",
-              active_model: "claude-sonnet-5-5-medium",
-              runner_kind: "CLI",
-            },
-          },
-        },
-      }));
-
-      render(<ChatWorkspace projectId="p1" defaultMode="agent" />);
-
-      // Agent mode: 4-tier panel visible with structured labels and active tier highlighted; Ask dropdown hidden
-      expect(screen.queryByTestId("composer-ask-model-select")).toBeNull();
-      const fourTierPanel = screen.getByTestId("agent-four-tier-panel");
-      expect(fourTierPanel).toHaveTextContent("T1 · Architect");
-      expect(fourTierPanel).toHaveTextContent("T2 · Coder");
-      expect(fourTierPanel).toHaveTextContent("T3 · Reviewer");
-      expect(fourTierPanel).toHaveTextContent("T4 · Fast/Fix");
-      expect(screen.getByTestId("active-tier-item-tier3_reviewer")).toHaveAttribute(
-        "data-active",
-        "true",
-      );
-      expect(screen.getByTestId("active-tier-item-tier2_coder")).toHaveAttribute(
-        "data-active",
-        "false",
-      );
-
-      // Switch to Ask mode -> 4-tier panel hidden, interactive single-model dropdown shown
-      fireEvent.click(screen.getByTestId("composer-mode-trigger"));
-      fireEvent.click(screen.getByTestId("chat-mode-ask"));
-
-      expect(screen.queryByTestId("active-models-strip")).toBeNull();
-      const askSelect = screen.getByTestId<HTMLSelectElement>("composer-ask-model-select");
-      expect(askSelect).toBeInTheDocument();
-
-      fireEvent.change(askSelect, {
-        target: { value: "antigravity_cli::claude-sonnet-5-5-high" },
-      });
-      expect(askSelect.value).toBe("antigravity_cli::claude-sonnet-5-5-high");
-      expect(saveRoutesSpy).toHaveBeenCalledWith(
-        "p1",
-        expect.objectContaining({
-          chat: { provider: "antigravity_cli", model: "claude-sonnet-5-5-high" },
-        }),
-      );
     });
 
     it("dynamically updates live model badge across tiers and renders 1-line token & quota footer", () => {

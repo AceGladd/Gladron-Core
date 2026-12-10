@@ -965,6 +965,9 @@ describe("ModelsPanel and project-scoped settings", () => {
     };
     useSettingsStore.setState({
       catalog,
+      showExtraProviders: true,
+      advancedWorkspaceEnabled: true,
+      geminiQuotaOnlyModels: false,
       models: catalog.models.map((model) => model.id),
       routesByProject: {
         p1: { default: defaultRoute },
@@ -1045,6 +1048,11 @@ describe("ModelsPanel and project-scoped settings", () => {
       tier4_fast: { provider: "openai", model: "openai-mini" },
     });
 
+    const catalog = makeCatalog();
+    catalog.brands = catalog.brands.map((brand) =>
+      brand.id === "openai" ? { ...brand, key_set: true } : brand,
+    );
+    useSettingsStore.setState({ catalog });
     render(<ModelsPanel projectId="p1" />);
 
     expect(TIER_METADATA.map((t) => t.key)).toEqual([
@@ -1080,12 +1088,25 @@ describe("ModelsPanel and project-scoped settings", () => {
       tier4_fast: { provider: "openai", model: "openai-mini" },
     });
 
+    const catalog = makeCatalog();
+    catalog.brands.push({
+      id: "codex_cli", label: "Codex CLI", keyless: true, local: false,
+      key_set: true, models: 1, status: "ok", fetched_at: null,
+    });
+    catalog.models.push({
+      id: "gpt-6.2-astra:medium", provider: "codex_cli", context_window: null,
+      input_price_per_mtok: null, output_price_per_mtok: null, tags: ["coding"],
+    });
+    useSettingsStore.setState({ catalog });
     render(<ModelsPanel projectId="p1" />);
 
     fireEvent.click(screen.getByTestId("auto-select-optimal-4-tiers-btn"));
 
     await waitFor(() => {
-      expect(putGlobalSpy).toHaveBeenCalled();
+      expect(putGlobalSpy).toHaveBeenCalledWith(expect.objectContaining({
+        tier2_coder: { provider: "codex_cli", model: "gpt-6.2-astra:medium" },
+        tier4_fast: { provider: "codex_cli", model: "gpt-6.2-astra:medium" },
+      }));
     });
   });
 

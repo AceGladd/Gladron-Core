@@ -74,7 +74,7 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
         ),
         ProviderBrand(
             id="gemini",
-            label="Google · Gemini",
+            label="Google API",
             vault_key="llm.gemini",
             keyless=False,
             local=False,

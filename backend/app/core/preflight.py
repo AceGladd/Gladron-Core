@@ -489,7 +489,7 @@ def _check_antigravity_cli_health(
                         ok=False,
                         critical=True,
                         detail=f"CLI provider '{provider}' reported unavailable.",
-                        fix_action="Verify Antigravity CLI (`agy.exe`) installation and PATH.",
+                        fix_action=f"Verify the {provider} installation and its sign-in status.",
                     )
             except Exception as exc:
                 return PreflightCheckItem(
@@ -502,7 +502,7 @@ def _check_antigravity_cli_health(
             raw_bin = getattr(client, "binary", None) or getattr(client, "_binary", None)
             if isinstance(raw_bin, (str, Path)):
                 bp = Path(raw_bin)
-                if not (bp.is_file() and os.access(bp, os.R_OK)):
+                if bp.is_absolute() and not (bp.is_file() and os.access(bp, os.R_OK)):
                     return PreflightCheckItem(
                         subsystem="antigravity_cli_health",
                         ok=False,

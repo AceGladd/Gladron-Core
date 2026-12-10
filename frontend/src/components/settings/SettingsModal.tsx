@@ -30,6 +30,7 @@ import type {
   CliToolVerifyResponse,
   ModelTiersProfile,
   PartialModelTiers,
+  TierModelSlot,
   PatchProjectRequest,
   PrivacyConfig,
   ProbeResult,
@@ -74,6 +75,7 @@ import {
 } from "../ui/primitives";
 import { Modal } from "../ui/primitives2";
 import { DeepScanPanel } from "../doctor/DeepScanPanel";
+import { ModelPicker } from "./ModelPicker";
 import { ExecutionModeSection } from "./ExecutionModeSection";
 import { GoogleProPanel } from "./GoogleProPanel";
 import { ModelsPanel, SIMPLE_MODEL_SLOTS, TIER_METADATA } from "./ModelsPanel";
@@ -702,8 +704,8 @@ function CliToolWizardSection({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 bg-background/50 px-2.5 py-1.5 text-[11px] text-muted">
           <span>
             {showExtraProviders
-              ? "All CLI tools visible (Antigravity, Gemini CLI, Claude Code, Codex, OpenCode, Aider)."
-              : "Focused on Antigravity CLI & Gemini CLI. Other CLI tools are hidden."}
+              ? "All configured CLI workers are visible."
+              : "Showing CLI workers enabled in Providers & Keys."}
           </span>
           <button
             type="button"
@@ -1350,7 +1352,7 @@ export function SettingsModal({
           { id: "codex_cli", label: "ChatGPT Pro · Codex CLI", keyless: true, key_set: false },
           ...BUILTIN_PROVIDERS.map((id) => ({
             id,
-            label: id === "gemini" ? "Google · Gemini" : id,
+            label: id === "gemini" ? "Google API" : id,
             keyless: false,
             key_set: false,
           })),
@@ -1407,6 +1409,9 @@ export function SettingsModal({
           statusText: res.ok ? `OK (${latencyMs}ms)` : `FAILED (${latencyMs}ms)`,
         },
       }));
+      if (providerName === "codex_cli") {
+        void loadCatalog().catch(() => undefined);
+      }
       logUiEvent({
         category: "settings.providers",
         level: res.ok ? "INFO" : "WARN",
@@ -2081,7 +2086,7 @@ export function SettingsModal({
                 <div className="text-xs text-[var(--color-fg-muted)]">
                   {showExtraProviders
                     ? "Configure LLM provider API credentials. Secrets are masked and stored securely in the system vault."
-                    : "Focused on Antigravity Session Quota and Google Gemini API. Secrets are stored securely in the system vault."}
+                    : "Configure Google API, Antigravity and Codex CLI. Secrets are stored securely in the system vault."}
                 </div>
                 {showExtraProviders && (
                   <Button
@@ -2108,6 +2113,7 @@ export function SettingsModal({
                   const configured = Boolean(brand.key_set) || isKeyConfigured(provider);
                   const isSettingThis = activeInputProvider === provider;
                   const testRes = testResults[provider];
+                  const providerLabel = provider === "gemini" ? "Google API" : brand.label;
 
                   const keyStateLabel = isKeyless
                     ? isSessionQuotaCli
@@ -2135,7 +2141,7 @@ export function SettingsModal({
                             type="button"
                             role="switch"
                             aria-checked={isProviderActive}
-                            aria-label={`Toggle ${brand.label} active`}
+                            aria-label={`Toggle ${providerLabel} active`}
                             data-testid={`provider-switch-${provider}`}
                             onClick={() => {
                               if (showExtraProviders) {
@@ -2156,7 +2162,7 @@ export function SettingsModal({
                             />
                           </button>
                           <span className="font-medium text-sm text-[var(--color-fg)]">
-                            {brand.label}
+                            {providerLabel}
                           </span>
                           {isKeyless && (
                             <span data-testid={`provider-auth-badge-${provider}`}>
@@ -3090,260 +3096,66 @@ export function SettingsModal({
                   </label>
 
                   <div className="space-y-2.5">
-                    {advancedWorkspaceEnabled
-                      ? TIER_METADATA.map((tier) => {
-                          const globalSlot = effectiveGlobalTiers[tier.key];
-                          const overrideSlot = effectiveProjectTierOverrides[tier.key] ?? null;
-                          const isInherited = effectiveUseGlobalModels || overrideSlot === null;
-                          const shownSlot = isInherited ? globalSlot : overrideSlot;
-                          const provModels = filterVisibleModels(
-                            catalog?.models ?? [],
-                            showExtraProviders,
-                            geminiQuotaOnlyModels,
-                            enabledProviders,
-                          ).filter(
-                            (m) => m.provider === shownSlot.provider,
-                          );
-                          const hasShownModel = provModels.some((m) => m.id === shownSlot.model);
-
-                          return (
-                            <div
-                              key={tier.key}
-                              data-testid={`project-tier-row-${tier.key}`}
-                              className={`space-y-1.5 rounded border border-border bg-[var(--color-surface-hover)] p-2.5 ${
-                                effectiveUseGlobalModels ? "opacity-75" : ""
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-foreground">{tier.title}</span>
-                                  <Badge tone={tier.badgeTone}>{tier.badgeText}</Badge>
-                                  {isInherited && (
-                                    <Badge tone="neutral">Inherited from Global</Badge>
-                                  )}
-                                </div>
-                              </div>
-                              <p className="text-[11px] text-[var(--color-fg-muted)]">
-                                {tier.description}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <select
-                                  aria-label={`Project ${tier.shortLabel} provider`}
-                                  data-testid={`project-tier-provider-${tier.key}`}
-                                  disabled={effectiveUseGlobalModels}
-                                  value={isInherited ? "__inherit__" : shownSlot.provider}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setProjectSettingsStatus("idle");
-                                    setProjectTierOverrideDrafts((prev) => {
-                                      const cur = prev[scopeProjectId] ?? effectiveProjectTierOverrides;
-                                      if (val === "__inherit__") {
-                                        return {
-                                          ...prev,
-                                          [scopeProjectId]: {
-                                            ...cur,
-                                            [tier.key]: null,
-                                          },
-                                        };
-                                      }
-                                      const firstModel = (catalog?.models ?? []).find(
-                                        (m) => m.provider === val,
-                                      );
-                                      return {
-                                        ...prev,
-                                        [scopeProjectId]: {
-                                          ...cur,
-                                          [tier.key]: {
-                                            provider: val,
-                                            model: firstModel?.id ?? globalSlot.model,
-                                          },
-                                        },
-                                      };
-                                    });
-                                  }}
-                                  className="rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  <option value="__inherit__">
-                                    {`Inherit Global (${globalSlot.provider})`}
-                                  </option>
-                                  {filterVisibleBrands(catalog?.brands ?? [], showExtraProviders, enabledProviders).map((brand) => (
-                                    <option key={brand.id} value={brand.id}>
-                                      {brand.label}
-                                    </option>
-                                  ))}
-                                  {!isInherited &&
-                                    !(catalog?.brands ?? []).some((b) => b.id === shownSlot.provider) && (
-                                      <option value={shownSlot.provider}>{shownSlot.provider}</option>
-                                    )}
-                                </select>
-
-                                <select
-                                  aria-label={`Project ${tier.shortLabel} model`}
-                                  data-testid={`project-tier-model-${tier.key}`}
-                                  disabled={effectiveUseGlobalModels || isInherited}
-                                  value={shownSlot.model}
-                                  onChange={(e) => {
-                                    const nextModel = e.target.value;
-                                    setProjectSettingsStatus("idle");
-                                    setProjectTierOverrideDrafts((prev) => {
-                                      const cur = prev[scopeProjectId] ?? effectiveProjectTierOverrides;
-                                      return {
-                                        ...prev,
-                                        [scopeProjectId]: {
-                                          ...cur,
-                                          [tier.key]: {
-                                            provider: shownSlot.provider,
-                                            model: nextModel,
-                                          },
-                                        },
-                                      };
-                                    });
-                                  }}
-                                  className="min-w-0 flex-1 rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  {provModels.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                      {m.id}
-                                    </option>
-                                  ))}
-                                  {shownSlot.model && !hasShownModel && (
-                                    <option value={shownSlot.model}>{shownSlot.model}</option>
-                                  )}
-                                </select>
-                              </div>
-                            </div>
-                          );
-                        })
-                      : SIMPLE_MODEL_SLOTS.map((simple) => {
-                          const globalSlot = effectiveGlobalTiers[simple.primaryKey];
-                          const overrideSlot =
-                            effectiveProjectTierOverrides[simple.primaryKey] ?? null;
-                          const isInherited = effectiveUseGlobalModels || overrideSlot === null;
-                          const shownSlot = isInherited ? globalSlot : overrideSlot;
-                          const provModels = filterVisibleModels(
-                            catalog?.models ?? [],
-                            showExtraProviders,
-                            geminiQuotaOnlyModels,
-                            enabledProviders,
-                          ).filter(
-                            (m) => m.provider === shownSlot.provider,
-                          );
-                          const hasShownModel = provModels.some((m) => m.id === shownSlot.model);
-                          const [k1, k2] = simple.linkedKeys;
-
-                          return (
-                            <div
-                              key={simple.id}
-                              data-testid={`project-simple-slot-${simple.id}`}
-                              className={`space-y-1.5 rounded border border-border bg-[var(--color-surface-hover)] p-2.5 ${
-                                effectiveUseGlobalModels ? "opacity-75" : ""
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-foreground">{simple.title}</span>
-                                  <Badge tone={simple.badgeTone}>{simple.badgeText}</Badge>
-                                  {isInherited && (
-                                    <Badge tone="neutral">Inherited from Global</Badge>
-                                  )}
-                                </div>
-                              </div>
-                              <p className="text-[11px] text-[var(--color-fg-muted)]">
-                                {simple.description}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <select
-                                  aria-label={`Project ${simple.title} provider`}
-                                  data-testid={`project-simple-provider-${simple.id}`}
-                                  disabled={effectiveUseGlobalModels}
-                                  value={isInherited ? "__inherit__" : shownSlot.provider}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setProjectSettingsStatus("idle");
-                                    setProjectTierOverrideDrafts((prev) => {
-                                      const cur = prev[scopeProjectId] ?? effectiveProjectTierOverrides;
-                                      if (val === "__inherit__") {
-                                        return {
-                                          ...prev,
-                                          [scopeProjectId]: {
-                                            ...cur,
-                                            [k1]: null,
-                                            [k2]: null,
-                                          },
-                                        };
-                                      }
-                                      const firstModel = (catalog?.models ?? []).find(
-                                        (m) => m.provider === val,
-                                      );
-                                      const nextSlot = {
-                                        provider: val,
-                                        model: firstModel?.id ?? globalSlot.model,
-                                      };
-                                      return {
-                                        ...prev,
-                                        [scopeProjectId]: {
-                                          ...cur,
-                                          [k1]: nextSlot,
-                                          [k2]: nextSlot,
-                                        },
-                                      };
-                                    });
-                                  }}
-                                  className="rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  <option value="__inherit__">
-                                    {`Inherit Global (${globalSlot.provider})`}
-                                  </option>
-                                  {filterVisibleBrands(catalog?.brands ?? [], showExtraProviders, enabledProviders).map((brand) => (
-                                    <option key={brand.id} value={brand.id}>
-                                      {brand.label}
-                                    </option>
-                                  ))}
-                                  {!isInherited &&
-                                    !(catalog?.brands ?? []).some((b) => b.id === shownSlot.provider) && (
-                                      <option value={shownSlot.provider}>{shownSlot.provider}</option>
-                                    )}
-                                </select>
-
-                                <select
-                                  aria-label={`Project ${simple.title} model`}
-                                  data-testid={`project-simple-model-${simple.id}`}
-                                  disabled={effectiveUseGlobalModels || isInherited}
-                                  value={shownSlot.model}
-                                  onChange={(e) => {
-                                    const nextModel = e.target.value;
-                                    setProjectSettingsStatus("idle");
-                                    setProjectTierOverrideDrafts((prev) => {
-                                      const cur = prev[scopeProjectId] ?? effectiveProjectTierOverrides;
-                                      const nextSlot = {
-                                        provider: shownSlot.provider,
-                                        model: nextModel,
-                                      };
-                                      return {
-                                        ...prev,
-                                        [scopeProjectId]: {
-                                          ...cur,
-                                          [k1]: nextSlot,
-                                          [k2]: nextSlot,
-                                        },
-                                      };
-                                    });
-                                  }}
-                                  className="min-w-0 flex-1 rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 font-mono text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  {provModels.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                      {m.id}
-                                    </option>
-                                  ))}
-                                  {shownSlot.model && !hasShownModel && (
-                                    <option value={shownSlot.model}>{shownSlot.model}</option>
-                                  )}
-                                </select>
-                              </div>
-                            </div>
-                          );
-                        })}
+                    {(advancedWorkspaceEnabled
+                      ? TIER_METADATA.map((tier) => ({
+                          ...tier,
+                          testId: "project-tier",
+                          id: tier.key,
+                          keys: [tier.key],
+                          cliOnly: tier.key === "tier2_coder" || tier.key === "tier4_fast",
+                        }))
+                      : SIMPLE_MODEL_SLOTS.map((slot) => ({
+                          ...slot,
+                          testId: "project-simple",
+                          key: slot.primaryKey,
+                          keys: slot.linkedKeys,
+                          cliOnly: slot.id === "coder",
+                        }))
+                    ).map((item) => {
+                      const globalSlot = effectiveGlobalTiers[item.key];
+                      const override = effectiveUseGlobalModels ? undefined : effectiveProjectTierOverrides[item.key] ?? undefined;
+                      const setOverride = (value: TierModelSlot | null): void => {
+                        setProjectSettingsStatus("idle");
+                        setProjectTierOverrideDrafts((prev) => {
+                          const next = { ...(prev[scopeProjectId] ?? effectiveProjectTierOverrides) };
+                          for (const key of item.keys) next[key] = value;
+                          return { ...prev, [scopeProjectId]: next };
+                        });
+                      };
+                      return (
+                        <div
+                          key={item.id}
+                          data-testid={item.testId + (advancedWorkspaceEnabled ? "-row-" : "-slot-") + item.id}
+                          className="space-y-1.5 rounded border border-border bg-[var(--color-surface-hover)] p-2.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-foreground">{item.title}</span>
+                            <Badge tone={item.badgeTone}>{item.badgeText}</Badge>
+                            {!override && <Badge tone="neutral">Inherited from Global</Badge>}
+                          </div>
+                          <p className="text-[11px] text-[var(--color-fg-muted)]">{item.description}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ModelPicker
+                              label={"Project " + (advancedWorkspaceEnabled ? item.shortLabel : item.title)}
+                              value={override}
+                              inheritedFrom={globalSlot}
+                              onInherit={() => setOverride(null)}
+                              brands={filterVisibleBrands(catalog?.brands ?? [], showExtraProviders, enabledProviders)}
+                              models={filterVisibleModels(catalog?.models ?? [], showExtraProviders, geminiQuotaOnlyModels, enabledProviders)}
+                              onChange={setOverride}
+                              ids={{
+                                provider: item.testId + "-provider-" + item.id,
+                                model: item.testId + "-model-" + item.id,
+                                effort: item.testId + "-effort-" + item.id,
+                              }}
+                              cliOnly={item.cliOnly}
+                              disabled={effectiveUseGlobalModels}
+                              className="rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-foreground disabled:opacity-60"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">

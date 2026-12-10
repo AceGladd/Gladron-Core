@@ -16,6 +16,7 @@ import type {
 import { logUiEvent } from "../../api/uiLogger";
 import { useSettingsStore } from "../../store/settings";
 import { filterVisibleBrands, filterVisibleModels } from "../../utils/providerVisibility";
+import { ModelPicker, selectableProviders } from "./ModelPicker";
 import { BrandIcon } from "../ui/BrandIcon";
 import { Badge, Button, Card } from "../ui/primitives";
 
@@ -314,9 +315,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
     void loadGlobalModelTiers().catch(() => undefined);
   }, [projectId, loadCatalog, loadGlobalModelTiers]);
 
-  const modelsForProvider = (provider: string): CatalogModel[] =>
-    models.filter((model) => model.provider === provider);
-
   const persistTiers = (next: ModelTiersProfile): void => {
     setDraftTiers(next);
     setSaving(true);
@@ -358,15 +356,18 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
       (brands.some((b) => b.id === "antigravity_cli" && b.key_set)
         ? "antigravity_cli"
         : activeBrandId || "antigravity_cli");
-    const optimal = computeOptimal4Tiers(models, preferredProvider);
-    if (!optimal) return;
+    const ready = new Set(selectableProviders(brands, models, false).map(({ id }) => id));
+    const workers = new Set(selectableProviders(brands, models, true).map(({ id }) => id));
+    const optimal = computeOptimal4Tiers(models.filter(({ provider }) => ready.has(provider)), preferredProvider);
+    const coding = computeOptimal4Tiers(models.filter(({ provider }) => workers.has(provider)), preferredProvider);
+    if (!optimal || !coding) return;
     const nextProfile: ModelTiersProfile = advancedWorkspaceEnabled
-      ? optimal
+      ? { ...optimal, tier2_coder: coding.tier2_coder, tier4_fast: coding.tier4_fast }
       : {
           tier1_architect: optimal.tier1_architect,
-          tier2_coder: optimal.tier1_architect,
+          tier2_coder: coding.tier2_coder,
           tier3_reviewer: optimal.tier1_architect,
-          tier4_fast: optimal.tier1_architect,
+          tier4_fast: coding.tier2_coder,
         };
     persistTiers(nextProfile);
     logUiEvent({
@@ -380,11 +381,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
     });
   };
 
-  const brandOptions = brands.map((brand) => (
-    <option key={brand.id} value={brand.id}>
-      {brand.label}
-    </option>
-  ));
 
   return (
     <div className={`space-y-4 text-xs ${className ?? ""}`.trim()} data-testid="models-panel">
@@ -480,8 +476,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
           {advancedWorkspaceEnabled
             ? TIER_METADATA.map((tier) => {
                 const slot = effectiveTiers[tier.key];
-                const provModels = modelsForProvider(slot.provider);
-                const hasCurrentModel = provModels.some((m) => m.id === slot.model);
                 return (
                   <div
                     key={tier.key}
@@ -497,56 +491,27 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                     </div>
                     <p className="text-[0.6875rem] text-muted">{tier.description}</p>
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label={`${tier.shortLabel} provider`}
-                        data-testid={`tier-provider-${tier.key}`}
-                        value={slot.provider}
-                        onChange={(event) => {
-                          const provider = event.target.value;
-                          const firstModel = modelsForProvider(provider)[0];
-                          updateTierSlot(tier.key, {
-                            provider,
-                            model: firstModel?.id ?? slot.model,
-                          });
+                      <ModelPicker
+                        label={tier.shortLabel}
+                        value={slot}
+                        brands={brands}
+                        models={models}
+                        onChange={(value) => updateTierSlot(tier.key, value)}
+                        ids={{
+                          provider: "tier-provider-" + tier.key,
+                          model: "tier-model-" + tier.key,
+                          effort: "tier-effort-" + tier.key,
                         }}
-                        className="rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                      >
-                        <option value="">Select provider…</option>
-                        {brandOptions}
-                        {slot.provider && !brands.some((b) => b.id === slot.provider) && (
-                          <option value={slot.provider}>{slot.provider}</option>
-                        )}
-                      </select>
-                      <select
-                        aria-label={`${tier.shortLabel} model`}
-                        data-testid={`tier-model-${tier.key}`}
-                        value={slot.model}
-                        onChange={(event) =>
-                          updateTierSlot(tier.key, {
-                            provider: slot.provider,
-                            model: event.target.value,
-                          })
-                        }
-                        className="min-w-0 flex-1 rounded border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                      >
-                        <option value="">Select model…</option>
-                        {provModels.map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.id}
-                          </option>
-                        ))}
-                        {slot.model && !hasCurrentModel && (
-                          <option value={slot.model}>{slot.model}</option>
-                        )}
-                      </select>
+                        cliOnly={tier.key === "tier2_coder" || tier.key === "tier4_fast"}
+                        disabled={saving}
+                        className="rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground disabled:opacity-60"
+                      />
                     </div>
                   </div>
                 );
               })
             : SIMPLE_MODEL_SLOTS.map((simple) => {
                 const slot = effectiveTiers[simple.primaryKey];
-                const provModels = modelsForProvider(slot.provider);
-                const hasCurrentModel = provModels.some((m) => m.id === slot.model);
                 return (
                   <div
                     key={simple.id}
@@ -561,48 +526,21 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
                     </div>
                     <p className="text-[0.6875rem] text-muted">{simple.description}</p>
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label={`${simple.title} provider`}
-                        data-testid={`simple-provider-${simple.id}`}
-                        value={slot.provider}
-                        onChange={(event) => {
-                          const provider = event.target.value;
-                          const firstModel = modelsForProvider(provider)[0];
-                          updateSimpleSlot(simple.id, {
-                            provider,
-                            model: firstModel?.id ?? slot.model,
-                          });
+                      <ModelPicker
+                        label={simple.title}
+                        value={slot}
+                        brands={brands}
+                        models={models}
+                        onChange={(value) => updateSimpleSlot(simple.id, value)}
+                        ids={{
+                          provider: "simple-provider-" + simple.id,
+                          model: "simple-model-" + simple.id,
+                          effort: "simple-effort-" + simple.id,
                         }}
-                        className="rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                      >
-                        <option value="">Select provider…</option>
-                        {brandOptions}
-                        {slot.provider && !brands.some((b) => b.id === slot.provider) && (
-                          <option value={slot.provider}>{slot.provider}</option>
-                        )}
-                      </select>
-                      <select
-                        aria-label={`${simple.title} model`}
-                        data-testid={`simple-model-${simple.id}`}
-                        value={slot.model}
-                        onChange={(event) =>
-                          updateSimpleSlot(simple.id, {
-                            provider: slot.provider,
-                            model: event.target.value,
-                          })
-                        }
-                        className="min-w-0 flex-1 rounded border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                      >
-                        <option value="">Select model…</option>
-                        {provModels.map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.id}
-                          </option>
-                        ))}
-                        {slot.model && !hasCurrentModel && (
-                          <option value={slot.model}>{slot.model}</option>
-                        )}
-                      </select>
+                        cliOnly={simple.id === "coder"}
+                        disabled={saving}
+                        className="rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground disabled:opacity-60"
+                      />
                     </div>
                   </div>
                 );

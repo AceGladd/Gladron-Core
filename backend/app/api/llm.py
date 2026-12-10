@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import TokenAuth
 from app.core.config import DEFAULT_EXECUTION_MODE, ExecutionMode, Settings
-from app.core.errors import NotFoundError, ValidationFailure
+from app.core.errors import GladronError, NotFoundError, ValidationFailure
 from app.core.middleware import make_auth_dependency
 from app.core.security import SecretVault
 from app.core.task_economics import ProjectEconomicsSummary, summarize_project_economics
@@ -52,6 +52,7 @@ from app.llm.model_sync import (
     save_global_model_tiers,
     tool_id_for_provider,
 )
+from app.llm.providers.codex_cli import CodexCliProvider
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route
 from app.llm.types import (
@@ -457,16 +458,26 @@ def build_llm_router(
     @api_router.get("/api/llm/brands")
     async def list_brands() -> list[dict[str, object]]:
         """List all provider brands with key/CLI readiness (never values) and catalog status."""
-        return _build_brands_list()
+        return await asyncio.to_thread(_build_brands_list)
 
     @api_router.get("/api/llm/catalog")
     async def get_catalog() -> dict[str, object]:
         """Return both provider brands and the merged model catalog in a single response."""
+        brands = await asyncio.to_thread(_build_brands_list)
         models = registry.list()
-        return {
-            "brands": _build_brands_list(),
-            "models": [m.model_dump() for m in models],
-        }
+        codex = providers.get("codex_cli")
+        if isinstance(codex, CodexCliProvider):
+            models = [model for model in models if model.provider != codex.name]
+            brand = next((row for row in brands if row["id"] == codex.name), None)
+            if brand is not None:
+                try:
+                    live_models = await codex.list_models() if brand["key_set"] else []
+                except GladronError:
+                    live_models = []
+                    brand["status"] = "error"
+                brand["models"] = len(live_models)
+                models.extend(live_models)
+        return {"brands": brands, "models": [model.model_dump() for model in models]}
 
     @api_router.get("/api/llm/models")
     async def list_models(
@@ -536,6 +547,14 @@ def build_llm_router(
                 "ok": False,
                 "error_code": "PROVIDER_NOT_CONFIGURED",
                 "latency_ms": 0,
+            }
+
+        if isinstance(provider_client, CodexCliProvider):
+            ready = await provider_client.health_check()
+            return {
+                "ok": ready,
+                "error_code": None if ready else "LLM_AUTH_ERROR",
+                "latency_ms": int((time.monotonic() - t0) * 1000),
             }
 
         req = CompletionRequest(

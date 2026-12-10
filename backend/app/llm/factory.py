@@ -79,7 +79,7 @@ PROVIDER_BRANDS: Final[tuple[ProviderBrand, ...]] = (
     ),
     ProviderBrand(
         id="gemini",
-        label="Google · Gemini",
+        label="Google API",
         vault_key="llm.gemini",
         keyless=False,
         local=False,

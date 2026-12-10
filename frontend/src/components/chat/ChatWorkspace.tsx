@@ -7,7 +7,6 @@
 
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -29,7 +28,6 @@ import {
   Quote,
   Share2,
   Shield,
-  SlidersHorizontal,
 } from "lucide-react";
 
 import {
@@ -37,17 +35,14 @@ import {
   control as controlApi,
   harness as harnessApi,
   planning as planningApi,
-  workers as workersApi,
 } from "../../api/endpoints";
 import type {
   AutoBuildStatus,
   ChatMessage,
-  CliToolEntry,
   HarnessUpdateResponse,
-  ModelTiersProfile,
   PartialModelTiers,
   RetryApprovalRequest,
-  RouteEntry,
+  TierModelSlot,
 } from "../../api/types";
 import { logUiEvent } from "../../api/uiLogger";
 import { useChatsStore } from "../../store/chats";
@@ -55,11 +50,8 @@ import { usePlanningStore } from "../../store/planning";
 import { useProjectsStore } from "../../store/projects";
 import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
-import {
-  filterVisibleCliTools,
-  filterVisibleModels,
-  isVisibleLlmProvider,
-} from "../../utils/providerVisibility";
+import { filterVisibleBrands, filterVisibleModels } from "../../utils/providerVisibility";
+import { firstModelSlot, ModelPicker, selectableProviders } from "../settings/ModelPicker";
 import { useVirtualList } from "../telemetry/useVirtualList";
 import { SafeMarkdown } from "../SafeMarkdown";
 import { Badge, Button } from "../ui/primitives";
@@ -110,39 +102,11 @@ export const BUILTIN_ANTIGRAVITY_MODELS: readonly { id: string; provider: string
   { id: "gpt-oss-120b-medium", provider: "antigravity_cli" },
 ];
 
-function normalizeCliProvider(provider: string | null | undefined): string {
-  const cleaned = (provider ?? "").trim();
-  if (!cleaned || cleaned === "antigravity") {
-    return "antigravity_cli";
-  }
-  return cleaned;
-}
-
-function parseModelPreference(pref: string | null | undefined): string | null {
-  if (!pref || !pref.trim()) return null;
-  const trimmed = pref.trim();
-  if (trimmed.startsWith("cli:")) {
-    const parts = trimmed.split(":");
-    const modelTail = parts.slice(2).join(":").trim();
-    return modelTail || null;
-  }
-  return trimmed;
-}
-
 export interface ParsedModelVariant {
   rawId: string;
   baseId: string;
   baseLabel: string;
   tier: EffortTier | null;
-}
-
-export interface BaseModelGroup {
-  baseId: string;
-  baseLabel: string;
-  provider: string;
-  tiers: EffortTier[];
-  variantsByTier: Partial<Record<EffortTier, string>>;
-  fallbackModelId: string;
 }
 
 const UPPERCASE_TOKENS: Record<string, string> = {
@@ -233,44 +197,6 @@ export function parseModelVariant(modelId: string): ParsedModelVariant {
   };
 }
 
-export function groupBaseModels(
-  candidates: readonly { id: string; provider: string }[],
-): BaseModelGroup[] {
-  const map = new Map<string, BaseModelGroup>();
-
-  for (const item of candidates) {
-    if (!item.id) continue;
-    const parsed = parseModelVariant(item.id);
-    const key = parsed.baseId.toLowerCase();
-    let group = map.get(key);
-    if (!group) {
-      group = {
-        baseId: parsed.baseId,
-        baseLabel: parsed.baseLabel,
-        provider: item.provider,
-        tiers: [],
-        variantsByTier: {},
-        fallbackModelId: item.id,
-      };
-      map.set(key, group);
-    }
-    if (parsed.tier) {
-      if (!group.tiers.includes(parsed.tier)) {
-        group.tiers.push(parsed.tier);
-      }
-      group.variantsByTier[parsed.tier] = item.id;
-    }
-  }
-
-  for (const group of map.values()) {
-    group.tiers.sort(
-      (a, b) => EFFORT_TIER_ORDER.indexOf(a) - EFFORT_TIER_ORDER.indexOf(b),
-    );
-  }
-
-  return Array.from(map.values());
-}
-
 const WORKING_RUN_STATES = new Set([
   "INCEPTION",
   "PREPARING",
@@ -293,7 +219,7 @@ interface InlineFork {
   options: InlineForkOption[];
 }
 
-type ComposerPopover = "model" | "tier" | "mode" | "policy" | null;
+type ComposerPopover = "mode" | "policy" | null;
 
 export interface ChatWorkspaceProps {
   projectId: string;
@@ -432,6 +358,9 @@ export function ChatWorkspace({
   const answerFork = usePlanningStore((s) => s.answerFork);
 
   const catalog = useSettingsStore((s) => s.catalog);
+  const loadCatalog = useSettingsStore((s) => s.loadCatalog);
+  const enabledProviders = useSettingsStore((s) => s.enabledProviders);
+  const savingModels = useSettingsStore((s) => s.loading.routes);
   const showExtraProviders = useSettingsStore((s) => s.showExtraProviders);
   const advancedWorkspaceEnabled = useSettingsStore((s) => s.advancedWorkspaceEnabled);
   const geminiQuotaOnlyModels = useSettingsStore((s) => s.geminiQuotaOnlyModels);
@@ -442,10 +371,6 @@ export function ChatWorkspace({
   const saveProjectModelTiers = useSettingsStore((s) => s.saveProjectModelTiers);
   const routesByProject = useSettingsStore((s) => s.routesByProject);
   const globalRoutes = useSettingsStore((s) => s.routes);
-  const workersProbe = useSettingsStore((s) => s.workersProbe);
-  const projectExecutionModes = useSettingsStore((s) => s.projectExecutionModes);
-  const saveRoutes = useSettingsStore((s) => s.saveRoutes);
-  const projects = useProjectsStore((s) => s.projects);
 
   const activeId = bucket?.activeId ?? null;
   const sessions = bucket?.sessions ?? [];
@@ -466,17 +391,12 @@ export function ChatWorkspace({
 
   const taskStage = useChatsStore((s) => s.taskStageByProject[projectId] ?? null);
   const verificationByMessageId = useChatsStore((s) => s.verificationByMessageId);
-  const unifiedProfile = useSettingsStore(
-    (s) => s.unifiedProfileByProject[projectId] ?? null,
-  );
-  const saveUnifiedProfile = useSettingsStore((s) => s.saveUnifiedProfile);
-  const loadUnifiedProfile = useSettingsStore((s) => s.loadUnifiedProfile);
 
   const [autoBuildStatus, setAutoBuildStatus] = useState<AutoBuildStatus | null>(null);
   const [autoBuildBusy, setAutoBuildBusy] = useState(false);
 
   useEffect(() => {
-    void loadUnifiedProfile(projectId).catch(() => undefined);
+    void loadCatalog().catch(() => undefined);
     void loadGlobalModelTiers().catch(() => undefined);
     void loadProjectModelTiers(projectId).catch(() => undefined);
     void planningApi
@@ -487,7 +407,7 @@ export function ChatWorkspace({
         }
       })
       .catch(() => undefined);
-  }, [projectId, loadUnifiedProfile, loadGlobalModelTiers, loadProjectModelTiers]);
+  }, [projectId, loadCatalog, loadGlobalModelTiers, loadProjectModelTiers]);
 
   const handleStartAutoBuild = async (): Promise<void> => {
     const spec = draft.trim();
@@ -529,8 +449,7 @@ export function ChatWorkspace({
   } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [openPopover, setOpenPopover] = useState<ComposerPopover>(null);
-  const [cliTools, setCliTools] = useState<CliToolEntry[]>([]);
-  const [localModelByProject, setLocalModelByProject] = useState<Record<string, string>>({});
+  const [askModels, setAskModels] = useState<Record<string, TierModelSlot>>({});
   const [commandToast, setCommandToast] = useState<string | null>(null);
   const [commandBusy, setCommandBusy] = useState(false);
   const [forkSelections, setForkSelections] = useState<Record<string, string>>({});
@@ -559,26 +478,6 @@ export function ChatWorkspace({
     }
     void load(projectId).catch(() => undefined);
   }, [projectId, load]);
-
-  useEffect(() => {
-    let active = true;
-    if (typeof workersApi?.catalog !== "function") {
-      return () => {
-        active = false;
-      };
-    }
-    void workersApi
-      .catalog()
-      .then((res) => {
-        if (active && Array.isArray(res?.tools)) {
-          setCliTools(res.tools);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [projectId]);
 
   useEffect(() => {
     if (!sending) {
@@ -743,201 +642,32 @@ export function ChatWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  const activeProject = projects.find((project) => project.id === projectId) ?? null;
-  const projectRoutes: Record<string, RouteEntry> =
-    routesByProject[projectId] ?? globalRoutes ?? {};
-  const chatRoute = projectRoutes.chat ?? null;
-  const defaultRoute = projectRoutes.default ?? null;
-  const localSelectedModelId = localModelByProject[projectId] ?? "";
-  const activeModelId =
-    localSelectedModelId ||
-    chatRoute?.model ||
-    defaultRoute?.model ||
-    parseModelPreference(activeProject?.model_preference) ||
-    "gemini-4-hydrogen-xhigh";
-
-  const modelGroups = useMemo((): BaseModelGroup[] => {
-    const preflight = projectExecutionModes[projectId]?.preflight;
-    const activeToolId =
-      preflight?.active_coder_tool ??
-      (workersProbe?.antigravity?.ok ? "antigravity" : null) ??
-      cliTools.find((tool) => tool.installed)?.tool_id ??
-      null;
-    const activeCliProvider = normalizeCliProvider(
-      preflight?.active_cli_provider ??
-        (activeToolId === "antigravity" ? "antigravity_cli" : null),
-    );
-    const normalizedChatProvider = chatRoute?.provider
-      ? normalizeCliProvider(chatRoute.provider)
-      : null;
-
-    const activeTool = activeToolId
-      ? cliTools.find((t) => t.tool_id === activeToolId) ?? null
-      : null;
-
-    const candidates: { id: string; provider: string }[] = [];
-    const seenIds = new Set<string>();
-    const addCandidate = (id: string, provider: string): void => {
-      const normProvider = normalizeCliProvider(provider);
-      const key = `${normProvider}:${id}`;
-      if (!seenIds.has(key) && id.trim().length > 0) {
-        seenIds.add(key);
-        candidates.push({ id, provider: normProvider });
-      }
-    };
-
-    const catalogModels = (catalog?.models ?? []).filter((m) =>
-      isVisibleLlmProvider(m.provider, showExtraProviders),
-    );
-    const useAntigravityModels =
-      normalizedChatProvider === "antigravity_cli" ||
-      (!normalizedChatProvider && activeCliProvider === "antigravity_cli") ||
-      (activeToolId === "antigravity");
-
-    if (useAntigravityModels) {
-      const agyFromCatalog = catalogModels.filter(
-        (m) => normalizeCliProvider(m.provider) === "antigravity_cli",
-      );
-      for (const m of agyFromCatalog) {
-        addCandidate(m.id, m.provider);
-      }
-      if (activeTool) {
-        for (const m of activeTool.available_models) {
-          if (
-            normalizeCliProvider(m.provider) === "antigravity_cli" ||
-            candidates.length === 0
-          ) {
-            addCandidate(m.id, m.provider);
-          }
-        }
-      }
-    } else if (activeTool && activeTool.available_models.length > 0) {
-      for (const m of activeTool.available_models) {
-        addCandidate(m.id, m.provider);
-      }
-    } else if (normalizedChatProvider) {
-      const providerModels = catalogModels.filter(
-        (m) => normalizeCliProvider(m.provider) === normalizedChatProvider,
-      );
-      for (const m of providerModels) {
-        addCandidate(m.id, m.provider);
-      }
+  const brands = filterVisibleBrands(catalog?.brands ?? [], showExtraProviders, enabledProviders);
+  const models = filterVisibleModels(
+    catalog?.models ?? [], showExtraProviders, geminiQuotaOnlyModels, enabledProviders,
+  );
+  const askProviders = selectableProviders(brands, models, false);
+  const askProvider = askProviders.find(({ id }) => id === "gemini") ?? askProviders[0];
+  const projectRoutes = routesByProject[projectId] ?? globalRoutes;
+  const savedAsk = askModels[projectId] ?? projectRoutes?.chat;
+  const activeAsk = savedAsk && askProviders.some(({ id }) => id === savedAsk.provider) &&
+    models.some(({ id, provider }) => id === savedAsk.model && provider === savedAsk.provider)
+    ? savedAsk
+    : askProvider && firstModelSlot(askProvider.id, models);
+  const activeTiers = projectModelTiers?.effective ?? globalModelTiers;
+  const useGlobalModels = projectModelTiers?.use_global_models ?? true;
+  const modelPickerClass = "max-w-40 rounded-md border border-border bg-raised px-1.5 py-0.5 text-[0.6875rem] text-foreground disabled:opacity-60";
+  const persistSlot = (slot: "prompt" | "coder", entry: TierModelSlot): void => {
+    const tiers: PartialModelTiers = { ...projectModelTiers?.overrides };
+    if (slot === "prompt") {
+      tiers.tier1_architect = entry;
+      tiers.tier3_reviewer = entry;
+    } else {
+      tiers.tier2_coder = entry;
+      tiers.tier4_fast = entry;
     }
-
-    if (candidates.length === 0 && catalogModels.length > 0) {
-      for (const m of catalogModels) {
-        addCandidate(m.id, m.provider);
-      }
-    }
-
-    // Always include built-in Antigravity CLI seed models when catalog/cliTools haven't loaded or Antigravity is active
-    if (catalogModels.length === 0 || cliTools.length === 0 || useAntigravityModels) {
-      for (const m of BUILTIN_ANTIGRAVITY_MODELS) {
-        addCandidate(m.id, m.provider);
-      }
-    }
-
-    if (activeModelId) {
-      const providerForCurrent =
-        normalizedChatProvider ?? activeCliProvider ?? "antigravity_cli";
-      const alreadyHasModel = candidates.some((c) => c.id === activeModelId);
-      if (!alreadyHasModel) {
-        addCandidate(activeModelId, providerForCurrent);
-      }
-    }
-
-    return groupBaseModels(candidates);
-  }, [
-    activeModelId,
-    catalog?.models,
-    chatRoute,
-    cliTools,
-    projectExecutionModes,
-    projectId,
-    showExtraProviders,
-    workersProbe,
-  ]);
-
-  const currentParsed = activeModelId
-    ? parseModelVariant(activeModelId)
-    : null;
-  const activeGroup =
-    modelGroups.find(
-      (g) =>
-        currentParsed !== null &&
-        g.baseId.toLowerCase() === currentParsed.baseId.toLowerCase(),
-    ) ??
-    modelGroups[0] ??
-    null;
-
-  const activeTier: EffortTier | null =
-    currentParsed?.tier && activeGroup?.tiers.includes(currentParsed.tier)
-      ? currentParsed.tier
-      : activeGroup?.tiers.includes("high")
-        ? "high"
-        : (activeGroup?.tiers[0] ?? null);
-
-  const applyModelSelection = async (
-    provider: string,
-    modelId: string,
-  ): Promise<void> => {
-    const normalizedProvider = normalizeCliProvider(provider);
-    setLocalModelByProject((prev) => ({ ...prev, [projectId]: modelId }));
-    setOpenPopover(null);
-    const updatedRoute: RouteEntry = {
-      ...(chatRoute ?? { provider: normalizedProvider, model: modelId }),
-      provider: normalizedProvider,
-      model: modelId,
-      custom: true,
-    };
-    const nextRoutes: Record<string, RouteEntry> = {
-      ...projectRoutes,
-      chat: updatedRoute,
-      default: {
-        ...(projectRoutes.default ?? updatedRoute),
-        provider: normalizedProvider,
-        model: modelId,
-        custom: true,
-      },
-    };
-    useSettingsStore.setState((state) => ({
-      routes: nextRoutes,
-      routesByProject: {
-        ...state.routesByProject,
-        [projectId]: nextRoutes,
-      },
-    }));
-    await Promise.all([
-      saveUnifiedProfile(projectId, {
-        tool_id: unifiedProfile?.active_tool_id ?? null,
-        provider: normalizedProvider,
-        model: modelId,
-      }).catch(() => undefined),
-      saveRoutes(projectId, nextRoutes).catch(() => undefined),
-      useProjectsStore
-        .getState()
-        .updateProject(projectId, { model_preference: modelId })
-        .catch(() => undefined),
-    ]);
-  };
-
-  const handleSelectBaseModel = (group: BaseModelGroup): void => {
-    const preferredTier =
-      (activeTier && group.variantsByTier[activeTier] ? activeTier : null) ??
-      (group.variantsByTier.high ? "high" : null) ??
-      (group.variantsByTier.medium ? "medium" : null) ??
-      group.tiers[0] ??
-      null;
-    const nextModel =
-      (preferredTier ? group.variantsByTier[preferredTier] : undefined) ??
-      group.fallbackModelId;
-    void applyModelSelection(group.provider, nextModel);
-  };
-
-  const handleSelectTier = (tier: EffortTier): void => {
-    if (!activeGroup) return;
-    const nextModel = activeGroup.variantsByTier[tier] ?? activeGroup.fallbackModelId;
-    void applyModelSelection(activeGroup.provider, nextModel);
+    void saveProjectModelTiers(projectId, { use_global_models: false, tiers })
+      .catch((error: unknown) => setSendError(error instanceof Error ? error.message : "Could not save models"));
   };
 
   const dispatchRunCommand = async (
@@ -1245,7 +975,14 @@ export function ChatWorkspace({
       message: "Sending chat message",
     });
     try {
-      await send(projectId, activeId, text, chatMode);
+      if (chatMode === "ask" && activeAsk) {
+        await send(projectId, activeId, text, chatMode, {
+          provider: activeAsk.provider,
+          model: activeAsk.model,
+        });
+      } else {
+        await send(projectId, activeId, text, chatMode);
+      }
       playAgentDoneSound();
     } catch (err: unknown) {
       const latestMsgs =
@@ -1783,53 +1520,6 @@ export function ChatWorkspace({
                 </button>
               )}
 
-              {/* V6 Zero-Friction CLI Tool Selector */}
-              <div className="relative">
-                <select
-                  aria-label="CLI Tool"
-                  data-testid="composer-cli-tool-select"
-                  value={unifiedProfile?.active_tool_id ?? "antigravity"}
-                  onChange={(e) => {
-                    const toolId = e.target.value;
-                    const targetModel =
-                      activeModelId ??
-                      unifiedProfile?.primary_model ??
-                      "gemini-3.8-flash-high";
-                    void saveUnifiedProfile(projectId, {
-                      tool_id: toolId,
-                      model: targetModel,
-                    })
-                      .then(() => setCommandToast(`Switched CLI tool to ${toolId}`))
-                      .catch(() => undefined);
-                  }}
-                  className="cursor-pointer rounded-md border border-border bg-raised px-2 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:border-primary/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                >
-                  {(() => {
-                    const visibleTools = filterVisibleCliTools(cliTools, showExtraProviders);
-                    const installedVisible = visibleTools.filter((t) => t.installed);
-                    const fallbackTools = showExtraProviders
-                      ? [
-                          { tool_id: "antigravity", display_name: "Antigravity CLI" },
-                          { tool_id: "gemini_cli", display_name: "Gemini CLI" },
-                          { tool_id: "claude_code", display_name: "Claude Code" },
-                          { tool_id: "codex", display_name: "Codex CLI" },
-                          { tool_id: "opencode", display_name: "OpenCode" },
-                        ]
-                      : [
-                          { tool_id: "antigravity", display_name: "Antigravity CLI" },
-                          { tool_id: "gemini_cli", display_name: "Gemini CLI" },
-                        ];
-                    return (installedVisible.length > 0 ? installedVisible : fallbackTools).map(
-                      (tool) => (
-                        <option key={tool.tool_id} value={tool.tool_id}>
-                          {tool.display_name}
-                        </option>
-                      ),
-                    );
-                  })()}
-                </select>
-              </div>
-
               {/* V6 One-Click Auto-Build Trigger (Pro mode only; Sıfırdan Proje lives in Sidebar) */}
               {advancedWorkspaceEnabled && (
                 <button
@@ -1844,368 +1534,64 @@ export function ChatWorkspace({
                 </button>
               )}
 
-              {/* Agent (Edit) Dual-Model Bar: Prompt Model + Coding Model with Use Defaults toggle */}
-              {chatMode === "agent" && (() => {
-                const useGlobalModels = projectModelTiers?.use_global_models ?? true;
-                const activeTiers: ModelTiersProfile | PartialModelTiers | null = useGlobalModels
-                  ? globalModelTiers
-                  : (projectModelTiers?.effective ?? projectModelTiers?.overrides ?? globalModelTiers);
-
-                const geminiModels = filterVisibleModels(
-                  catalog?.models ?? [],
-                  showExtraProviders,
-                  geminiQuotaOnlyModels,
-                )
-                  .filter((m) => m.provider === "gemini")
-                  .map((m) => m.id);
-                const fallbackGeminiModels = [
-                  "gemini-4-hydrogen",
-                  "gemini-3.8-flash",
-                  "gemini-3.6-flash",
-                  "gemini-3.5-flash-lite",
-                  "gemini-3.1-flash-lite",
-                  "gemini-3-flash-preview",
-                  "gemma-4-31b-it",
-                  "gemma-4-26b-a4b-it",
-                ];
-                const geminiChoices =
-                  geminiModels.length > 0 ? geminiModels : fallbackGeminiModels;
-
-                const agyRawModels = [
-                  ...(catalog?.models ?? [])
-                    .filter((m) => m.provider === "antigravity_cli")
-                    .map((m) => m.id),
-                  ...BUILTIN_ANTIGRAVITY_MODELS.map((m) => m.id),
-                ];
-                const agyGroupsMap = new Map<
-                  string,
-                  { baseId: string; label: string; variants: Partial<Record<EffortTier, string>>; fallback: string }
-                >();
-                for (const id of agyRawModels) {
-                  const lower = id.toLowerCase();
-                  let tier: EffortTier | null = null;
-                  let baseId = id;
-                  for (const t of EFFORT_TIER_ORDER) {
-                    if (lower.endsWith(`-${t}`)) {
-                      tier = t;
-                      baseId = id.slice(0, -(t.length + 1));
-                      break;
-                    }
-                  }
-                  const key = baseId.toLowerCase();
-                  const existing = agyGroupsMap.get(key) ?? {
-                    baseId,
-                    label: baseId,
-                    variants: {},
-                    fallback: id,
-                  };
-                  if (tier) {
-                    existing.variants[tier] = id;
-                  }
-                  agyGroupsMap.set(key, existing);
-                }
-                const agyGroups = Array.from(agyGroupsMap.values());
-
-                const splitAgyModel = (modelId: string): { baseId: string; tier: EffortTier } => {
-                  const lower = modelId.toLowerCase();
-                  for (const t of EFFORT_TIER_ORDER) {
-                    if (lower.endsWith(`-${t}`)) {
-                      return { baseId: modelId.slice(0, -(t.length + 1)), tier: t };
-                    }
-                  }
-                  return { baseId: modelId, tier: "high" };
-                };
-
-                const persistSlot = (
-                  slot: "prompt" | "coder",
-                  nextProvider: string,
-                  nextModel: string,
-                ): void => {
-                  const base: PartialModelTiers = {
-                    ...(projectModelTiers?.overrides ?? {}),
-                  };
-                  const entry = { provider: nextProvider, model: nextModel };
-                  if (slot === "prompt") {
-                    base.tier1_architect = entry;
-                    base.tier3_reviewer = entry;
-                  } else {
-                    base.tier2_coder = entry;
-                    base.tier4_fast = entry;
-                  }
-                  void saveProjectModelTiers(projectId, {
-                    use_global_models: false,
-                    tiers: base,
-                  }).catch(() => undefined);
-                };
-
-                const renderSlot = (
-                  slot: "prompt" | "coder",
-                  label: string,
-                  entry: { provider: string; model: string } | undefined,
-                ): ReactElement => {
-                  const rawProv = entry?.provider ?? "antigravity_cli";
-                  const provider = rawProv === "gemini" ? "gemini" : "antigravity_cli";
-                  const model =
-                    entry?.model ??
-                    (provider === "gemini"
-                      ? geminiChoices[0] ?? "gemini-4-hydrogen"
-                      : "gemini-4-hydrogen-high");
-                  const agyParts = splitAgyModel(model);
-                  const activeAgyGroup =
-                    agyGroups.find(
-                      (g) => g.baseId.toLowerCase() === agyParts.baseId.toLowerCase(),
-                    ) ?? agyGroups[0];
-                  const availableTiers = activeAgyGroup
-                    ? EFFORT_TIER_ORDER.filter((t) => Boolean(activeAgyGroup.variants[t]))
-                    : EFFORT_TIER_ORDER;
-
-                  return (
-                    <div
-                      key={slot}
-                      className={`inline-flex items-center gap-1 rounded-md border border-border/80 bg-raised/70 px-1.5 py-0.5 text-[0.6875rem] ${
-                        useGlobalModels ? "opacity-75" : ""
-                      }`}
-                    >
-                      <span className="font-medium text-muted">{label}:</span>
-                      <select
-                        aria-label={`${label} provider`}
-                        data-testid={`composer-${slot}-provider`}
-                        value={provider}
-                        disabled={sending || harnessBusy}
-                        onChange={(e) => {
-                          const nextProv = e.target.value;
-                          const nextModel =
-                            nextProv === "gemini"
-                              ? geminiChoices[0] ?? "gemini-4-hydrogen"
-                              : "gemini-4-hydrogen-high";
-                          persistSlot(slot, nextProv, nextModel);
-                        }}
-                        className="cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-foreground focus:outline-none"
-                      >
-                        <option value="antigravity_cli">Antigravity</option>
-                        <option value="gemini">Google API</option>
-                      </select>
-
-                      {provider === "gemini" ? (
-                        <select
-                          aria-label={`${label} Google API model`}
-                          data-testid={`composer-${slot}-model`}
-                          value={geminiChoices.includes(model) ? model : geminiChoices[0] ?? model}
-                          disabled={sending || harnessBusy}
-                          onChange={(e) => persistSlot(slot, "gemini", e.target.value)}
-                          className="max-w-[145px] cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-foreground focus:outline-none"
-                        >
-                          {geminiChoices.map((id) => (
-                            <option key={id} value={id}>
-                              {id}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <>
-                          <select
-                            aria-label={`${label} Antigravity model`}
-                            data-testid={`composer-${slot}-model`}
-                            value={activeAgyGroup?.baseId ?? agyParts.baseId}
-                            disabled={sending || harnessBusy}
-                            onChange={(e) => {
-                              const nextBase = e.target.value;
-                              const grp = agyGroups.find((g) => g.baseId === nextBase);
-                              const nextFull =
-                                grp?.variants[agyParts.tier] ??
-                                grp?.variants.high ??
-                                grp?.fallback ??
-                                `${nextBase}-${agyParts.tier}`;
-                              persistSlot(slot, "antigravity_cli", nextFull);
-                            }}
-                            className="max-w-[130px] cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-foreground focus:outline-none"
-                          >
-                            {agyGroups.map((g) => (
-                              <option key={g.baseId} value={g.baseId}>
-                                {g.label}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            aria-label={`${label} effort`}
-                            data-testid={`composer-${slot}-effort`}
-                            value={
-                              availableTiers.includes(agyParts.tier)
-                                ? agyParts.tier
-                                : availableTiers[0] ?? "high"
-                            }
-                            disabled={sending || harnessBusy}
-                            onChange={(e) => {
-                              const nextTier = e.target.value as EffortTier;
-                              const nextFull =
-                                activeAgyGroup?.variants[nextTier] ??
-                                `${activeAgyGroup?.baseId ?? agyParts.baseId}-${nextTier}`;
-                              persistSlot(slot, "antigravity_cli", nextFull);
-                            }}
-                            className="cursor-pointer rounded bg-surface px-1 py-0.5 text-[0.6875rem] text-muted focus:outline-none"
-                          >
-                            {availableTiers.map((t) => (
-                              <option key={t} value={t}>
-                                {EFFORT_TIER_LABELS[t]}
-                              </option>
-                            ))}
-                          </select>
-                        </>
-                      )}
-                    </div>
-                  );
-                };
-
-                return (
-                  <div
-                    data-testid="composer-dual-model-bar"
-                    className="flex flex-wrap items-center gap-1.5"
+              {chatMode === "agent" && (
+                <div data-testid="composer-dual-model-bar" className="flex flex-wrap items-center gap-1.5">
+                  <label
+                    className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[0.6875rem] text-muted"
+                    title="Use global models from Settings"
                   >
-                    <label
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-raised/50 px-1.5 py-0.5 text-[0.6875rem] text-muted hover:text-foreground"
-                      title="Use global default models from Settings"
-                    >
-                      <input
-                        type="checkbox"
-                        data-testid="composer-use-default-models"
-                        checked={useGlobalModels}
-                        disabled={sending || harnessBusy}
-                        onChange={(e) => {
-                          const nextUseGlobal = e.target.checked;
-                          void saveProjectModelTiers(projectId, {
-                            use_global_models: nextUseGlobal,
-                            tiers: nextUseGlobal ? {} : (projectModelTiers?.overrides ?? {}),
-                          }).catch(() => undefined);
+                    <input
+                      type="checkbox"
+                      data-testid="composer-use-default-models"
+                      checked={useGlobalModels}
+                      disabled={sending || savingModels}
+                      onChange={(event) => {
+                        void saveProjectModelTiers(projectId, {
+                          use_global_models: event.target.checked,
+                          tiers: projectModelTiers?.overrides ?? {},
+                        }).catch((error: unknown) =>
+                          setSendError(error instanceof Error ? error.message : "Could not save models"),
+                        );
+                      }}
+                    />
+                    Defaults
+                  </label>
+                  {([
+                    ["prompt", "Prompt", activeTiers?.tier1_architect],
+                    ["coder", "Code", activeTiers?.tier2_coder],
+                  ] as const).map(([slot, label, value]) => (
+                    <div key={slot} className="inline-flex flex-wrap items-center gap-1">
+                      <span className="text-[0.6875rem] text-muted">{label}</span>
+                      <ModelPicker
+                        label={label}
+                        value={value}
+                        brands={brands}
+                        models={models}
+                        onChange={(entry) => persistSlot(slot, entry)}
+                        ids={{
+                          provider: "composer-" + slot + "-provider",
+                          model: "composer-" + slot + "-model",
+                          effort: "composer-" + slot + "-effort",
                         }}
-                        className="h-3 w-3 accent-primary"
+                        cliOnly={slot === "coder"}
+                        disabled={sending || savingModels || harnessBusy}
+                        className={modelPickerClass}
                       />
-                      <span>Defaults</span>
-                    </label>
-                    {renderSlot("prompt", "Prompt", activeTiers?.tier1_architect ?? undefined)}
-                    {renderSlot("coder", "Code", activeTiers?.tier2_coder ?? undefined)}
-                  </div>
-                );
-              })()}
-
-              {/* Ask mode keeps manual model picker. */}
-              {chatMode !== "agent" && (
-                <>
-                  {/* Base Model Popover */}
-                  <div className="relative">
-                    <button
-                      type="button"
-                      data-testid="composer-base-model-trigger"
-                      aria-haspopup="listbox"
-                      aria-expanded={openPopover === "model"}
-                      onClick={() =>
-                        setOpenPopover((prev) => (prev === "model" ? null : "model"))
-                      }
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-raised px-2.5 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:border-primary/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                    >
-                      <span>{activeGroup ? activeGroup.baseLabel : "Configure Model"}</span>
-                      <ChevronUp size={11} className="text-muted" aria-hidden="true" />
-                    </button>
-
-                    {openPopover === "model" && (
-                      <div
-                        role="listbox"
-                        aria-label="Base Model"
-                        data-testid="composer-base-model-popover"
-                        className="absolute bottom-full left-0 z-50 mb-1.5 min-w-[200px] rounded-xl border border-border bg-card p-1 shadow-xl"
-                      >
-                        {modelGroups.length === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenPopover(null);
-                              onOpenSettings?.("models");
-                            }}
-                            className="w-full cursor-pointer rounded-lg px-2.5 py-1.5 text-left text-xs text-primary hover:bg-raised"
-                          >
-                            Open Model Settings…
-                          </button>
-                        ) : (
-                          modelGroups.map((group) => {
-                            const selected =
-                              activeGroup?.baseId.toLowerCase() ===
-                              group.baseId.toLowerCase();
-                            return (
-                              <button
-                                key={group.baseId}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => handleSelectBaseModel(group)}
-                                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                                  selected
-                                    ? "bg-primary/15 font-medium text-foreground"
-                                    : "text-muted hover:bg-raised hover:text-foreground"
-                                }`}
-                              >
-                                <span>{group.baseLabel}</span>
-                                {selected && (
-                                  <Check size={12} className="text-primary" aria-hidden="true" />
-                                )}
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Adjacent Effort Tier Popover */}
-                  {activeGroup && activeGroup.tiers.length > 0 && (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        data-testid="composer-effort-tier-trigger"
-                        aria-haspopup="listbox"
-                        aria-expanded={openPopover === "tier"}
-                        onClick={() =>
-                          setOpenPopover((prev) => (prev === "tier" ? null : "tier"))
-                        }
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-raised px-2 py-1 text-[0.6875rem] font-medium text-muted transition-colors hover:border-primary/50 hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                      >
-                        <SlidersHorizontal size={11} aria-hidden="true" />
-                        <span>{activeTier ? EFFORT_TIER_LABELS[activeTier] : "Tier"}</span>
-                        <ChevronUp size={11} aria-hidden="true" />
-                      </button>
-
-                      {openPopover === "tier" && (
-                        <div
-                          role="listbox"
-                          aria-label="Effort Tier"
-                          data-testid="composer-effort-tier-popover"
-                          className="absolute bottom-full left-0 z-50 mb-1.5 min-w-[120px] rounded-xl border border-border bg-card p-1 shadow-xl"
-                        >
-                          {activeGroup.tiers.map((tier) => {
-                            const selected = activeTier === tier;
-                            return (
-                              <button
-                                key={tier}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => handleSelectTier(tier)}
-                                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                                  selected
-                                    ? "bg-primary/15 font-medium text-foreground"
-                                    : "text-muted hover:bg-raised hover:text-foreground"
-                                }`}
-                              >
-                                <span>{EFFORT_TIER_LABELS[tier]}</span>
-                                {selected && (
-                                  <Check size={12} className="text-primary" aria-hidden="true" />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
-                  )}
-                </>
+                  ))}
+                </div>
+              )}
+              {chatMode === "ask" && (
+                <ModelPicker
+                  label="Ask"
+                  value={activeAsk}
+                  brands={brands}
+                  models={models}
+                  onChange={(entry) => setAskModels((prev) => ({ ...prev, [projectId]: entry }))}
+                  ids={{ provider: "composer-ask-provider", model: "composer-ask-model", effort: "composer-ask-effort" }}
+                  disabled={sending}
+                  className={modelPickerClass}
+                />
               )}
 
               {chatMode === "agent" &&

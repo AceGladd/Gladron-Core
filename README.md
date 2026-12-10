@@ -105,6 +105,12 @@ powershell -File scripts/build_exe.ps1
 
 For a single task, open the project's chat workspace and start a conversation. Review file changes and verification results before approving work that modifies the project.
 
+#### ChatGPT sign-in with Codex CLI
+
+Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex login` once as the Windows user who runs Gladron. Use `codex login status` to confirm ChatGPT sign-in. Then enable **ChatGPT Pro · Codex CLI** in **Settings → Providers & Keys** and select **Test connection**. Gladron starts Codex when needed, so you can close the terminal after signing in.
+
+In **Ask**, select Google API or a connected CLI. In **Agent (Edit)**, choose the Prompt provider and choose a connected CLI for Code. **Settings → Models** holds global defaults. **Project Settings** can override them. The effort selector shows the levels reported by the selected CLI model.
+
 ### Interface preview
 
 The current Project Hub on a fresh local instance displays the new-project form and an empty project list.
@@ -271,6 +277,10 @@ powershell -File scripts/build_exe.ps1
 5. **Sorunları tanıla.** Uygulamada Doctor panelini aç. Hızlı `gladron doctor` tanılaması için arka uç sanal ortamını etkinleştirip kök dizinde `python .gladron_brain/scripts/doctor.py --quick` komutunu çalıştır. Engellenen çalıştırma, kota veya çökme durumlarında [işletim kılavuzuna](docs/RUNBOOK.md) bak.
 
 Tekil işler için projenin sohbet alanını aç ve yeni bir konuşma başlat. Projeyi değiştiren çalışmaları onaylamadan önce dosya değişikliklerini ve doğrulama sonuçlarını incele.
+
+#### Codex CLI ile ChatGPT oturumu
+
+[Codex CLI'ı](https://developers.openai.com/codex/cli/) kur ve Gladron'u çalıştıran Windows kullanıcısıyla bir kez `codex login` komutunu çalıştır. `codex login status` ile oturumu doğrula. Ardından **Settings → Providers & Keys** altında **ChatGPT Pro · Codex CLI** seçeneğini etkinleştir ve **Test connection** düğmesine bas. Gladron, Codex'i gerektiğinde başlatır. Girişten sonra terminali kapatabilirsin.
 
 ### Arayüz önizlemesi
 

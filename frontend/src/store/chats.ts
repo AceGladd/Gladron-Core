@@ -44,6 +44,7 @@ export interface ChatsState {
     chatId: string,
     text: string,
     mode?: "agent" | "ask",
+    askModel?: { provider: string; model: string },
   ) => Promise<void>;
   cancelActive: (pid: string, chatId?: string) => Promise<void>;
 }
@@ -451,6 +452,7 @@ function savePersistedVerifications(map: Record<string, TaskLoopSummary>): void 
       chatId: string,
       text: string,
       mode: "agent" | "ask" = "agent",
+      askModel?: { provider: string; model: string },
     ): Promise<void> => {
       const pending = optimisticMessage(text);
       const priorMessages = bucket(pid).messages[chatId] ?? [];
@@ -474,7 +476,9 @@ function savePersistedVerifications(map: Record<string, TaskLoopSummary>): void 
       startJobPolling(pid, chatId, priorIds, pending.id);
 
       try {
-        const response = await chatsApi.send(pid, chatId, text, mode);
+        const response = askModel
+          ? await chatsApi.send(pid, chatId, text, mode, askModel)
+          : await chatsApi.send(pid, chatId, text, mode);
         stopChatPolling(pid, chatId);
         if (response.verification && response.assistant_message) {
           const assistantId = response.assistant_message.id;

@@ -47,6 +47,7 @@ from app.llm.providers.antigravity_cli import (
     reset_cli_execution_scope,
     set_cli_execution_scope,
 )
+from app.llm.router import Route
 from app.llm.types import (
     CompletionResponse,
     LLMAuthError,
@@ -332,9 +333,15 @@ class DeleteChatResponse(FrozenModel):
     deleted: bool
 
 
+class AskModelSelection(FrozenModel):
+    provider: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    model: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
 class PostMessageRequest(FrozenModel):
     content: str = Field(min_length=1, max_length=MAX_CONTENT_CHARS)
     mode: Literal["agent", "ask"] = "agent"
+    ask_model: AskModelSelection | None = None
 
 
 class RetryApprovalRequest(FrozenModel):
@@ -1483,6 +1490,12 @@ def build_chats_router(
                 return {"status": "unknown", "windows": windows}
             return {"status": "ok", "windows": windows}
 
+        ask_route = (
+            Route(provider=body.ask_model.provider, model=body.ask_model.model)
+            if body.mode == "ask" and body.ask_model is not None
+            else None
+        )
+
         async def _execute_chat_turn() -> ChatExchangeResponse:
             scope_token = set_cli_execution_scope(pid, chat_id)
             verification_summary: TaskVerificationSummary | None = None
@@ -1499,6 +1512,8 @@ def build_chats_router(
                     brain=brain,
                     global_rules_path=global_rules_path,
                     router=router,
+                    configured_provider=ask_route.provider if ask_route else None,
+                    configured_model=ask_route.model if ask_route else None,
                     require_repo_writable=(body.mode == "agent"),
                     quota_status=quota_snapshot,
                     session_factory=session_factory,
@@ -1588,6 +1603,7 @@ def build_chats_router(
                         timeout_s=req_timeout_s,
                         cwd=repo_path,
                         execution_mode=exec_mode,
+                        **({"route_override": ask_route} if ask_route is not None else {}),
                     )
             except (GladronError, asyncio.CancelledError) as exc:
                 if (

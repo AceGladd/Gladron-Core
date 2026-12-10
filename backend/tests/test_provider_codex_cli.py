@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,10 +15,9 @@ from app.core.config import DEFAULT_ENABLED_PROVIDERS, Settings
 from app.core.safe_exec import ExecResult
 from app.llm.factory import PROVIDER_BRANDS
 from app.llm.providers.codex_cli import (
-    CODEX_DEFAULT_MODELS,
     CodexCliProvider,
+    _catalog_entries,
     build_codex_command,
-    has_codex_session_auth,
     read_codex_configured_model,
 )
 from app.llm.registry import ModelRegistry
@@ -50,33 +48,67 @@ def test_build_codex_command_readonly_and_full_auto(tmp_path: Path) -> None:
         cwd=None,
         mode="full-auto",
     )
-    assert "--full-auto" in cmd_auto
-    assert "--sandbox" not in cmd_auto
+    assert cmd_auto[cmd_auto.index("--sandbox") + 1] == "workspace-write"
     assert cmd_auto[-1] == "-"
 
 
-def test_has_codex_session_auth_and_configured_model(tmp_path: Path) -> None:
-    assert has_codex_session_auth(tmp_path) is False
+def test_read_configured_model(tmp_path: Path) -> None:
     assert read_codex_configured_model(tmp_path) is None
+    (tmp_path / "config.toml").write_text('model = "configured-model"\n', encoding="utf-8")
+    assert read_codex_configured_model(tmp_path) == "configured-model"
 
-    (tmp_path / "auth.json").write_text(
-        json.dumps({"tokens": {"access_token": "tok_123"}}),
-        encoding="utf-8",
-    )
-    (tmp_path / "config.toml").write_text('model = "gpt-5.3-codex"\n', encoding="utf-8")
 
-    assert has_codex_session_auth(tmp_path) is True
-    assert read_codex_configured_model(tmp_path) == "gpt-5.3-codex"
+def test_codex_catalog_uses_only_reported_models_and_efforts() -> None:
+    models = _catalog_entries([
+        {
+            "model": "gpt-6.2-astra",
+            "supportedReasoningEfforts": [
+                {"reasoningEffort": "low"},
+                {"reasoningEffort": "high"},
+                {"reasoningEffort": 'invalid"effort'},
+            ],
+            "defaultReasoningEffort": "high",
+        },
+        {"model": "plain-model"},
+        {"model": "hidden-model", "hidden": True},
+    ])
+    assert [m.id for m in models] == ["gpt-6.2-astra:high", "gpt-6.2-astra:low", "plain-model"]
 
 
 @pytest.mark.asyncio
-async def test_codex_provider_list_models_and_complete(tmp_path: Path) -> None:
+async def test_codex_login_uses_cli_status_for_chatgpt_session(tmp_path: Path) -> None:
+    provider = CodexCliProvider(default_cwd=tmp_path)
+    with (
+        patch("app.llm.providers.codex_cli.resolve_codex_binary", return_value="codex.exe"),
+        patch("app.llm.providers.codex_cli.safe_run") as run,
+    ):
+        run.return_value = ExecResult(
+            args=("codex.exe", "login", "status"), returncode=0,
+            stdout="Logged in using ChatGPT", stderr="", duration_s=0.1,
+            timed_out=False, truncated=False,
+        )
+        assert await provider.health_check() is True
+        assert provider.is_available() is True
+        assert run.call_count == 1
+        assert run.call_args.args[0] == ["codex.exe", "login", "status"]
+        run.return_value = ExecResult(
+            args=("codex.exe", "login", "status"), returncode=0,
+            stdout="Logged in using an API key", stderr="", duration_s=0.1,
+            timed_out=False, truncated=False,
+        )
+        assert await provider.health_check() is False
+        assert provider.is_available() is False
+
+
+@pytest.mark.asyncio
+async def test_codex_provider_routes_model_effort_and_edit_sandbox(tmp_path: Path) -> None:
     provider = CodexCliProvider(binary="codex", default_cwd=tmp_path)
-    models = await provider.list_models()
-    assert len(models) >= len(CODEX_DEFAULT_MODELS)
-    assert any(m.id == "gpt-5.3-codex" and m.provider == "codex_cli" for m in models)
 
     def _fake_safe_run(args: list[str], **kwargs: object) -> ExecResult:
+        assert args[args.index("--model") + 1] == "gpt-6.2-astra"
+        assert args[args.index("-c") + 1] == 'model_reasoning_effort="high"'
+        assert args[args.index("--sandbox") + 1] == "workspace-write"
+        assert kwargs["cwd"] == tmp_path
         out_idx = args.index("--output-last-message") + 1
         Path(args[out_idx]).write_text("hello from codex pro", encoding="utf-8")
         return ExecResult(
@@ -95,8 +127,10 @@ async def test_codex_provider_list_models_and_complete(tmp_path: Path) -> None:
     ):
         resp = await provider.complete(
             CompletionRequest(
-                model="gpt-5.3-codex",
+                model="gpt-6.2-astra:high",
                 messages=[LLMMessage(role="user", content="Say hi")],
+                cwd=tmp_path,
+                execution_mode="accept-edits",
             )
         )
     assert resp.text == "hello from codex pro"

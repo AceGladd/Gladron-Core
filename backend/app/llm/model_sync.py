@@ -146,7 +146,7 @@ _TOOL_TO_PROVIDER: Final[dict[str, str]] = {
     "antigravity_cli": "antigravity_cli",
     "claude_code": "anthropic",
     "gemini_cli": "gemini",
-    "codex": "openai",
+    "codex": "codex_cli",
     "opencode": "antigravity_cli",
     "aider": "openai",
 }
@@ -156,6 +156,7 @@ _PROVIDER_TO_TOOL: Final[dict[str, str]] = {
     "anthropic": "claude_code",
     "gemini": "gemini_cli",
     "openai": "codex",
+    "codex_cli": "codex",
 }
 
 _STRONG_PURPOSES: Final[tuple[str, ...]] = (

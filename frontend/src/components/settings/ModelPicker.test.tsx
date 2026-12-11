@@ -3,8 +3,9 @@ import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CatalogModel, ProviderBrand, TierModelSlot } from "../../api/types";
+import { DEFAULT_ENABLED_PROVIDERS, filterVisibleBrands } from "../../utils/providerVisibility";
 import { ModelCatalog } from "./ModelCatalog";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, selectableProviders } from "./ModelPicker";
 
 function brand(id: string, label: string, ready = true): ProviderBrand {
   return { id, label, keyless: id.endsWith("_cli"), local: false, key_set: ready,
@@ -56,6 +57,19 @@ function Picker({ cliOnly = false, change }: {
 afterEach(cleanup);
 
 describe("ModelPicker", () => {
+  it("offers Codex on a new profile only when it has a session and models, and honors opt-out", () => {
+    const defaults = filterVisibleBrands(brands, false, DEFAULT_ENABLED_PROVIDERS);
+    expect(selectableProviders(defaults, models, true).map(({ id }) => id)).toContain("codex_cli");
+
+    const signedOut = defaults.map((entry) => entry.id === "codex_cli" ? { ...entry, key_set: false } : entry);
+    expect(selectableProviders(signedOut, models, true).map(({ id }) => id)).not.toContain("codex_cli");
+    const noCodexModels = models.filter(({ provider }) => provider !== "codex_cli");
+    expect(selectableProviders(defaults, noCodexModels, true).map(({ id }) => id)).not.toContain("codex_cli");
+
+    const optedOut = filterVisibleBrands(brands, false, ["antigravity_cli", "gemini"]);
+    expect(selectableProviders(optedOut, models, true).map(({ id }) => id)).not.toContain("codex_cli");
+  });
+
   it("shows Google API as model-only and hides unavailable providers and Gemini CLI", () => {
     const change = vi.fn();
     render(<Picker change={change} />);

@@ -1,12 +1,13 @@
 /**
  * Centralized visibility rules for LLM providers and CLI tools.
- * By default, only Antigravity (session quota / CLI) and Google Gemini API/CLI
- * are visible; all other providers remain hidden until explicitly activated in Settings.
+ * New profiles expose Antigravity, Google API, and Codex CLI by default.
+ * Model pickers also require a ready provider with a nonempty catalog.
  */
 
 export const DEFAULT_ENABLED_PROVIDERS: readonly string[] = [
   "antigravity_cli",
   "gemini",
+  "codex_cli",
 ];
 
 export const CORE_LLM_PROVIDERS: ReadonlySet<string> = new Set(

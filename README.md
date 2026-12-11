@@ -47,7 +47,7 @@ Windows Credential Manager holds configured provider credentials. Requests to a 
 
 - Windows 11 x64, PowerShell, and WebView2 Runtime for the native web view.
 - Python **3.11.9** x64 for the locked setup. The exact toolchain versions are recorded in [the technology lock](tech-lock.json).
-- Node.js **24.14.0** with npm. Use the locked Node version for the frontend toolchain.
+- Node.js **24.24.0** with npm. Use the locked Node version for the frontend toolchain.
 - Git for Windows **2.51.1.windows.1** on PATH, as recorded in the lock.
 - The desktop launcher build uses the Windows .NET Framework x64 C# compiler and the WebView2 SDK assemblies located by [build_exe.ps1](scripts/build_exe.ps1) in a Visual Studio installation. The separate Tauri supervisor requires Rust, the Windows MSVC build toolchain, and WebView2. The lock records Rust **1.95.0** and Tauri **2.2.0**.
 - Install and authenticate any provider CLI you intend to use. Local startup and provider setup are separate steps.
@@ -107,7 +107,7 @@ For a single task, open the project's chat workspace and start a conversation. R
 
 #### ChatGPT sign-in with Codex CLI
 
-Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex login` once as the Windows user who runs Gladron. Use `codex login status` to confirm ChatGPT sign-in. Then enable **ChatGPT Pro · Codex CLI** in **Settings → Providers & Keys** and select **Test connection**. Gladron starts Codex when needed, so you can close the terminal after signing in.
+Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex login` once as the Windows user who runs Gladron. Use `codex login status` to confirm ChatGPT sign-in. New profiles offer Codex CLI in the model pickers after Gladron confirms the ChatGPT sign-in and loads its models. In an existing profile, enable **ChatGPT Pro · Codex CLI** under **Settings → Providers & Keys** if it is off. Select **Test connection** to check the session. Gladron starts Codex when needed, so you can close the terminal after signing in.
 
 In **Ask**, select Google API or a connected CLI. In **Agent (Edit)**, choose the Prompt provider and choose a connected CLI for Code. **Settings → Models** holds global defaults. **Project Settings** can override them. The effort selector shows the levels reported by the selected CLI model.
 
@@ -127,7 +127,7 @@ Prompt Studio with an example project and the local Settings dialog.
 
 - **The app fails to start.** Check `%LOCALAPPDATA%\Gladron\logs\startup-doctor.txt` and `launcher-crash.txt` under the same `logs` directory. If you set `GLADRON_DATA_DIR`, look under that directory's `logs` folder instead.
 - **The UI is unavailable.** Run `npm.cmd run build` from `frontend` and check that `frontend/dist/index.html` exists. While Gladron is running with the default port, open `http://127.0.0.1:8420/api/health` to check the backend separately.
-- **npm reports `EBADENGINE`.** Some frontend test dependencies declare a newer Node.js minimum than the current pin. Check the exit status of installation and build. A strict engine policy requires an updated, verified technology lock before installation can succeed.
+- **npm reports `EBADENGINE`.** Check that the shell uses the Node.js version listed above before reinstalling dependencies.
 - **A provider or CLI worker is unavailable.** Check its installation, sign-in, and diagnostics in Settings. The project can be opened and inspected before a provider is configured.
 
 ### Uninstall
@@ -220,7 +220,7 @@ Sağlayıcı kimlik bilgileri Windows Kimlik Bilgileri Yöneticisi’nde tutulur
 
 - Windows 11 x64, PowerShell ve yerel web görünümü için WebView2 Runtime.
 - Kilitli kurulum için Python **3.11.9** x64 kullan. Araçların tam sürümleri [teknoloji kilidinde](tech-lock.json) kayıtlıdır.
-- npm içeren Node.js **24.14.0**. Ön yüz araçları için kilitli Node sürümünü kullan.
+- npm içeren Node.js **24.24.0**. Ön yüz araçları için kilitli Node sürümünü kullan.
 - PATH üzerinde Git for Windows **2.51.1.windows.1**. Bu sürüm teknoloji kilidinde kayıtlıdır.
 - Masaüstü başlatıcısı Windows .NET Framework x64 C# derleyicisini ve [build_exe.ps1](scripts/build_exe.ps1) betiğinin Visual Studio kurulumunda bulduğu WebView2 SDK derlemelerini kullanır. Ayrı Tauri başlatıcısı Rust, Windows MSVC derleme araçları ve WebView2 gerektirir. Kilitte Rust **1.95.0** ve Tauri **2.2.0** kayıtlıdır.
 - Kullanacağın sağlayıcı CLI araçlarını ayrıca kur ve oturum aç. Uygulamayı başlatma ve sağlayıcı kurulumu ayrı adımlardır.
@@ -280,7 +280,7 @@ Tekil işler için projenin sohbet alanını aç ve yeni bir konuşma başlat. P
 
 #### Codex CLI ile ChatGPT oturumu
 
-[Codex CLI'ı](https://developers.openai.com/codex/cli/) kur ve Gladron'u çalıştıran Windows kullanıcısıyla bir kez `codex login` komutunu çalıştır. `codex login status` ile oturumu doğrula. Ardından **Settings → Providers & Keys** altında **ChatGPT Pro · Codex CLI** seçeneğini etkinleştir ve **Test connection** düğmesine bas. Gladron, Codex'i gerektiğinde başlatır. Girişten sonra terminali kapatabilirsin.
+[Codex CLI'ı](https://developers.openai.com/codex/cli/) kur ve Gladron'u çalıştıran Windows kullanıcısıyla bir kez `codex login` komutunu çalıştır. `codex login status` ile oturumu doğrula. Gladron, yeni profillerde ChatGPT oturumunu doğrulayıp modelleri yüklediğinde Codex CLI'ı model seçimlerinde gösterir. Mevcut profilde kapalıysa **Settings → Providers & Keys** altında **ChatGPT Pro · Codex CLI** seçeneğini etkinleştir. Oturumu kontrol etmek için **Test connection** düğmesine bas. Gladron, Codex'i gerektiğinde başlatır. Girişten sonra terminali kapatabilirsin.
 
 ### Arayüz önizlemesi
 
@@ -298,7 +298,7 @@ Yeni açılmış yerel bir uygulama oturumunda Project Hub, proje oluşturma for
 
 - **Uygulama başlamıyor.** `%LOCALAPPDATA%\Gladron\logs\startup-doctor.txt` dosyasını ve aynı `logs` klasöründeki `launcher-crash.txt` dosyasını kontrol et. `GLADRON_DATA_DIR` ayarlıysa günlükler o dizinin altındaki `logs` klasöründedir.
 - **Arayüz açılmıyor.** `frontend` klasöründe `npm.cmd run build` çalıştır ve `frontend/dist/index.html` dosyasının oluştuğunu kontrol et. Gladron varsayılan portta çalışırken arka ucu ayrıca denetlemek için `http://127.0.0.1:8420/api/health` adresini aç.
-- **npm `EBADENGINE` bildiriyor.** Bazı ön yüz test bağımlılıkları kilitteki Node.js sürümünden daha yeni bir asgari sürüm istiyor. Kurulumun ve derlemenin çıkış durumunu kontrol et. Sürüm uyumluluğunu zorunlu tutan ortamlarda kurulum için teknoloji kilidinin doğrulanarak güncellenmesi gerekir.
+- **npm `EBADENGINE` bildiriyor.** Bağımlılıkları yeniden kurmadan önce terminalde yukarıda belirtilen Node.js sürümünün kullanıldığını doğrula.
 - **Sağlayıcı veya CLI çalışanı kullanılamıyor.** Ayarlar’dan aracın kurulumunu, oturumunu ve tanılama sonucunu kontrol et. Sağlayıcıyı yapılandırmadan da projeyi açıp inceleyebilirsin.
 
 ### Kaldırma

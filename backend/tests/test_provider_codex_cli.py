@@ -202,7 +202,7 @@ def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
 
     r0 = client.get("/api/system/preferences", headers=headers)
     assert r0.status_code == 200
-    assert r0.json()["enabled_providers"] == ["antigravity_cli", "gemini"]
+    assert r0.json()["enabled_providers"] == ["antigravity_cli", "gemini", "codex_cli"]
 
     r1 = client.put(
         "/api/system/preferences",
@@ -219,3 +219,6 @@ def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
     )
     assert r2.status_code == 200
     assert r2.json()["enabled_providers"] == ["antigravity_cli", "gemini"]
+    assert client.get("/api/system/preferences", headers=headers).json()[
+        "enabled_providers"
+    ] == ["antigravity_cli", "gemini"]

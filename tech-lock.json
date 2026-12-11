@@ -2353,11 +2353,37 @@
     {
       "id": "eslint",
       "kind": "npm-package",
-      "pinned": "10.12.0",
-      "pinned_released_at": "2026-10-02T20:08:19Z",
-      "latest_stable": "10.13.0",
-      "latest_released_at": "2026-10-16T14:24:10Z",
-      "status": "BEHIND_MINOR",
+      "pinned": "10.16.0",
+      "pinned_released_at": "2026-11-27T16:23:21.440Z",
+      "latest_stable": "10.16.0",
+      "latest_released_at": "2026-11-27T16:23:21.440Z",
+      "status": "CURRENT",
+      "eol_date": null,
+      "vulns": [],
+      "license": "MIT",
+      "windows": {
+        "binary_artifact": true,
+        "native_build_required": false
+      },
+      "rejected_newer": [],
+      "sources": [
+        {
+          "url": "https://registry.npmjs.org/eslint",
+          "retrieved_at": "2026-12-11T00:14:37Z",
+          "sha256": "a502a11c634c7d24ed8027837a3c3206f7c710e1967b5ca7f175f986285b1027"
+        }
+      ],
+      "decision": "Update lint tooling to resolve the development dependency audit findings.",
+      "adr": null
+    },
+    {
+      "id": "cross-spawn",
+      "kind": "npm-package",
+      "pinned": "7.1.2",
+      "pinned_released_at": "2026-11-29T03:57:00.653Z",
+      "latest_stable": "8.0.0",
+      "latest_released_at": "2026-11-29T05:12:21.045Z",
+      "status": "BEHIND_MAJOR",
       "eol_date": null,
       "vulns": [],
       "license": "MIT",
@@ -2367,23 +2393,18 @@
       },
       "rejected_newer": [
         {
-          "version": "10.13.0",
-          "reason": "released 12 days ago (< 14)"
+          "version": "8.0.0",
+          "reason": "Stay within the major version requested by ESLint."
         }
       ],
       "sources": [
         {
-          "url": "https://registry.npmjs.org/eslint",
-          "retrieved_at": "2026-10-28T19:24:17Z",
-          "sha256": "018831dec2acf61e9de8d3ace2e28ab2522d7db3eaa174e8b6ba26492e7dd91f"
-        },
-        {
-          "url": "https://api.osv.dev/v1/query",
-          "retrieved_at": "2026-10-28T19:24:18Z",
-          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          "url": "https://registry.npmjs.org/cross-spawn",
+          "retrieved_at": "2026-12-11T00:16:14Z",
+          "sha256": "05164217ea04c020dcbfbffd93723346fd4e6382a8f7ce294bc9fdbd0b6d3aba"
         }
       ],
-      "decision": "pinned by policy",
+      "decision": "Pin the patched ESLint transitive dependency under its existing major. Security maintenance exception to the 14-day release age for https://github.com/advisories/GHSA-ghv9-86vm-4v8m.",
       "adr": null
     },
     {
@@ -2558,11 +2579,11 @@
     {
       "id": "typescript-eslint",
       "kind": "npm-package",
-      "pinned": "8.72.0",
-      "pinned_released_at": "2026-10-19T17:08:09Z",
-      "latest_stable": "8.72.1",
-      "latest_released_at": "2026-10-26T17:09:43Z",
-      "status": "BEHIND_PATCH",
+      "pinned": "8.74.0",
+      "pinned_released_at": "2026-11-23T17:06:58.945Z",
+      "latest_stable": "8.75.0",
+      "latest_released_at": "2026-12-07T17:06:21.725Z",
+      "status": "BEHIND_MINOR",
       "eol_date": null,
       "vulns": [],
       "license": "MIT",
@@ -2572,135 +2593,18 @@
       },
       "rejected_newer": [
         {
-          "version": "8.72.2-alpha.11",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.10",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.9",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.8",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.7",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.6",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.5",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.4",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.3",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.2",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.1",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.2-alpha.0",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1",
-          "reason": "released 12 days ago (< 14)"
-        },
-        {
-          "version": "8.72.1-alpha.15",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.14",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.13",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.12",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.11",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.10",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.9",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.8",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.7",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.6",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.5",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.4",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.3",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.2",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.1",
-          "reason": "pre-release"
-        },
-        {
-          "version": "8.72.1-alpha.0",
-          "reason": "pre-release"
+          "version": "8.75.0",
+          "reason": "release age below the 14-day minimum"
         }
       ],
       "sources": [
         {
           "url": "https://registry.npmjs.org/typescript-eslint",
-          "retrieved_at": "2026-11-08T11:10:25Z",
-          "sha256": "979510270c2245f21bf4ca3c3cee449e51cd54f6ac4f88f03333ae50b31ce931"
-        },
-        {
-          "url": "https://api.osv.dev/v1/query",
-          "retrieved_at": "2026-11-08T11:10:25Z",
-          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          "retrieved_at": "2026-12-11T00:14:37Z",
+          "sha256": "1c65c9bf8a855a9cdad4a816f63395928d8c5633c36b6e9954bd2b289d305da1"
         }
       ],
-      "decision": "pinned by policy",
+      "decision": "Update lint tooling to resolve the development dependency audit findings.",
       "adr": null
     },
     {
@@ -3035,10 +2939,10 @@
     {
       "id": "node",
       "kind": "runtime",
-      "pinned": "24.14.0",
-      "pinned_released_at": "2026-10-28T00:00:00Z",
-      "latest_stable": "26.13.0",
-      "latest_released_at": "2026-10-28T00:00:00Z",
+      "pinned": "24.24.0",
+      "pinned_released_at": "2026-12-07T00:00:00Z",
+      "latest_stable": "26.15.0",
+      "latest_released_at": "2026-12-07T00:00:00Z",
       "status": "CURRENT",
       "eol_date": "2029-04-30",
       "vulns": [],
@@ -3047,15 +2951,20 @@
         "binary_artifact": true,
         "native_build_required": false
       },
-      "rejected_newer": [],
-      "sources": [
+      "rejected_newer": [
         {
-          "url": "https://endoflife.date/api/nodejs.json",
-          "retrieved_at": "2026-10-28T19:24:21Z",
-          "sha256": "070deebe14262f01c382ba0b161105609ec3c411d74ff0846e8ada6c5ea966c3"
+          "version": "26.15.0",
+          "reason": "Stay on the existing Node 24 LTS major line."
         }
       ],
-      "decision": "supported runtime cycle 26",
+      "sources": [
+        {
+          "url": "https://nodejs.org/dist/index.json",
+          "retrieved_at": "2026-12-11T00:14:37Z",
+          "sha256": "14a06218ecd5f75a27d942c72f45d890b6db4dc8fc28308bbb1b015ee5bbd178"
+        }
+      ],
+      "decision": "Use the Node 24 LTS security release for jsdom compatibility and security fixes. Security maintenance exception to the 14-day release age.",
       "adr": null
     },
     {

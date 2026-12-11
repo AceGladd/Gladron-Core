@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import ConfigDict, Field
 
 from app.core.auth import TokenAuth
-from app.core.config import Settings
+from app.core.config import DEFAULT_ENABLED_PROVIDERS, Settings
 from app.core.errors import ConfigError, ExecError, NotFoundError, StaleStateError
 from app.core.flight_log import FlightRecorder
 from app.core.middleware import make_auth_dependency
@@ -86,7 +86,7 @@ class UiPreferencesResponse(FrozenModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     show_extra_providers: bool = False
-    enabled_providers: list[str] = Field(default_factory=lambda: ["antigravity_cli", "gemini"])
+    enabled_providers: list[str] = Field(default_factory=lambda: list(DEFAULT_ENABLED_PROVIDERS))
     security_gates_enabled: bool = False
     advanced_workspace_enabled: bool = False
     gemini_quota_only_models: bool = True
@@ -237,7 +237,7 @@ def build_system_router(
     is_pid_alive = pid_checker or is_process_running
     fallback_prefs: dict[str, object] = {
         "show_extra_providers": False,
-        "enabled_providers": ["antigravity_cli", "gemini"],
+        "enabled_providers": list(DEFAULT_ENABLED_PROVIDERS),
         "security_gates_enabled": False,
         "advanced_workspace_enabled": False,
         "gemini_quota_only_models": True,
@@ -247,7 +247,7 @@ def build_system_router(
 
     def _normalize_enabled_providers(raw: object) -> list[str]:
         if not isinstance(raw, (list, tuple, set, frozenset)):
-            return ["antigravity_cli", "gemini"]
+            return list(DEFAULT_ENABLED_PROVIDERS)
         out: list[str] = []
         seen: set[str] = set()
         for item in raw:
@@ -265,7 +265,7 @@ def build_system_router(
         return UiPreferencesResponse(
             show_extra_providers=bool(getattr(obj, "show_extra_providers", False)),
             enabled_providers=_normalize_enabled_providers(
-                getattr(obj, "enabled_providers", ["antigravity_cli", "gemini"])
+                getattr(obj, "enabled_providers", list(DEFAULT_ENABLED_PROVIDERS))
             ),
             security_gates_enabled=bool(getattr(obj, "security_gates_enabled", False)),
             advanced_workspace_enabled=bool(getattr(obj, "advanced_workspace_enabled", False)),

@@ -114,7 +114,9 @@ from app.harness.engine import HarnessEngine
 from app.llm.contract_tests import ContractTestGenerator, load_contract_tests
 from app.llm.contracts import ArrService
 from app.llm.decomposer import Decomposer
+from app.llm.execution_mode import list_available_cli_providers
 from app.llm.factory import (
+    PROVIDER_BRANDS,
     build_providers,
     load_routes_from_db,
     load_settings_from_db,
@@ -1538,6 +1540,9 @@ def build_runtime(
             flight_recorder=flight_recorder,
             settings_store=lambda: active_settings[0],
             save_preferences=_save_ui_preferences,
+            detect_cli_providers=lambda: list_available_cli_providers(
+                llm_providers, brands=PROVIDER_BRANDS
+            ),
         ),
         build_prompt_studio_router(
             token_auth=token_auth,

@@ -90,7 +90,7 @@ RedTeamMode = Literal["off", "advisory", "block_high"]
 UiVisual = Literal["off", "auto", "on"]
 
 DEFAULT_EXECUTION_MODE: ExecutionMode = "hybrid"
-DEFAULT_ENABLED_PROVIDERS: tuple[str, ...] = ("antigravity_cli", "gemini", "codex_cli")
+DEFAULT_ENABLED_PROVIDERS: tuple[str, ...] = ("gemini",)
 
 DEFAULT_COMPLETION_SIGNALS: tuple[CompletionSignal, ...] = ("commit", "handoff", "adapter")
 DEFAULT_WORKER_PRIORITY: tuple[WorkerPriority, ...] = (
@@ -248,6 +248,9 @@ def _format_toml_value(val: object) -> str:
 def render_settings_toml(settings: Settings) -> str:
     lines: list[str] = []
     for key in sorted(type(settings).model_fields.keys()):
+        # An absent list keeps automatic CLI discovery enabled across restarts.
+        if key == "enabled_providers" and key not in settings.model_fields_set:
+            continue
         val = getattr(settings, key)
         if val is None:
             continue

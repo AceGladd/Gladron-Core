@@ -107,7 +107,7 @@ For a single task, open the project's chat workspace and start a conversation. R
 
 #### ChatGPT sign-in with Codex CLI
 
-Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex login` once as the Windows user who runs Gladron. Use `codex login status` to confirm ChatGPT sign-in. New profiles offer Codex CLI in the model pickers after Gladron confirms the ChatGPT sign-in and loads its models. In an existing profile, enable **ChatGPT Pro · Codex CLI** under **Settings → Providers & Keys** if it is off. Select **Test connection** to check the session. Gladron starts Codex when needed, so you can close the terminal after signing in.
+Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex login` once as the Windows user who runs Gladron. Use `codex login status` to confirm ChatGPT sign-in. New profiles enable detected CLI providers automatically. Codex CLI becomes selectable after Gladron verifies the ChatGPT session and loads its model catalog. In an existing profile, enable **ChatGPT Pro · Codex CLI** under **Settings → Providers & Keys** if it is off. Select **Test connection** to check the session. Gladron starts Codex when needed, so you can close the terminal after signing in.
 
 In **Ask**, select Google API or a connected CLI. In **Agent (Edit)**, choose the Prompt provider and choose a connected CLI for Code. **Settings → Models** holds global defaults. **Project Settings** can override them. The effort selector shows the levels reported by the selected CLI model.
 
@@ -280,7 +280,7 @@ Tekil işler için projenin sohbet alanını aç ve yeni bir konuşma başlat. P
 
 #### Codex CLI ile ChatGPT oturumu
 
-[Codex CLI'ı](https://developers.openai.com/codex/cli/) kur ve Gladron'u çalıştıran Windows kullanıcısıyla bir kez `codex login` komutunu çalıştır. `codex login status` ile oturumu doğrula. Gladron, yeni profillerde ChatGPT oturumunu doğrulayıp modelleri yüklediğinde Codex CLI'ı model seçimlerinde gösterir. Mevcut profilde kapalıysa **Settings → Providers & Keys** altında **ChatGPT Pro · Codex CLI** seçeneğini etkinleştir. Oturumu kontrol etmek için **Test connection** düğmesine bas. Gladron, Codex'i gerektiğinde başlatır. Girişten sonra terminali kapatabilirsin.
+[Codex CLI'ı](https://developers.openai.com/codex/cli/) kur ve Gladron'u çalıştıran Windows kullanıcısıyla bir kez `codex login` komutunu çalıştır. `codex login status` ile oturumu doğrula. Yeni profillerde algılanan CLI sağlayıcıları otomatik etkinleşir. Gladron, ChatGPT oturumunu doğrulayıp model listesini yüklediğinde Codex CLI model seçimlerinde görünür. Mevcut profilde kapalıysa **Settings → Providers & Keys** altında **ChatGPT Pro · Codex CLI** seçeneğini etkinleştir. Oturumu kontrol etmek için **Test connection** düğmesine bas. Gladron, Codex'i gerektiğinde başlatır. Girişten sonra terminali kapatabilirsin.
 
 ### Arayüz önizlemesi
 

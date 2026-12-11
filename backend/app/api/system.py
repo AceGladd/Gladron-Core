@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
@@ -226,6 +227,7 @@ def build_system_router(
     pid_checker: Callable[[int], bool] | None = None,
     settings_store: Callable[[], Settings] | None = None,
     save_preferences: Callable[[dict[str, object]], Settings] | None = None,
+    detect_cli_providers: Callable[[], list[str]] | None = None,
 ) -> APIRouter:
     """Build authenticated `/api/system` router for self-update, preferences, and host lifecycle."""
     router = APIRouter(
@@ -261,12 +263,13 @@ def build_system_router(
                 out.append(val)
         return out
 
-    def _from_settings(obj: Settings) -> UiPreferencesResponse:
+    async def _from_settings(obj: Settings) -> UiPreferencesResponse:
+        enabled = list(obj.enabled_providers)
+        if "enabled_providers" not in obj.model_fields_set and detect_cli_providers is not None:
+            enabled.extend(await asyncio.to_thread(detect_cli_providers))
         return UiPreferencesResponse(
             show_extra_providers=bool(getattr(obj, "show_extra_providers", False)),
-            enabled_providers=_normalize_enabled_providers(
-                getattr(obj, "enabled_providers", list(DEFAULT_ENABLED_PROVIDERS))
-            ),
+            enabled_providers=_normalize_enabled_providers(enabled),
             security_gates_enabled=bool(getattr(obj, "security_gates_enabled", False)),
             advanced_workspace_enabled=bool(getattr(obj, "advanced_workspace_enabled", False)),
             gemini_quota_only_models=bool(getattr(obj, "gemini_quota_only_models", True)),
@@ -274,9 +277,9 @@ def build_system_router(
             gemini_embeddings_enabled=bool(getattr(obj, "gemini_embeddings_enabled", False)),
         )
 
-    def _read_preferences() -> UiPreferencesResponse:
+    async def _read_preferences() -> UiPreferencesResponse:
         if settings_store is not None:
-            return _from_settings(settings_store())
+            return await _from_settings(settings_store())
         return UiPreferencesResponse(
             show_extra_providers=bool(fallback_prefs["show_extra_providers"]),
             enabled_providers=_normalize_enabled_providers(fallback_prefs["enabled_providers"]),
@@ -290,7 +293,7 @@ def build_system_router(
     @router.get("/api/system/preferences", response_model=UiPreferencesResponse)
     async def get_ui_preferences() -> UiPreferencesResponse:
         """Return persisted streamlined UI, provider visibility, and optional security preferences."""
-        return _read_preferences()
+        return await _read_preferences()
 
     @router.put("/api/system/preferences", response_model=UiPreferencesResponse)
     async def put_ui_preferences(body: PutUiPreferencesRequest) -> UiPreferencesResponse:
@@ -312,9 +315,9 @@ def build_system_router(
 
         if updates:
             if save_preferences is not None:
-                return _from_settings(save_preferences(updates))
+                return await _from_settings(save_preferences(updates))
             fallback_prefs.update(updates)
-        return _read_preferences()
+        return await _read_preferences()
 
     @router.post(
         "/api/system/self-update",

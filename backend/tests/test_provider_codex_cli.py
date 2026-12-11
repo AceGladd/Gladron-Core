@@ -181,6 +181,7 @@ def test_codex_registered_in_brands_and_cli_catalog(tmp_path: Path) -> None:
 
 def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
     state = [Settings()]
+    detected: list[str] = []
     assert tuple(state[0].enabled_providers) == DEFAULT_ENABLED_PROVIDERS
 
     def _save(updates: dict[str, object]) -> Settings:
@@ -195,6 +196,7 @@ def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
             repo_root=tmp_path,
             settings_store=lambda: state[0],
             save_preferences=_save,
+            detect_cli_providers=lambda: detected.copy(),
         )
     )
     client = TestClient(app, base_url=f"http://127.0.0.1:{state[0].api_port}")
@@ -202,23 +204,39 @@ def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
 
     r0 = client.get("/api/system/preferences", headers=headers)
     assert r0.status_code == 200
-    assert r0.json()["enabled_providers"] == ["antigravity_cli", "gemini", "codex_cli"]
+    assert r0.json()["enabled_providers"] == ["gemini"]
+
+    detected.append("codex_cli")
+    assert client.get("/api/system/preferences", headers=headers).json()[
+        "enabled_providers"
+    ] == ["gemini", "codex_cli"]
+
+    detected.append("antigravity_cli")
+    assert client.get("/api/system/preferences", headers=headers).json()[
+        "enabled_providers"
+    ] == ["gemini", "codex_cli", "antigravity_cli"]
+
+    unrelated_update = client.put(
+        "/api/system/preferences", headers=headers, json={"show_extra_providers": True}
+    )
+    assert unrelated_update.status_code == 200
+    assert "enabled_providers" not in state[0].model_fields_set
 
     r1 = client.put(
         "/api/system/preferences",
         headers=headers,
-        json={"enabled_providers": ["antigravity_cli", "gemini", "codex_cli"]},
+        json={"enabled_providers": ["gemini", "antigravity_cli"]},
     )
     assert r1.status_code == 200
-    assert r1.json()["enabled_providers"] == ["antigravity_cli", "gemini", "codex_cli"]
-
-    r2 = client.put(
-        "/api/system/preferences",
-        headers=headers,
-        json={"enabled_providers": ["antigravity_cli", "gemini"]},
-    )
-    assert r2.status_code == 200
-    assert r2.json()["enabled_providers"] == ["antigravity_cli", "gemini"]
+    assert r1.json()["enabled_providers"] == ["gemini", "antigravity_cli"]
     assert client.get("/api/system/preferences", headers=headers).json()[
         "enabled_providers"
-    ] == ["antigravity_cli", "gemini"]
+    ] == ["gemini", "antigravity_cli"]
+
+    r2 = client.put(
+        "/api/system/preferences", headers=headers, json={"enabled_providers": []}
+    )
+    assert r2.status_code == 200
+    assert client.get("/api/system/preferences", headers=headers).json()[
+        "enabled_providers"
+    ] == []

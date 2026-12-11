@@ -57,8 +57,11 @@ function Picker({ cliOnly = false, change }: {
 afterEach(cleanup);
 
 describe("ModelPicker", () => {
-  it("offers Codex on a new profile only when it has a session and models, and honors opt-out", () => {
-    const defaults = filterVisibleBrands(brands, false, DEFAULT_ENABLED_PROVIDERS);
+  it("offers detected Codex only when it has a session and models, and honors opt-out", () => {
+    const initial = filterVisibleBrands(brands, false, DEFAULT_ENABLED_PROVIDERS);
+    expect(selectableProviders(initial, models, true)).toEqual([]);
+
+    const defaults = filterVisibleBrands(brands, false, [...DEFAULT_ENABLED_PROVIDERS, "codex_cli"]);
     expect(selectableProviders(defaults, models, true).map(({ id }) => id)).toContain("codex_cli");
 
     const signedOut = defaults.map((entry) => entry.id === "codex_cli" ? { ...entry, key_set: false } : entry);

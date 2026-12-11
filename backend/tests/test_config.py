@@ -197,6 +197,7 @@ def test_render_settings_toml_and_roundtrip() -> None:
 
     assert render_settings_toml(default_settings) == rendered
     assert "daily_budget_usd" not in rendered
+    assert "enabled_providers" not in rendered
     assert 'auto_pilot = false\n' in rendered
     assert 'autonomy_mode = "collaborative_partner"\n' in rendered
 
@@ -210,6 +211,13 @@ def test_render_settings_toml_and_roundtrip() -> None:
     assert "auto_slice = true\n" in custom_rendered
     custom_parsed = tomllib.loads(custom_rendered)
     assert Settings.model_validate(custom_parsed) == custom_settings
+
+    disabled_providers = Settings(enabled_providers=[])
+    disabled_parsed = tomllib.loads(render_settings_toml(disabled_providers))
+    assert disabled_parsed["enabled_providers"] == []
+    restored = Settings.model_validate(disabled_parsed)
+    assert "enabled_providers" in restored.model_fields_set
+    assert restored.enabled_providers == []
 
 
 def test_write_default_settings_atomically_without_overwrite(tmp_path: Path) -> None:

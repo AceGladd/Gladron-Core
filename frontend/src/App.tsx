@@ -1,7 +1,7 @@
 /**
  * Main Antigravity 2.0 application shell:
  * - Minimal TopBar & Project Tree Sidebar (no bottom StatusBar or left ActivityBar)
- * - Skippable 850ms custom-logo startup splash overlay (disabled in test mode)
+ * - Skippable custom-logo startup splash overlay (disabled in test mode)
  * - Center Project Header Bar with project title, 5-stage traffic-light progress bar,
  *   and right-hand side-by-side split panel triggers
  * - Live interactive ChatPane + docked side-by-side split inspector pane
@@ -39,6 +39,7 @@ import { ChatPane, PlanReviewPanel, type PlanDrawerTab } from "./components/chat
 import { ChatWorkspace } from "./components/chat/ChatWorkspace";
 import { DeepScanPanel } from "./components/doctor/DeepScanPanel";
 import { ProjectHub } from "./components/project/ProjectHub";
+import { PromptStudioWorkspace } from "./components/prompt_studio/PromptStudioWorkspace";
 import {
   MiniWidget,
   Onboarding,
@@ -56,7 +57,7 @@ import {
 } from "./components/shell/shell";
 import { TelemetryDock } from "./components/telemetry/telemetry";
 import { isHaltedState, OverrideBanner, TriageConsole } from "./components/triage/TriageConsole";
-import { GladronLogo } from "./components/ui/BrandIcon";
+import { StartupSplash } from "./components/ui/StartupSplash";
 import { Button, Card, ErrorBoundary } from "./components/ui/primitives";
 import { CommandPalette, Modal, type CommandItem } from "./components/ui/primitives2";
 import { useChatsStore } from "./store/chats";
@@ -400,8 +401,6 @@ function SelfUpdateWorkspace({
   onOpenPlanDrawer,
   onBackToChat,
 }: SelfUpdateWorkspaceProps): ReactElement {
-  const [deepScanBusy, setDeepScanBusy] = useState(false);
-  const [fixAllBusy, setFixAllBusy] = useState(false);
   const [clearingChat, setClearingChat] = useState(false);
   const [scanStatus, setScanStatus] = useState<string | null>(null);
   const unresolvedEvents = errorEvents.filter((ev) => !ev.resolved);
@@ -410,68 +409,6 @@ function SelfUpdateWorkspace({
   );
   const activeSelfChatId =
     selfChatBucket?.activeId ?? selfChatBucket?.sessions[0]?.id ?? null;
-
-  const buildDeduplicatedErrorSummary = (
-    currentUnresolved: readonly ErrorEventRecordDTO[],
-  ): { summaryLines: string[]; headerNote: string } => {
-    interface ErrorGroup {
-      key: string;
-      sample: ErrorEventRecordDTO;
-      count: number;
-      latestIndex: number;
-    }
-    const groupMap = new Map<string, ErrorGroup>();
-    currentUnresolved.forEach((ev, idx) => {
-      const key = `${ev.level}|${ev.source}|${ev.category}|${ev.component}|${ev.message}`;
-      const existing = groupMap.get(key);
-      if (existing) {
-        existing.count += 1;
-        existing.sample = ev;
-        existing.latestIndex = idx;
-      } else {
-        groupMap.set(key, { key, sample: ev, count: 1, latestIndex: idx });
-      }
-    });
-
-    const allGroups = Array.from(groupMap.values()).sort((a, b) => {
-      const tsCmp = b.sample.ts.localeCompare(a.sample.ts);
-      return tsCmp !== 0 ? tsCmp : b.latestIndex - a.latestIndex;
-    });
-    const MAX_DEEP_SCAN_GROUPS = 25;
-    const shownGroups = allGroups.slice(0, MAX_DEEP_SCAN_GROUPS);
-    const shownCount = shownGroups.reduce((acc, g) => acc + g.count, 0);
-    const summaryLines = shownGroups.map((g) => {
-      const ev = g.sample;
-      const countSuffix = g.count > 1 ? ` (x${g.count})` : "";
-      return `- [${ev.level}] (${ev.source}/${ev.category}) ${ev.component}${countSuffix}: ${ev.message}`;
-    });
-    const headerNote =
-      shownGroups.length < allGroups.length
-        ? ` (showing ${shownCount} of ${currentUnresolved.length} unresolved errors across ${shownGroups.length} of ${allGroups.length} unique signatures, newest first)`
-        : allGroups.length < currentUnresolved.length
-          ? ` (${allGroups.length} unique signature(s), newest first)`
-          : "";
-    return { summaryLines, headerNote };
-  };
-
-  const ensureSelfUpdateChatId = async (
-    projectId: string,
-    defaultTitle: string,
-  ): Promise<string> => {
-    const chatsStore = useChatsStore.getState();
-    await chatsStore.load(projectId).catch(() => undefined);
-    const bucket = useChatsStore.getState().byProject[projectId];
-    let targetChatId = bucket?.activeId ?? bucket?.sessions[0]?.id ?? null;
-    if (!targetChatId) {
-      const created = await chatsStore.create(projectId, {
-        title: defaultTitle,
-      });
-      targetChatId = created.id;
-    } else {
-      await chatsStore.select(projectId, targetChatId).catch(() => undefined);
-    }
-    return targetChatId;
-  };
 
   const handleClearSelfChat = async (): Promise<void> => {
     if (!selfUpdateProject || !activeSelfChatId || clearingChat) {
@@ -489,77 +426,6 @@ function SelfUpdateWorkspace({
     }
   };
 
-  const [deepScanTrigger, setDeepScanTrigger] = useState(0);
-
-  const handleDeepScan = async (): Promise<void> => {
-    setDeepScanBusy(true);
-    setScanStatus(null);
-    try {
-      await onRefreshErrors();
-      setDeepScanTrigger((prev) => prev + 1);
-      setScanStatus(
-        "Started Exhaustive 5-Tier Deep Scan (0 Tokens). Inspect results below or copy the Fix Prompt.",
-      );
-    } catch (err: unknown) {
-      setScanStatus(err instanceof Error ? err.message : "Failed to start deep system scan");
-    } finally {
-      setDeepScanBusy(false);
-    }
-  };
-
-  const handleSendDeepScanPromptToChat = async (fixPromptMarkdown: string): Promise<void> => {
-    if (!selfUpdateProject) {
-      setScanStatus(
-        "Register or attach gladron_core to dispatch broken Deep Scan items to Repair Chat.",
-      );
-      return;
-    }
-    const targetChatId = await ensureSelfUpdateChatId(
-      selfUpdateProject.id,
-      "Self-Heal Deep Scan Fix",
-    );
-    await useChatsStore.getState().send(selfUpdateProject.id, targetChatId, fixPromptMarkdown, "agent");
-    setScanStatus("Dispatched Deep Scan broken items prompt to Self-Heal Repair Chat.");
-  };
-
-  const handleFixAllErrors = async (): Promise<void> => {
-    setFixAllBusy(true);
-    setScanStatus(null);
-    try {
-      const refreshed = await onRefreshErrors();
-      const latestEvents = Array.isArray(refreshed) ? refreshed : errorEvents;
-      const currentUnresolved = latestEvents.filter((ev) => !ev.resolved);
-      if (currentUnresolved.length === 0) {
-        setScanStatus("No unresolved errors remain in the ledger.");
-        return;
-      }
-      if (!selfUpdateProject) {
-        setScanStatus(
-          "Register or attach gladron_core to dispatch Fix All Errors to the self-healing agent.",
-        );
-        return;
-      }
-
-      const targetChatId = await ensureSelfUpdateChatId(
-        selfUpdateProject.id,
-        "Self-Heal Auto Fix",
-      );
-      const { summaryLines, headerNote } = buildDeduplicatedErrorSummary(currentUnresolved);
-      const prompt = [
-        "Fix All Errors for Gladron Core (`gladron_core`).",
-        `Implement code fixes for every listed error below (${currentUnresolved.length} unresolved runtime error(s)${headerNote}), run affected verification tests, and clear resolved ledger entries:\n${summaryLines.join("\n")}`,
-      ].join("\n\n");
-
-      await useChatsStore.getState().send(selfUpdateProject.id, targetChatId, prompt, "agent");
-      await onClearAllErrors();
-      setScanStatus("Fix All Errors dispatched to Self-Heal Agent and error ledger cleared.");
-    } catch (err: unknown) {
-      setScanStatus(err instanceof Error ? err.message : "Failed to dispatch Fix All Errors");
-    } finally {
-      setFixAllBusy(false);
-    }
-  };
-
   return (
     <div
       data-testid="self-update-workspace"
@@ -568,11 +434,10 @@ function SelfUpdateWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
         <div>
           <h2 className="text-sm font-semibold text-foreground">
-            Gladron Core Update &amp; Bug Fix
+            Gladron Core Diagnostics &amp; Error Ledger
           </h2>
           <p className="text-[0.6875rem] text-muted">
-            Persistent error ledger (`logs/error_events.jsonl` &amp; `native-desktop.log`),
-            automated diagnostics, and self-healing chat bound to `gladron_core`.
+            Persistent error ledger (`logs/error_events.jsonl` &amp; `logs/deep_scan_issues.log`) — detect &amp; log only.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -591,26 +456,6 @@ function SelfUpdateWorkspace({
             disabled={errorEvents.length === 0}
           >
             Clear All
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            data-testid="self-update-deep-scan-btn"
-            loading={deepScanBusy}
-            disabled={deepScanBusy || fixAllBusy}
-            onClick={() => void handleDeepScan()}
-          >
-            Analyze &amp; Deep System Scan
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            data-testid="self-update-fix-all-btn"
-            loading={fixAllBusy}
-            disabled={unresolvedEvents.length === 0 || deepScanBusy || fixAllBusy}
-            onClick={() => void handleFixAllErrors()}
-          >
-            Fix All Errors
           </Button>
           <Button
             variant="secondary"
@@ -644,8 +489,6 @@ function SelfUpdateWorkspace({
 
       <DeepScanPanel
         projectId={selfUpdateProject?.id ?? null}
-        autoStartTrigger={deepScanTrigger}
-        onSendFixPromptToChat={handleSendDeepScanPromptToChat}
         compact
       />
 
@@ -767,9 +610,17 @@ export function App(): ReactElement {
     activeProjectId ? s.byProject[activeProjectId] : undefined,
   );
 
+  const advancedWorkspaceEnabled = useSettingsStore((s) => s.advancedWorkspaceEnabled);
+
   const [splashVisible, setSplashVisible] = useState<boolean>(!isTestMode && !isMini);
+  const dismissSplash = useCallback(() => setSplashVisible(false), []);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("chat");
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(null);
+  const [drawerProjectId, setDrawerProjectId] = useState(activeProjectId);
+  if (drawerProjectId !== activeProjectId) {
+    setDrawerProjectId(activeProjectId);
+    setActiveDrawer(null);
+  }
   const [deepScanHealth, setDeepScanHealth] = useState<"unknown" | "pass" | "warn" | "fail">("unknown");
   const [planDrawerTab, setPlanDrawerTab] = useState<PlanDrawerTab>("plan");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -805,17 +656,6 @@ export function App(): ReactElement {
   const activeRun = activeProjectId ? byProject[activeProjectId] : undefined;
   const runState = activeRun?.runState ?? "IDLE";
   const modules = activeRun?.modules ?? [];
-
-  // Startup splash overlay (~850ms, skippable)
-  useEffect(() => {
-    if (!splashVisible) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setSplashVisible(false);
-    }, 850);
-    return () => window.clearTimeout(timer);
-  }, [splashVisible]);
 
   // Sync active color theme onto document root
   useEffect(() => {
@@ -966,10 +806,16 @@ export function App(): ReactElement {
     if (!isMini && status === "ready") {
       void connectStream();
       const settingsStore = useSettingsStore.getState();
+      if (typeof settingsStore.loadPreferences === "function") {
+        void settingsStore.loadPreferences().catch(() => undefined);
+      }
       if (typeof settingsStore.loadCatalog === "function") {
         void settingsStore.loadCatalog().catch(() => undefined);
       }
-      if (typeof settingsStore.loadWorkersProbe === "function") {
+      if (
+        settingsStore.advancedWorkspaceEnabled &&
+        typeof settingsStore.loadWorkersProbe === "function"
+      ) {
         void settingsStore.loadWorkersProbe().catch(() => undefined);
       }
       void Promise.all([
@@ -983,7 +829,11 @@ export function App(): ReactElement {
         if (first && !useProjectsStore.getState().activeProjectId) {
           void useProjectsStore.getState().select(first.id);
         }
-        if (visible.length === 0 && !keys.some((k) => k.hasValue)) {
+        if (
+          useSettingsStore.getState().advancedWorkspaceEnabled &&
+          visible.length === 0 &&
+          !keys.some((k) => k.hasValue)
+        ) {
           setIsOnboardingActive(true);
         } else {
           setIsOnboardingActive(false);
@@ -992,7 +842,6 @@ export function App(): ReactElement {
     }
   }, [status, connectStream, isMini]);
 
-  // 2b. Poll & reactively refresh persistent error telemetry ledger
   useEffect(() => {
     if (isMini || status !== "ready") {
       return;
@@ -1201,22 +1050,15 @@ export function App(): ReactElement {
   }
 
   // Full-Screen Authentication and Network States
+  const splash = (status === "booting" || splashVisible) && (
+    <StartupSplash ready={status === "ready"} onDismiss={dismissSplash} />
+  );
   if (status === "booting") {
     return (
-      <main className="flex h-screen w-screen items-center justify-center bg-background p-0">
+      <>
         <h1 className="sr-only">Gladron Core</h1>
-        <div
-          role="status"
-          aria-label="Loading session"
-          className="flex flex-col items-center justify-center gap-4 text-center"
-        >
-          <GladronLogo size={104} className="block gladron-splash-logo" />
-          <span className="block pl-[0.08em] text-center text-lg font-semibold leading-none tracking-[0.08em] text-[#ef4444]">
-            Gladron Core
-          </span>
-          <span className="sr-only">Connecting to Gladron Core...</span>
-        </div>
-      </main>
+        {splash}
+      </>
     );
   }
 
@@ -1568,22 +1410,7 @@ export function App(): ReactElement {
     <>
       <h1 className="sr-only">Gladron Core</h1>
 
-      {splashVisible && (
-        <button
-          type="button"
-          data-testid="startup-splash-overlay"
-          aria-label="Skip Gladron Core startup splash"
-          onClick={() => setSplashVisible(false)}
-          className="gladron-splash-overlay fixed inset-0 z-50 m-0 flex h-full w-full cursor-pointer items-center justify-center border-0 bg-background p-0 text-center"
-        >
-          <div className="flex flex-col items-center justify-center gap-4 text-center">
-            <GladronLogo size={104} className="block gladron-splash-logo" />
-            <span className="block pl-[0.08em] text-center text-lg font-semibold leading-none tracking-[0.08em] text-[#ef4444]">
-              Gladron Core
-            </span>
-          </div>
-        </button>
-      )}
+      {splash}
 
       <Layout
         sidebar={
@@ -1613,6 +1440,7 @@ export function App(): ReactElement {
         panelOpen={bottomTrafficOpen}
         onTogglePanel={() => setBottomTrafficOpen((prev) => !prev)}
         bottomBar={
+          advancedWorkspaceEnabled ? (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[0.6875rem]">
             <div className="flex items-center gap-2 text-muted">
               <span>
@@ -1662,6 +1490,7 @@ export function App(): ReactElement {
               </button>
             </div>
           </div>
+          ) : undefined
         }
         sidebarCollapsed={sidebarCollapsed}
       >
@@ -1794,7 +1623,7 @@ export function App(): ReactElement {
               {/* Project Header Bar: Breadcrumb + 5-Stage Progress Bar + Drawer Triggers */}
               <header
                 data-testid="project-header-bar"
-                className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/60 px-4 py-2"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2"
               >
                 {/* Left: Project title (no / <chat> breadcrumb) */}
                 <div
@@ -1806,7 +1635,8 @@ export function App(): ReactElement {
                   </span>
                 </div>
 
-                {/* Center: Compact 5-Stage Traffic-Light Progress Bar */}
+                {/* Center: Compact 5-Stage Traffic-Light Progress Bar (Pro mode only) */}
+                {advancedWorkspaceEnabled && (
                 <div
                   data-testid="stage-progress-bar"
                   aria-label="Workflow progress"
@@ -1848,8 +1678,9 @@ export function App(): ReactElement {
                     {progress.percent}%
                   </span>
                 </div>
+                )}
 
-                {/* Right: Plan & Review + Re-Analyze + Slide-Over Drawer Triggers */}
+                {/* Right: Expert Project Inspection & Analysis Toolbar */}
                 <nav
                   aria-label="Project inspection drawers"
                   data-testid="header-drawer-triggers"
@@ -1860,7 +1691,7 @@ export function App(): ReactElement {
                     data-testid="header-deep-scan-btn"
                     aria-pressed={activeDrawer === "deep-scan"}
                     onClick={() => handleToggleDrawer("deep-scan")}
-                    title="Open Exhaustive 5-Tier Full-System Deep Scan"
+                    title="Full-System Deep Scan (Detect & Log)"
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[0.6875rem] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       activeDrawer === "deep-scan"
                         ? "border-primary/50 bg-primary/15 text-foreground"
@@ -1881,6 +1712,24 @@ export function App(): ReactElement {
                     />
                     <span>Deep Scan</span>
                   </button>
+
+                  {activeProjectId && (
+                    <button
+                      type="button"
+                      data-testid="header-delete-chat-btn"
+                      onClick={() => {
+                        const bucket = useChatsStore.getState().byProject[activeProjectId];
+                        const cid = bucket?.activeId ?? bucket?.sessions[0]?.id ?? null;
+                        if (cid) {
+                          void useChatsStore.getState().remove(activeProjectId, cid).catch(() => undefined);
+                        }
+                      }}
+                      title="Delete active chat"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1 text-[0.6875rem] font-medium text-muted transition-colors hover:border-rose-500/50 hover:bg-rose-500/15 hover:text-rose-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span>Delete Chat</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1957,48 +1806,58 @@ export function App(): ReactElement {
                 </nav>
               </header>
 
-              {/* Side-by-side Split Body: Live Chat on Left + Docked Inspector Panel on Right */}
+              {/* Side-by-side Split Body: Prompt Studio or Live Chat on Left + Docked Inspector Panel on Right */}
               <div
                 data-testid="workspace-split-container"
                 className="flex min-h-0 flex-1 overflow-hidden"
               >
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-visible">
-                  <h2 className="sr-only">Chat Screen</h2>
-                  <ChatPane
-                    projectId={activeProjectId}
-                    dockedPlanDrawer
-                    onNavigateTab={(tab) => {
-                      if (
-                        tab === "pipeline" ||
-                        tab === "brain" ||
-                        tab === "codemap" ||
-                        tab === "radar" ||
-                        tab === "logs"
-                      ) {
-                        openProjectDrawer(tab);
-                      }
-                    }}
-                    onOpenSettings={openSettings}
-                    planDrawerOpen={activeDrawer === "plan"}
-                    planDrawerTab={planDrawerTab}
-                    onOpenPlanDrawer={(tab) => {
-                      setPlanDrawerTab(tab ?? "plan");
-                      openProjectDrawer("plan");
-                    }}
-                    onClosePlanDrawer={() => setActiveDrawer(null)}
-                    onToggleAutopilot={(enabled) => {
-                      if (!activeProjectId) {
-                        return;
-                      }
-                      return controlApi
-                        .send(activeProjectId, "toggle_auto_pilot", {
-                          enabled,
-                          confirm: true,
-                        })
-                        .then(() => undefined);
-                    }}
-                    className="h-full"
-                  />
+                  {workspaceView === "prompt_studio" ? (
+                    <PromptStudioWorkspace
+                      key={activeProjectId}
+                      projectId={activeProjectId}
+                      onOpenSettings={(tab) => openSettings(tab ?? "general")}
+                    />
+                  ) : (
+                    <>
+                      <h2 className="sr-only">Chat Screen</h2>
+                      <ChatPane
+                        projectId={activeProjectId}
+                        dockedPlanDrawer
+                        onNavigateTab={(tab) => {
+                          if (
+                            tab === "pipeline" ||
+                            tab === "brain" ||
+                            tab === "codemap" ||
+                            tab === "radar" ||
+                            tab === "logs"
+                          ) {
+                            openProjectDrawer(tab);
+                          }
+                        }}
+                        onOpenSettings={openSettings}
+                        planDrawerOpen={activeDrawer === "plan"}
+                        planDrawerTab={planDrawerTab}
+                        onOpenPlanDrawer={(tab) => {
+                          setPlanDrawerTab(tab ?? "plan");
+                          openProjectDrawer("plan");
+                        }}
+                        onClosePlanDrawer={() => setActiveDrawer(null)}
+                        onToggleAutopilot={(enabled) => {
+                          if (!activeProjectId) {
+                            return;
+                          }
+                          return controlApi
+                            .send(activeProjectId, "toggle_auto_pilot", {
+                              enabled,
+                              confirm: true,
+                            })
+                            .then(() => undefined);
+                        }}
+                        className="h-full"
+                      />
+                    </>
+                  )}
                 </div>
 
                 {activeDrawer !== null && (

@@ -51,7 +51,7 @@ def check_tools_semgrep(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
             title="Semgrep SAST tool",
             group="tools",
             status=status,
-            cause="semgrep missing; semgrep gate will be SKIPPED_DEGRADED",
+            cause="semgrep missing (optional external tool); semgrep gate will be SKIPPED_DEGRADED",
         )
 
     lock = deps.tech_lock_loader()
@@ -93,7 +93,7 @@ def check_tools_gitleaks(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
             title="Gitleaks secrets scanner",
             group="tools",
             status=status,
-            cause="gitleaks missing; gitleaks gate will be SKIPPED_DEGRADED",
+            cause="gitleaks missing (optional external tool); gitleaks gate will be SKIPPED_DEGRADED",
         )
 
     lock = deps.tech_lock_loader()
@@ -135,7 +135,7 @@ def check_tools_sca(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
                 title="SCA vulnerability scanner",
                 group="tools",
                 status=status,
-                cause="SCA tools missing; sca gate will be SKIPPED_DEGRADED",
+                cause="SCA tools missing (optional external tool); sca gate will be SKIPPED_DEGRADED",
             )
 
     if deps.npm_dir is not None:
@@ -182,7 +182,7 @@ def check_tools_sbom(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
                 title="SBOM generation tool",
                 group="tools",
                 status=CheckStatus.WARN,
-                cause="cyclonedx tool missing; sbom gate will be SKIPPED_DEGRADED",
+                cause="cyclonedx tool missing (optional external tool); sbom gate will be SKIPPED_DEGRADED",
             )
 
     return CheckResult(

@@ -35,6 +35,7 @@ def test_build_agy_command_enforces_add_dir_model_effort_stream_json_and_no_unsa
     settings = tmp_path / "settings.json"
     settings.write_text("{}\n", encoding="utf-8")
 
+    # 1. Model with embedded effort suffix (-medium/-high/-low) omits --effort to avoid agy conflict
     cmd = build_agy_command(
         binary="agy.EXE",
         model="gemini-4-argon-medium",
@@ -48,16 +49,28 @@ def test_build_agy_command_enforces_add_dir_model_effort_stream_json_and_no_unsa
     assert cmd[cmd.index("--add-dir") + 1] == str(repo)
     assert "--model" in cmd
     assert cmd[cmd.index("--model") + 1] == "gemini-4-argon-medium"
-    assert "--effort" in cmd
-    assert cmd[cmd.index("--effort") + 1] == "high"
+    assert "--effort" not in cmd
     assert "--output-format" in cmd
     assert cmd[cmd.index("--output-format") + 1] == "stream-json"
     assert "--mode" in cmd
-    assert cmd[cmd.index("--mode") + 1] == "auto"
+    assert cmd[cmd.index("--mode") + 1] == "accept-edits"
     assert "--settings" in cmd
     assert "--dangerously-skip-permissions" not in cmd
 
-    # Explicit opt-in only
+    # 2. Model without embedded effort suffix passes --effort derived from tier
+    cmd_no_suffix = build_agy_command(
+        binary="agy.EXE",
+        model="gemini-pro-orchestrator-neon",
+        mode="accept-edits",
+        repo_root=repo,
+        tier="tier1_architect",
+        settings_path=settings,
+        prompt_arg="Implement feature",
+    )
+    assert "--effort" in cmd_no_suffix
+    assert cmd_no_suffix[cmd_no_suffix.index("--effort") + 1] == "high"
+
+    # Explicit opt-in only (and legacy mode="auto" normalizes to "accept-edits")
     unsafe_cmd = build_agy_command(
         binary="agy.EXE",
         model="gemini-4-argon-medium",
@@ -65,6 +78,7 @@ def test_build_agy_command_enforces_add_dir_model_effort_stream_json_and_no_unsa
         repo_root=repo,
         unsafe_skip_permissions=True,
     )
+    assert unsafe_cmd[unsafe_cmd.index("--mode") + 1] == "accept-edits"
     assert "--dangerously-skip-permissions" in unsafe_cmd
 
 
@@ -177,6 +191,72 @@ async def test_antigravity_cli_denied_actions_raises_worker_write_denied_on_exit
         await provider.complete(req)
     assert len(exc_info.value.denied_actions) == 1
     assert exc_info.value.denied_actions[0]["tool"] == "write_file"
+
+
+@pytest.mark.asyncio
+async def test_antigravity_cli_unwraps_stream_json_result_envelope_and_allows_command_tool(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    seen_settings: list[dict[str, object]] = []
+
+    def _fake_runner(argv: list[str], *, cwd: Path, timeout_s: float) -> ExecResult:
+        _ = (cwd, timeout_s)
+        if "--settings" in argv:
+            sp = Path(argv[argv.index("--settings") + 1])
+            seen_settings.append(json.loads(sp.read_text(encoding="utf-8")))
+        ndjson = "\n".join(
+            [
+                json.dumps(
+                    {
+                        "event": "init",
+                        "conversation_id": "conv-env-1",
+                        "init": {"model": "gemini-4-neon-medium"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "conversation_id": "conv-env-1",
+                            "status": "SUCCESS",
+                            "response": "Fixed all issues.",
+                            "usage": {
+                                "input_tokens": 1200,
+                                "output_tokens": 80,
+                                "cache_read_tokens": 900,
+                            },
+                        },
+                    }
+                ),
+            ]
+        )
+        return ExecResult(
+            args=tuple(argv),
+            returncode=0,
+            stdout=ndjson,
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            duration_s=0.01,
+        )
+
+    provider = AntigravityCliProvider(binary_path="agy.EXE", runner=_fake_runner)
+    resp = await provider.complete(
+        CompletionRequest(
+            model="gemini-4-neon-medium",
+            messages=[LLMMessage(role="user", content="Run tests")],
+            cwd=repo,
+            execution_mode="accept-edits",
+        )
+    )
+    assert resp.text == "Fixed all issues."
+    assert resp.raw_id == "conv-env-1"
+    assert resp.usage.tokens_in == 1200
+    assert resp.usage.tokens_out == 80
+    assert resp.usage.tokens_cache_read == 900
+    assert seen_settings and seen_settings[0]["permissions"] == {"allow": ["command(*)"]}
 
 
 def test_probe_agy_quota_limit_semantics() -> None:

@@ -199,6 +199,7 @@ class CodeMapService:
                 "nodes": 0,
                 "edges": 0,
                 "degraded": False,
+                "has_report": False,
             }
 
         stats = state.stats_json if isinstance(state.stats_json, dict) else {}
@@ -207,6 +208,13 @@ class CodeMapService:
         node_count = int(raw_nodes) if isinstance(raw_nodes, (int, str)) else 0
         edge_count = int(raw_edges) if isinstance(raw_edges, (int, str)) else 0
         degraded = bool(stats.get("degraded", state.status == "DEGRADED"))
+        has_report = False
+        dirs = getattr(self._map_manager, "dirs", getattr(self._map_manager, "_dirs", None))
+        if isinstance(dirs, DataDirs):
+            trusted_dir = trusted_map_dir(dirs, project_id, state.commit_sha)
+            has_report = (trusted_dir / "GRAPH_REPORT.md").is_file() or (
+                trusted_dir / "graph.json"
+            ).is_file()
 
         return {
             "provider": state.provider,
@@ -219,4 +227,5 @@ class CodeMapService:
             "nodes": node_count,
             "edges": edge_count,
             "degraded": degraded,
+            "has_report": has_report,
         }

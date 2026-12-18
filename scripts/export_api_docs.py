@@ -26,6 +26,7 @@ if str(_BACKEND) not in sys.path:
 from fastapi import FastAPI  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
+from app.api.builder import build_builder_router
 from app.api.chats import build_chats_router  # noqa: E402
 from app.api.codemap import build_codemap_router  # noqa: E402
 from app.api.control import build_control_router  # noqa: E402
@@ -47,6 +48,7 @@ from app.core.event_log import EventBus  # noqa: E402
 from app.core.event_schema import (  # noqa: E402
     EVENT_MODELS,
     AttemptStarted,
+    ChatTaskStage,
     CommandEvent,
     CostUpdate,
     DecisionRequired,
@@ -188,6 +190,14 @@ SAMPLE_EVENT_PAYLOADS: dict[str, dict[str, Any]] = {
         tokens_in=1200,
         tokens_out=350,
     ).model_dump(by_alias=True),
+    "chat_task_stage": ChatTaskStage(
+        chat_id="chat-001",
+        stage="planning",
+        attempt=1,
+        max_attempts=3,
+        message="Planning task execution",
+        detail={},
+    ).model_dump(by_alias=True),
 }
 
 
@@ -223,6 +233,14 @@ def build_full_app() -> FastAPI:
             session_factory=sf,
             router=MagicMock(),
             brain_for=MagicMock(),
+        ),
+        build_builder_router(
+            token_auth=auth,
+            dirs=MagicMock(),
+            session_factory=sf,
+            brain_for=MagicMock(),
+            builder_service=MagicMock(),
+            llm_router=None,
         ),
         build_harness_router(
             token_auth=auth,
@@ -260,6 +278,7 @@ def build_full_app() -> FastAPI:
             contract_tests=MagicMock(),
             session_factory=sf,
             known_dependencies_for=lambda _pid: (),
+            autobuild=MagicMock(),
         ),
         build_techintel_router(
             token_auth=auth,
@@ -353,7 +372,7 @@ def generate_ws_events_markdown(app: FastAPI) -> str:
     lines.append("This document defines the Gladron Core event streaming envelope,")
     lines.append("event sequence tracking, resynchronization rules, JSON schemas and example")
     lines.append(
-        "payloads for all 21 system event types, followed by the complete REST endpoint directory."
+        f"payloads for all {len(EVENT_MODELS)} system event types, followed by the complete REST endpoint directory."
     )
     lines.append("")
     lines.append("---")
@@ -395,7 +414,7 @@ def generate_ws_events_markdown(app: FastAPI) -> str:
         "| `project_id` | `string \\| null` | UUID hex of the project, or null for global events. |"
     )
     lines.append(
-        "| `type` | `string` | Discriminator matching one of the 21 registered event type identifiers. |"
+        f"| `type` | `string` | Discriminator matching one of the {len(EVENT_MODELS)} registered event type identifiers. |"
     )
     lines.append("| `timestamp` | `string` | ISO-8601 UTC timestamp ending in `Z`. |")
     lines.append("| `payload` | `object` | Typed event payload matching the specific event schema. |")
@@ -434,7 +453,7 @@ def generate_ws_events_markdown(app: FastAPI) -> str:
     lines.append("")
     lines.append("---")
     lines.append("")
-    lines.append("## 3. Registered Event Payloads (21 Types)")
+    lines.append(f"## 3. Registered Event Payloads ({len(EVENT_MODELS)} Types)")
     lines.append("")
 
     for event_type, model_cls in EVENT_MODELS.items():

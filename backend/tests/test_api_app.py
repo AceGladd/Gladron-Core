@@ -261,6 +261,20 @@ def test_websocket_invalid_params_and_bad_origin() -> None:
     assert exc_origin.value.code == 1008
 
 
+def test_websocket_idle_heartbeat_ping() -> None:
+    """Idle /ws/stream sends lightweight heartbeat ping frames before client idle timeout."""
+    app = create_app(settings=Settings(), ws_heartbeat_interval_s=0.05)
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+    ticket = app.state.ticket_store.issue()
+    with client.websocket_connect(
+        f"/ws/stream?ticket={ticket}",
+        headers={"host": "127.0.0.1:8420"},
+    ) as ws:
+        msg = json.loads(ws.receive_text())
+        assert msg["type"] == "ping"
+        assert isinstance(msg["ts"], str) and "T" in msg["ts"]
+
+
 def test_unknown_route_returns_404_json() -> None:
     """Unknown routes return uniform JSON error envelope with 404 status."""
     app = create_app(settings=Settings())
@@ -638,3 +652,37 @@ def test_api_app_coverage_support(tmp_path: Path) -> None:
     rl = RateLimiter(rate_per_s=5.0, burst=5)
     assert rl.allow("test_ip") is True
     assert rl.retry_after_s("test_ip") == 0.0
+
+
+def test_ws_stream_closes_cleanly_on_shutdown_signal() -> None:
+    """Triggering app.state.ws_shutdown closes an idle /ws/stream connection with code 1001."""
+    import threading
+
+    from starlette.websockets import WebSocketDisconnect
+
+    auth = TokenAuth("ws_shutdown_signal_token_1234567890")
+    app = create_app(
+        settings=Settings(),
+        token_auth=auth,
+        ws_heartbeat_interval_s=30.0,
+    )
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+    ticket_res = client.post(
+        "/api/ws-ticket",
+        headers={"authorization": f"Bearer {auth.token}"},
+    )
+    assert ticket_res.status_code == 200
+    ticket = ticket_res.json()["ticket"]
+
+    timer = threading.Timer(0.1, app.state.ws_shutdown.trigger)
+    try:
+        with client.websocket_connect(
+            f"/ws/stream?ticket={ticket}",
+            headers={"host": "127.0.0.1:8420"},
+        ) as ws:
+            timer.start()
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                ws.receive_text()
+            assert exc_info.value.code == 1001
+    finally:
+        timer.cancel()

@@ -30,6 +30,16 @@ class DataDirs:
     db_path: Path
     settings_path: Path
 
+    @property
+    def custom_clis(self) -> Path:
+        """Directory storing declarative custom CLI manifest TOML files."""
+        return self.root / "custom_clis"
+
+    @property
+    def global_brain(self) -> Path:
+        """Directory storing global Rules.md shared across all projects."""
+        return self.root / "global_brain"
+
 
 def default_data_dir() -> Path:
     override = os.environ.get("GLADRON_DATA_DIR")
@@ -48,7 +58,9 @@ def ensure_data_dirs(root: Path) -> DataDirs:
     tools = root / "tools"
     cache = root / "cache"
     projects = root / "projects"
-    for directory in (root, logs, events, worktrees, tools, cache, projects):
+    custom_clis = root / "custom_clis"
+    global_brain = root / "global_brain"
+    for directory in (root, logs, events, worktrees, tools, cache, projects, custom_clis, global_brain):
         directory.mkdir(parents=True, exist_ok=True)
     db_path = root / "gladron.db"
     settings_path = root / "settings.toml"
@@ -66,7 +78,8 @@ def ensure_data_dirs(root: Path) -> DataDirs:
 
 
 CompletionSignal = Literal["commit", "handoff", "adapter"]
-WorkerPriority = Literal["agy_headless", "mcp_file", "gui_cdp", "gui_uia", "generic_cli"]
+ExecutionMode = Literal["cli", "direct_api", "hybrid"]
+WorkerPriority = str
 NotificationChannel = Literal["toast", "tray", "ntfy"]
 SandboxMode = Literal["worktree", "wsl2", "docker", "windows_sandbox"]
 MergeStrategy = Literal["ff-only", "squash"]
@@ -75,6 +88,9 @@ PreflightLlm = Literal["off", "local", "router"]
 MutationMode = Literal["off", "warn", "block"]
 RedTeamMode = Literal["off", "advisory", "block_high"]
 UiVisual = Literal["off", "auto", "on"]
+
+DEFAULT_EXECUTION_MODE: ExecutionMode = "hybrid"
+DEFAULT_ENABLED_PROVIDERS: tuple[str, ...] = ("antigravity_cli", "gemini")
 
 DEFAULT_COMPLETION_SIGNALS: tuple[CompletionSignal, ...] = ("commit", "handoff", "adapter")
 DEFAULT_WORKER_PRIORITY: tuple[WorkerPriority, ...] = (
@@ -135,6 +151,7 @@ DEFAULT_RESEARCH_ALLOWLIST: tuple[str, ...] = (
 
 
 class Settings(FrozenModel):
+    execution_mode: ExecutionMode = DEFAULT_EXECUTION_MODE
     max_attempts: Literal[5] = 5
     human_resume_attempts: int = Field(3, ge=1, le=5)
     module_timeout_minutes: int = Field(45, ge=5, le=480)
@@ -163,6 +180,15 @@ class Settings(FrozenModel):
     protected_paths: list[str] = Field(default_factory=lambda: list(DEFAULT_PROTECTED_PATHS))
     api_host: Literal["127.0.0.1"] = "127.0.0.1"
     api_port: int = Field(8420, ge=1024, le=65535)
+    show_extra_providers: bool = False
+    enabled_providers: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_ENABLED_PROVIDERS)
+    )
+    security_gates_enabled: bool = False
+    advanced_workspace_enabled: bool = False
+    gemini_quota_only_models: bool = True
+    gemini_auto_rotate_quota: bool = True
+    gemini_embeddings_enabled: bool = False
 
 
 class SupplyChainPolicy(FrozenModel):
@@ -184,7 +210,7 @@ class ResearchPolicy(FrozenModel):
 
 
 class GatesPolicy(FrozenModel):
-    mutation_mode: MutationMode = "warn"
+    mutation_mode: MutationMode = "off"
     red_team_mode: RedTeamMode = "advisory"
     ui_visual: UiVisual = "auto"
     strict_mode: bool = False

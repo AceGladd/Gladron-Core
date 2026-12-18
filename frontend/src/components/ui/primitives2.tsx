@@ -24,7 +24,7 @@ const MODAL_SIZES: Record<NonNullable<ModalProps['size']>, string> = {
   sm: 'max-w-md w-full',
   md: 'max-w-lg w-full',
   lg: 'max-w-4xl w-[90vw] max-h-[85vh]',
-  xl: 'max-w-[1220px] w-[94vw] h-[86vh]',
+  xl: 'max-w-[920px] w-[85vw] max-h-[78vh] rounded-2xl',
 };
 
 export function Modal({
@@ -114,29 +114,31 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
-      className={`m-auto open:flex flex-col max-h-[88vh] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 text-[var(--color-fg)] shadow-2xl backdrop:bg-black/65 focus:outline-none ${MODAL_SIZES[size]}`}
+      className={`m-auto open:flex flex-col max-h-[88vh] rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-0 text-[var(--color-fg)] shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm focus:outline-none ${MODAL_SIZES[size]}`}
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] pb-3">
-        <h2 id={titleId} className="text-lg font-semibold text-[var(--color-fg)]">
-          {title}
-        </h2>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close dialog"
-          className="cursor-pointer rounded p-1 text-[var(--color-fg-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-fg)] focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-        >
-          ✕
-        </button>
-      </div>
-
-      <div className="py-4 flex-1 min-h-0 overflow-y-auto">{children}</div>
-
-      {footer && (
-        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--color-border)] pt-4">
-          {footer}
+      <div className="flex min-h-0 flex-1 flex-col p-6">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] pb-3">
+          <h2 id={titleId} className="text-lg font-semibold text-[var(--color-fg)]">
+            {title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="cursor-pointer rounded p-1 text-[var(--color-fg-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-fg)] focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+          >
+            ✕
+          </button>
         </div>
-      )}
+
+        <div className="py-4 flex-1 min-h-0 overflow-y-auto">{children}</div>
+
+        {footer && (
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--color-border)] pt-4">
+            {footer}
+          </div>
+        )}
+      </div>
     </dialog>
   );
 }

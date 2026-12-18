@@ -109,7 +109,7 @@ describe("ProjectHub", () => {
     expect(screen.getByTestId("inspection-summary")).toHaveTextContent(
       "Empty folder — a new project; the chat opens right away",
     );
-    expect(screen.getByLabelText("Base branch")).toHaveValue("main");
+    expect(screen.queryByLabelText("Base branch")).not.toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Create project" }));
@@ -163,7 +163,7 @@ describe("ProjectHub", () => {
     expect(screen.getByTestId("inspection-summary")).toHaveTextContent(
       "Existing code base — 15 files · Python, TypeScript · pyproject.toml; analysis will ask for your approval",
     );
-    expect(screen.getByLabelText("Base branch")).toHaveValue("develop");
+    expect(screen.queryByLabelText("Base branch")).not.toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Create project" }));
@@ -174,7 +174,7 @@ describe("ProjectHub", () => {
     expect(approveSpy).not.toHaveBeenCalled();
     expect(onOpenChat).not.toHaveBeenCalled();
     expect(screen.getByTestId("analysis-approval")).toBeInTheDocument();
-    expect(screen.getByText(/your files are not\s+modified/)).toBeInTheDocument();
+    expect(screen.getByText(/without editing your source files/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("Initialize git repository"));
     expect(screen.getByLabelText("Create initial commit")).toBeInTheDocument();
@@ -182,7 +182,7 @@ describe("ProjectHub", () => {
 
     getSpy.mockResolvedValue(makeAnalysis("analyzing"));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Approve & analyze/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Analyze & Prepare Project/ }));
       await Promise.resolve();
     });
 
@@ -227,6 +227,109 @@ describe("ProjectHub", () => {
       "Empty folder — a new project",
     );
   });
+
+  it("confirms before deleting a project from Gladron and clears activeProjectId", async () => {
+    useProjectsStore.setState({
+      projects: [
+        makeProject({ id: "p1", name: "Alpha", repo_path: "D:/repo/alpha" }),
+        makeProject({ id: "p2", name: "Beta", repo_path: "D:/repo/beta" }),
+      ],
+      activeProjectId: "p1",
+    });
+    const removeSpy = vi
+      .spyOn(projectsApi, "remove")
+      .mockResolvedValue({ deleted: true, project_id: "p1" });
+
+    render(<ProjectHub />);
+
+    fireEvent.click(screen.getByTestId("delete-project-p1"));
+    expect(screen.getByTestId("confirm-delete-p1")).toHaveTextContent(
+      "Remove from Gladron? Folder on disk is kept.",
+    );
+
+    fireEvent.click(screen.getByTestId("confirm-delete-cancel-p1"));
+    expect(screen.queryByTestId("confirm-delete-p1")).not.toBeInTheDocument();
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("delete-project-p1"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("confirm-delete-yes-p1"));
+      await Promise.resolve();
+    });
+
+    expect(removeSpy).toHaveBeenCalledWith("p1");
+    expect(useProjectsStore.getState().projects.map((p) => p.id)).toEqual(["p2"]);
+    expect(useProjectsStore.getState().activeProjectId).toBeNull();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+  });
+
+  it("auto-fills project name from folder path, auto-adds root on browse PATH_ESCAPE, and allows create before inspection settles", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(workspaceApi, "pickFolder").mockResolvedValue({
+      path: "D:/picked/demo-app",
+      cancelled: false,
+    });
+    const inspectSpy = vi
+      .spyOn(workspaceApi, "inspect")
+      .mockRejectedValueOnce(
+        new ApiError(400, "PATH_ESCAPE", "Resolved path is outside allowed roots"),
+      )
+      .mockResolvedValue(
+        makeInspection({ is_empty: true, file_count: 0, languages: {}, manifests: [] }),
+      );
+    const addRootSpy = vi
+      .spyOn(workspaceApi, "addRoot")
+      .mockResolvedValue({ added: "D:/picked/demo-app", roots: ["D:/picked/demo-app"] });
+    const createSpy = vi
+      .spyOn(projectsApi, "create")
+      .mockResolvedValue(
+        makeProject({
+          id: "p-picked",
+          name: "demo-app",
+          repo_path: "D:/picked/demo-app",
+          onboarding_status: "ready",
+        }),
+      );
+    const onProjectCreated = vi.fn();
+
+    render(<ProjectHub inModal onProjectCreated={onProjectCreated} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByLabelText("Project name")).toHaveValue("demo-app");
+    expect(addRootSpy).toHaveBeenCalledWith("D:/picked/demo-app");
+    expect(inspectSpy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("outside-root")).not.toBeInTheDocument();
+
+    // Even if folder is changed to a new path whose inspection is still pending, Create stays enabled
+    vi.spyOn(workspaceApi, "inspect").mockImplementation(
+      () => new Promise<FolderInspection>(() => undefined),
+    );
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Folder"), {
+      target: { value: "D:/picked/pending-repo" },
+    });
+    expect(screen.getByLabelText("Project name")).toHaveValue("pending-repo");
+    const createBtn = screen.getByRole("button", { name: "Create project" });
+    expect(createBtn).toBeEnabled();
+
+    await act(async () => {
+      fireEvent.click(createBtn);
+      await Promise.resolve();
+    });
+
+    expect(createSpy).toHaveBeenCalledWith({
+      name: "pending-repo",
+      repo_path: "D:/picked/pending-repo",
+      base_branch: "main",
+    });
+    expect(onProjectCreated).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("AnalysisApproval", () => {
@@ -261,7 +364,10 @@ describe("AnalysisApproval", () => {
       initial_commit: false,
     });
     expect(screen.getByTestId("analysis-progress")).toHaveTextContent(
-      "Analyzing project…",
+      "Gladron Core is preparing and mapping your project",
+    );
+    expect(screen.getByTestId("preflight-checklist")).toHaveTextContent(
+      "2. Graphify CodeMap & PageRank RepoMap",
     );
 
     await act(async () => {
@@ -310,9 +416,35 @@ describe("AnalysisApproval", () => {
         }),
       },
     });
-    render(<AnalysisApproval projectId="p1" />);
+    render(<AnalysisApproval projectId="p1" onNotNow={vi.fn()} />);
 
     expect(screen.queryByLabelText("Initialize git repository")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+  });
+
+  it("polls analysis status every 1.5s when mounted in analyzing state and refreshes projects on ready", async () => {
+    vi.useFakeTimers();
+    useProjectsStore.setState({
+      analysis: { p1: makeAnalysis("analyzing") },
+    });
+    const loadSpy = vi
+      .spyOn(useProjectsStore.getState(), "load")
+      .mockResolvedValue();
+    const getSpy = vi
+      .spyOn(analysisApi, "get")
+      .mockResolvedValueOnce(
+        makeAnalysis("ready", { summary_markdown: "# Project Analysis\n\nReady." }),
+      );
+
+    render(<AnalysisApproval projectId="p1" />);
+    expect(screen.getByTestId("analysis-progress")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    expect(getSpy).toHaveBeenCalledWith("p1");
+    expect(loadSpy).toHaveBeenCalled();
+    expect(screen.getByTestId("analysis-summary")).toHaveTextContent("Ready.");
   });
 });

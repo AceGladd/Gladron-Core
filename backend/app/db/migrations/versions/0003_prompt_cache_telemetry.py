@@ -32,50 +32,54 @@ def upgrade() -> None:
         return
 
     existing = _existing_columns(inspector, "cost_ledger")
-    to_add: list[sa.Column[object]] = []
-    if "tokens_cache_read" not in existing:
-        to_add.append(
-            sa.Column(
-                "tokens_cache_read",
-                sa.Integer(),
-                nullable=False,
-                server_default=sa.text("0"),
-            )
-        )
-    if "tokens_cache_write" not in existing:
-        to_add.append(
-            sa.Column(
-                "tokens_cache_write",
-                sa.Integer(),
-                nullable=False,
-                server_default=sa.text("0"),
-            )
-        )
-    if "cache_savings_usd" not in existing:
-        to_add.append(
-            sa.Column(
-                "cache_savings_usd",
-                sa.Float(),
-                nullable=False,
-                server_default=sa.text("0.0"),
-            )
-        )
-    if "mode" not in existing:
-        to_add.append(
-            sa.Column(
-                "mode",
-                sa.String(length=20),
-                nullable=False,
-                server_default=sa.text("'update'"),
-            )
-        )
-    if "task_id" not in existing:
-        to_add.append(sa.Column("task_id", sa.String(length=64), nullable=True))
+    missing = {
+        "tokens_cache_read",
+        "tokens_cache_write",
+        "cache_savings_usd",
+        "mode",
+        "task_id",
+    } - existing
 
-    if to_add:
+    if missing:
         with op.batch_alter_table("cost_ledger", schema=None) as batch_op:
-            for col in to_add:
-                batch_op.add_column(col)
+            if "tokens_cache_read" in missing:
+                batch_op.add_column(
+                    sa.Column(
+                        "tokens_cache_read",
+                        sa.Integer(),
+                        nullable=False,
+                        server_default=sa.text("0"),
+                    )
+                )
+            if "tokens_cache_write" in missing:
+                batch_op.add_column(
+                    sa.Column(
+                        "tokens_cache_write",
+                        sa.Integer(),
+                        nullable=False,
+                        server_default=sa.text("0"),
+                    )
+                )
+            if "cache_savings_usd" in missing:
+                batch_op.add_column(
+                    sa.Column(
+                        "cache_savings_usd",
+                        sa.Float(),
+                        nullable=False,
+                        server_default=sa.text("0.0"),
+                    )
+                )
+            if "mode" in missing:
+                batch_op.add_column(
+                    sa.Column(
+                        "mode",
+                        sa.String(length=20),
+                        nullable=False,
+                        server_default=sa.text("'update'"),
+                    )
+                )
+            if "task_id" in missing:
+                batch_op.add_column(sa.Column("task_id", sa.String(length=64), nullable=True))
 
 
 def downgrade() -> None:

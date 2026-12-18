@@ -145,7 +145,6 @@ def test_routes_require_authentication(env: ApiEnv) -> None:
     assert client.post(f"/api/projects/{PID}/codemap/path", json=path_payload).status_code == 401
     assert client.post(f"/api/projects/{PID}/codemap/explain", json={"symbol": "s"}).status_code == 401
     assert client.get(f"/api/projects/{PID}/codemap/report").status_code == 401
-    assert client.get(f"/api/projects/{PID}/codemap/graph.html").status_code == 401
     assert client.post(f"/api/projects/{PID}/codemap/refresh").status_code == 401
 
 
@@ -153,14 +152,20 @@ def test_status_query_path_explain(env: ApiEnv) -> None:
     client = env.client
     headers = env.headers
 
-    # 1. Status before map exists
+    # 1. Status before map exists triggers on-demand build and returns 200
     res_status0 = client.get(f"/api/projects/{PID}/codemap/status", headers=headers)
     assert res_status0.status_code == 200
     stat0 = res_status0.json()
-    assert stat0["provider"] is None
-    assert stat0["node_count"] == 0
+    assert stat0["provider"] == "fake"
+    assert stat0["node_count"] == 10
 
-    # Insert CodeMapState row
+    # Insert newer CodeMapState row with graph.json on disk
+    dirs = getattr(env.map_mgr, "dirs", getattr(env.map_mgr, "_dirs", None))
+    assert dirs is not None
+    trusted_dir = trusted_map_dir(dirs, PID, COMMIT_SHA)
+    trusted_dir.mkdir(parents=True, exist_ok=True)
+    (trusted_dir / "graph.json").write_text('{"nodes": [], "edges": []}\n', encoding="utf-8")
+
     with env.factory() as session:
         state = CodeMapState(
             project_id=PID,
@@ -248,46 +253,9 @@ def test_input_validation_errors(env: ApiEnv) -> None:
     assert client.post(f"/api/projects/{PID}/codemap/explain", headers=headers, json={}).status_code == 422
 
 
-def test_graph_html_sandboxed_and_csp(env: ApiEnv) -> None:
-    client = env.client
-    headers = env.headers
-
-    # 404 when absent
-    res_404 = client.get(f"/api/projects/{PID}/codemap/graph.html", headers=headers)
-    assert res_404.status_code == 404
-
-    dirs = getattr(env.map_mgr, "dirs", getattr(env.map_mgr, "_dirs", None))
-    assert dirs is not None
-    trusted_dir = trusted_map_dir(dirs, PID, COMMIT_SHA)
-    trusted_dir.mkdir(parents=True, exist_ok=True)
-    html_content = "<!DOCTYPE html><html><body><h1>Graphify Map</h1></body></html>"
-    (trusted_dir / "graph.html").write_text(html_content, encoding="utf-8")
-
-    with env.factory() as session:
-        state = CodeMapState(
-            project_id=PID,
-            commit_sha=COMMIT_SHA,
-            provider="fake",
-            provider_version="1.0.0",
-            schema_version="1.0",
-            status="OK",
-            stats_json={"node_count": 10, "edge_count": 20},
-            built_at=datetime.now(UTC),
-        )
-        session.add(state)
-        session.commit()
-
-    res = client.get(f"/api/projects/{PID}/codemap/graph.html", headers=headers)
-    assert res.status_code == 200
-    assert res.text == html_content
-
-    csp = res.headers.get("Content-Security-Policy", "")
-    assert "sandbox;" in csp
-    assert "default-src 'none';" in csp
-    assert "style-src 'unsafe-inline';" in csp
-    assert "script-src 'unsafe-inline';" in csp
-    assert "img-src data:" in csp
-    assert res.headers.get("X-Content-Type-Options") == "nosniff"
+def test_graph_html_permanently_removed(env: ApiEnv) -> None:
+    res = env.client.get(f"/api/projects/{PID}/codemap/graph.html", headers=env.headers)
+    assert res.status_code == 404
 
 
 def test_report_redacted_capped_and_404(env: ApiEnv) -> None:
@@ -323,10 +291,15 @@ def test_report_redacted_capped_and_404(env: ApiEnv) -> None:
 
     res = client.get(f"/api/projects/{PID}/codemap/report", headers=headers)
     assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/plain")
     assert secret not in res.text
     assert "[REDACTED]" in res.text
     # Capped at 200 KB
     assert len(res.text) <= 200 * 1024
+
+    status_with_report = client.get(f"/api/projects/{PID}/codemap/status", headers=headers)
+    assert status_with_report.status_code == 200
+    assert status_with_report.json()["has_report"] is True
 
 
 def test_refresh_202_and_no_exception_leak(env: ApiEnv) -> None:
@@ -376,3 +349,258 @@ def test_unknown_project_404(env: ApiEnv) -> None:
     assert client.get(f"/api/projects/{UNKNOWN_PID}/codemap/report", headers=headers).status_code == 404
     assert client.get(f"/api/projects/{UNKNOWN_PID}/codemap/graph.html", headers=headers).status_code == 404
     assert client.post(f"/api/projects/{UNKNOWN_PID}/codemap/refresh", headers=headers).status_code == 404
+
+
+class _BrokenPrimaryProvider(FakeProvider):
+    """Primary provider that either raises or omits graph.json."""
+
+    def __init__(self, name: str, *, mode: str = "raise") -> None:
+        super().__init__(name)
+        self.mode = mode
+
+    def build(self, repo: Path, out_dir: Path, *, commit: str | None) -> GraphSummary:
+        if self.mode == "raise":
+            raise RuntimeError("graphify cli crashed")
+        if self.mode == "nested":
+            nested = out_dir / "graphify-out"
+            nested.mkdir(parents=True, exist_ok=True)
+            (nested / "graph.json").write_text(
+                '{"nodes": [{"id": "n1", "name": "Nested"}], "edges": []}\n',
+                encoding="utf-8",
+            )
+            (nested / "GRAPH_REPORT.md").write_text("# Nested Report\n", encoding="utf-8")
+            return GraphSummary(
+                provider=self.name,
+                provider_version="0.4.0",
+                schema_version="1.0",
+                commit=commit,
+                node_count=1,
+                edge_count=0,
+                languages=["python"],
+                degraded=False,
+            )
+        # mode == "missing_file": succeeds without writing graph.json
+        return super().build(repo, out_dir, commit=commit)
+
+
+@pytest.mark.asyncio
+async def test_map_manager_primary_failure_auto_falls_back_to_builtin(tmp_path: Path) -> None:
+    """When primary provider fails or omits graph.json, MapManager falls back to builtin and records OK."""
+    from sqlalchemy import select
+
+    from app.codemap.builtin_python import BuiltinAstProvider
+
+    data_dirs = ensure_data_dirs(tmp_path / "data")
+    run_migrations(data_dirs.db_path)
+    engine = make_engine(data_dirs.db_path)
+    factory = make_session_factory(engine)
+
+    repo = tmp_path / "sample_repo"
+    repo.mkdir()
+    (repo / "service.py").write_text(
+        "def compute(x: int) -> int:\n    return x + 1\n",
+        encoding="utf-8",
+    )
+
+    with factory() as session:
+        session.add(models_core.Project(id=PID, name="Fallback Project", target_repo_path=str(repo)))
+        session.commit()
+
+    # Case 1: Primary raises -> auto-falls back to builtin
+    builtin = BuiltinAstProvider()
+    reg_raise = ProviderRegistry(
+        {"graphify": _BrokenPrimaryProvider("graphify", mode="raise"), "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    mgr_raise = MapManager(registry=reg_raise, dirs=data_dirs, session_factory=factory)
+    res1 = await mgr_raise.build_trusted(PID, repo, COMMIT_SHA)
+    assert res1.ok is True
+    assert res1.provider == "builtin"
+    assert res1.degraded is False
+    assert res1.out_dir is not None
+    assert (res1.out_dir / "graph.json").is_file()
+    assert (res1.out_dir / "GRAPH_REPORT.md").is_file()
+    assert "compute" in (res1.out_dir / "GRAPH_REPORT.md").read_text(encoding="utf-8")
+
+    with factory() as session:
+        rows = list(session.scalars(select(CodeMapState).where(CodeMapState.project_id == PID)))
+        assert any(r.status == "OK" and r.provider == "builtin" for r in rows)
+        assert not any(r.status == "FAILED" for r in rows)
+
+    # Case 2: Primary succeeds but omits graph.json -> auto-falls back to builtin
+    sha2 = "1" * 40
+    reg_missing = ProviderRegistry(
+        {"graphify": _BrokenPrimaryProvider("graphify", mode="missing_file"), "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    mgr_missing = MapManager(registry=reg_missing, dirs=data_dirs, session_factory=factory)
+    res2 = await mgr_missing.build_trusted(PID, repo, sha2)
+    assert res2.ok is True
+    assert res2.provider == "builtin"
+    assert res2.out_dir is not None
+    assert (res2.out_dir / "graph.json").is_file()
+
+    # Case 3: Primary writes into out_dir/graphify-out/ -> relocated directly into out_dir
+    sha3 = "2" * 40
+    reg_nested = ProviderRegistry(
+        {"graphify": _BrokenPrimaryProvider("graphify", mode="nested"), "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    mgr_nested = MapManager(registry=reg_nested, dirs=data_dirs, session_factory=factory)
+    res3 = await mgr_nested.build_trusted(PID, repo, sha3)
+    assert res3.ok is True
+    assert res3.provider == "graphify"
+    assert res3.out_dir is not None
+    assert (res3.out_dir / "graph.json").is_file()
+    assert (res3.out_dir / "GRAPH_REPORT.md").is_file()
+
+
+def test_on_demand_graph_html_and_report_non_git_repo_when_empty_or_failed(tmp_path: Path) -> None:
+    """On a non-git repo with empty or FAILED CodeMapState, GET /graph.html & /report self-heal on demand."""
+    from app.codemap.builtin_python import BuiltinAstProvider
+
+    data_dirs = ensure_data_dirs(tmp_path / "data")
+    run_migrations(data_dirs.db_path)
+    engine = make_engine(data_dirs.db_path)
+    factory = make_session_factory(engine)
+
+    # Non-git directory with Python source
+    repo_dir = tmp_path / "non_git_repo"
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    (repo_dir / "core.py").write_text(
+        "class Worker:\n    def run(self) -> int:\n        return 42\n",
+        encoding="utf-8",
+    )
+
+    with factory() as session:
+        session.add(
+            models_core.Project(
+                id=PID,
+                name="Non-Git Project",
+                target_repo_path=str(repo_dir),
+            )
+        )
+        # Seed a FAILED state to simulate a prior primary failure
+        session.add(
+            CodeMapState(
+                project_id=PID,
+                commit_sha="0" * 40,
+                provider="graphify",
+                provider_version=None,
+                schema_version=None,
+                status="FAILED",
+                stats_json={"error": "graphify unavailable"},
+                built_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+    auth = TokenAuth()
+    headers = {"Authorization": f"Bearer {auth.token}"}
+    builtin = BuiltinAstProvider()
+    registry = ProviderRegistry(
+        {"graphify": _BrokenPrimaryProvider("graphify", mode="raise"), "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    map_mgr = MapManager(registry=registry, dirs=data_dirs, session_factory=factory)
+    service = CodeMapService(
+        map_manager=map_mgr,
+        registry=registry,
+        limiter=RateLimiter(rate_per_s=50.0, burst=100),
+    )
+    router = build_codemap_router(
+        token_auth=auth,
+        service=service,
+        map_manager=map_mgr,
+        session_factory=factory,
+    )
+    app = create_app(settings=Settings(), token_auth=auth, routers=[router])
+    client = TestClient(app, base_url="http://127.0.0.1:8420")
+
+    # 1. GET /graph.html is permanently removed (404)
+    res_html = client.get(f"/api/projects/{PID}/codemap/graph.html", headers=headers)
+    assert res_html.status_code == 404
+
+    # 2. GET /report builds on demand using snapshot SHA ("0" * 40) and returns 200
+    res_rep = client.get(f"/api/projects/{PID}/codemap/report", headers=headers)
+    assert res_rep.status_code == 200
+    assert "Code Map Report" in res_rep.text
+    assert "Worker" in res_rep.text
+
+    # 3. Delete GRAPH_REPORT.md on disk -> GET /report synthesizes it from graph.json and caches it
+    trusted_dir = trusted_map_dir(data_dirs, PID, "0" * 40)
+    report_path = trusted_dir / "GRAPH_REPORT.md"
+    report_path.unlink()
+    assert not report_path.exists()
+
+    res_rep2 = client.get(f"/api/projects/{PID}/codemap/report", headers=headers)
+    assert res_rep2.status_code == 200
+    assert "Worker" in res_rep2.text
+    assert report_path.is_file()
+
+    # 4. Status reflects healed builtin map with snapshot SHA and has_report=True
+    res_st = client.get(f"/api/projects/{PID}/codemap/status", headers=headers)
+    assert res_st.status_code == 200
+    st = res_st.json()
+    assert st["provider"] == "builtin"
+    assert st["commit"] == "0" * 40
+    assert st["has_report"] is True
+    assert st["node_count"] >= 2
+
+    # 5. POST /refresh awaits completion and keeps map ready
+    res_ref = client.post(f"/api/projects/{PID}/codemap/refresh", headers=headers)
+    assert res_ref.status_code == 202
+    assert map_mgr.latest_ok(PID) is not None
+
+
+@pytest.mark.asyncio
+async def test_deep_analyzer_self_heal_persists_state_and_fast_start_builds_map(tmp_path: Path) -> None:
+    """DeepAnalyzer._run_codemap_with_self_heal persists OK state and fast_start_analyze builds map."""
+    from app.codemap.builtin_python import BuiltinAstProvider
+    from app.core.deep_analyzer import DeepAnalyzer
+    from app.memory.brain_store import BrainStore
+
+    data_dirs = ensure_data_dirs(tmp_path / "data")
+    run_migrations(data_dirs.db_path)
+    engine = make_engine(data_dirs.db_path)
+    factory = make_session_factory(engine)
+
+    repo = tmp_path / "fast_repo"
+    repo.mkdir()
+    (repo / "main.py").write_text("def hello() -> str:\n    return 'hi'\n", encoding="utf-8")
+
+    with factory() as session:
+        session.add(models_core.Project(id=PID, name="FastStart Project", target_repo_path=str(repo)))
+        session.commit()
+
+    builtin = BuiltinAstProvider()
+    registry = ProviderRegistry(
+        {"graphify": _BrokenPrimaryProvider("graphify", mode="raise"), "builtin": builtin},
+        preferred="graphify",
+        fallback="builtin",
+    )
+    map_mgr = MapManager(registry=registry, dirs=data_dirs, session_factory=factory)
+    brain = BrainStore(tmp_path / "brain")
+    analyzer = DeepAnalyzer(
+        map_manager=map_mgr,
+        brain_for=lambda _pid: brain,
+        codemap_registry=registry,
+    )
+
+    report = await analyzer.fast_start_analyze(
+        project_id=PID,
+        repo=repo,
+        commit_sha="0" * 40,
+    )
+    assert report.ready_for_coding is True
+    latest = map_mgr.latest_ok(PID)
+    assert latest is not None
+    assert latest.status == "OK"
+    assert latest.provider == "builtin"
+    trusted_dir = trusted_map_dir(data_dirs, PID, "0" * 40)
+    assert (trusted_dir / "graph.json").is_file()
+    assert (trusted_dir / "GRAPH_REPORT.md").is_file()

@@ -14,7 +14,6 @@ import {
   CodeMapView,
   CostView,
   InsightView,
-  MAX_GRAPH_SIZE_BYTES,
   RadarView,
   calculateAgeInDays,
   formatRelativeTime,
@@ -314,88 +313,18 @@ describe("InsightView and Sub-views", () => {
       expect(screen.queryByTestId("token-savings-line")).toBeNull();
     });
 
-    it("iframe has sandbox='' strictly by default, uses srcdoc, and no src attribute pointing to API", async () => {
-      const fakeHtml = "<html><body><h1>Graph</h1></body></html>";
+    it("permanently omits visual graph card, View graph button, and iframe", () => {
       render(
         <CodeMapView
           projectId="proj-01"
           initialStatus={SAMPLE_STATUS}
-          fetchGraphHtml={() => Promise.resolve(fakeHtml)}
+          initialReport="# Report"
         />
       );
 
-      const viewGraphBtn = screen.getByRole("button", { name: "View graph" });
-      fireEvent.click(viewGraphBtn);
-
-      await waitFor(() => {
-        expect(screen.getByTestId("codemap-iframe")).toBeInTheDocument();
-      });
-
-      const iframe = screen.getByTestId("codemap-iframe");
-      // Strictly empty sandbox by default
-      expect(iframe.getAttribute("sandbox")).toBe("");
-      // srcdoc used
-      expect(iframe.getAttribute("srcdoc")).toBe(fakeHtml);
-      // No src attribute pointing to API
-      expect(iframe.getAttribute("src")).toBeNull();
-    });
-
-    it("enabling scripts requires confirmation dialog and results in strictly allow-scripts (never allow-same-origin)", async () => {
-      const fakeHtml = "<html><body><h1>Interactive Graph</h1></body></html>";
-      render(
-        <CodeMapView
-          projectId="proj-01"
-          initialStatus={SAMPLE_STATUS}
-          fetchGraphHtml={() => Promise.resolve(fakeHtml)}
-        />
-      );
-
-      fireEvent.click(screen.getByRole("button", { name: "View graph" }));
-      await waitFor(() => {
-        expect(screen.getByTestId("codemap-iframe")).toBeInTheDocument();
-      });
-
-      const toggleScriptsBtn = screen.getByRole("button", {
-        name: "Enable interactive graph (runs scripts in an isolated frame)",
-      });
-      fireEvent.click(toggleScriptsBtn);
-
-      // Confirm dialog opens
-      expect(screen.getByText("Enable interactive graph scripts?")).toBeInTheDocument();
-
-      // Click Confirm
-      const confirmBtn = screen.getByRole("button", { name: "Enable scripts" });
-      fireEvent.click(confirmBtn);
-
-      const iframe = screen.getByTestId("codemap-iframe");
-      const sandboxVal = iframe.getAttribute("sandbox");
-
-      // Strictly allow-scripts
-      expect(sandboxVal).toBe("allow-scripts");
-      // Assert absolute absence of allow-same-origin
-      expect(sandboxVal).not.toContain("allow-same-origin");
-    });
-
-    it("graph size cap of 5 MB triggers error state and does not render iframe", async () => {
-      const hugeHtml = "a".repeat(MAX_GRAPH_SIZE_BYTES + 10);
-      render(
-        <CodeMapView
-          projectId="proj-01"
-          initialStatus={SAMPLE_STATUS}
-          fetchGraphHtml={() => Promise.resolve(hugeHtml)}
-        />
-      );
-
-      fireEvent.click(screen.getByRole("button", { name: "View graph" }));
-
-      await waitFor(() => {
-        expect(screen.getByTestId("graph-error")).toBeInTheDocument();
-      });
-
-      expect(screen.getByTestId("graph-error")).toHaveTextContent(
-        "Graph HTML exceeds size limit (5 MB)"
-      );
+      expect(screen.queryByRole("button", { name: "View graph" })).toBeNull();
       expect(screen.queryByTestId("codemap-iframe")).toBeNull();
+      expect(screen.queryByText("Code Map Visualizer")).toBeNull();
     });
 
     it("query box tabs (query, path, explain) call respective API endpoints and render output", async () => {
@@ -619,6 +548,34 @@ describe("InsightView and Sub-views", () => {
       );
 
       expect(screen.getByTestId("stale-indicator")).toHaveTextContent("offline/stale");
+    });
+
+    it("surfaces inline error banner when techintel.refresh or techintel.maint rejects without leaking unhandled rejection", async () => {
+      vi.spyOn(techintelApi, "refresh").mockRejectedValueOnce(new Error("Radar scan timed out"));
+      vi.spyOn(techintelApi, "maint").mockRejectedValueOnce(new Error("Maint creation failed"));
+
+      render(
+        <RadarView
+          projectId="proj-01"
+          initialComponents={SAMPLE_LOCK_COMPONENTS}
+          initialProposals={SAMPLE_PROPOSALS}
+        />
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Refresh now (force)" }));
+      expect(await screen.findByTestId("radar-error-banner")).toHaveTextContent(
+        "Radar scan timed out"
+      );
+
+      const pydanticCard = screen.getByTestId("proposal-card-prop-01");
+      fireEvent.click(pydanticCard.querySelector("button")!);
+      fireEvent.click(screen.getByRole("button", { name: "Create module" }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("radar-error-banner")).toHaveTextContent(
+          "Maint creation failed"
+        );
+      });
     });
   });
 

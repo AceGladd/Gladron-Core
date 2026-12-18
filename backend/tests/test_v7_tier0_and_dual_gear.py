@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 from app.core.deep_analyzer import DiscoveredVerifySuite
-from app.core.dual_gear import select_execution_gear
+from app.core.dual_gear import (
+    is_architectural_revision,
+    select_cascade_plan,
+    select_execution_gear,
+)
 from app.core.tier0_autofix import run_tier0_autofix
 
 _RUFF_EXE = Path(__file__).resolve().parents[1] / ".venv" / "Scripts" / "ruff.exe"
@@ -61,3 +65,32 @@ def test_dual_gear_routes_localized_retry_to_gear1_and_complex_task_to_gear2() -
     assert g2.gear == "gear2_cli"
     assert g2.reasoning_effort == "high"
     assert g2.max_turns >= 12
+
+
+def test_cascade_plan_and_architectural_revision_classification() -> None:
+    trivial = select_cascade_plan(
+        prompt="Fix typo in banner text",
+        target_files=["ui.py"],
+        attempt=1,
+    )
+    assert trivial.run_t1 is False
+    assert trivial.coder_tier == "tier4_fast"
+    assert trivial.run_t3 is False
+
+    complex_plan = select_cascade_plan(
+        prompt="Refactor authentication architecture and migrate database schema",
+        target_files=["a.py", "b.py", "c.py", "d.py"],
+        attempt=1,
+    )
+    assert complex_plan.run_t1 is True
+    assert complex_plan.coder_tier == "tier2_coder"
+    assert complex_plan.run_t3 is True
+
+    assert is_architectural_revision(["Missing null check in helper"], ["a.py"]) is False
+    assert (
+        is_architectural_revision(
+            ["Multi-file schema redesign needed across auth modules"],
+            ["a.py", "b.py", "c.py"],
+        )
+        is True
+    )

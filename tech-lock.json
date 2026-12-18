@@ -3004,7 +3004,7 @@
     {
       "id": "python",
       "kind": "runtime",
-      "pinned": "3.15.2",
+      "pinned": "3.11.9",
       "pinned_released_at": "2026-10-25T00:00:00Z",
       "latest_stable": "3.15.2",
       "latest_released_at": "2026-10-25T00:00:00Z",
@@ -3030,7 +3030,7 @@
     {
       "id": "node",
       "kind": "runtime",
-      "pinned": "26.13.0",
+      "pinned": "24.14.0",
       "pinned_released_at": "2026-10-28T00:00:00Z",
       "latest_stable": "26.13.0",
       "latest_released_at": "2026-10-28T00:00:00Z",
@@ -3108,7 +3108,7 @@
     {
       "id": "git-for-windows",
       "kind": "tool",
-      "pinned": "v2.56.0.windows.2",
+      "pinned": "v2.51.1.windows.1",
       "pinned_released_at": "2026-10-05T21:42:10Z",
       "latest_stable": "v2.56.0.windows.4",
       "latest_released_at": "2026-10-26T07:05:26Z",

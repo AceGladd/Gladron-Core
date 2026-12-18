@@ -161,7 +161,6 @@ describe("TelemetryDock & Virtual List", () => {
       const errorChip = screen.getByRole("button", { name: /Error/ });
       fireEvent.click(errorChip);
 
-      // Now only error is visible
       expect(screen.getByText("Syntax error at line 42")).toBeInTheDocument();
       expect(screen.queryByText("Starting compile process")).not.toBeInTheDocument();
 

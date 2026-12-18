@@ -337,6 +337,10 @@ def discover_project_suites(repo: Path) -> list[DiscoveredVerifySuite]:
 
         if (sub / "Cargo.toml").is_file():
             cargo_bin = shutil.which("cargo")
+            if not cargo_bin:
+                home_cargo = Path.home() / ".cargo" / "bin" / "cargo.exe"
+                if home_cargo.is_file():
+                    cargo_bin = str(home_cargo)
             if cargo_bin:
                 suites.append(
                     DiscoveredVerifySuite(
@@ -800,7 +804,7 @@ class DeepAnalyzer:
         top_modules: Sequence[str],
         verify_cmds: Sequence[str],
     ) -> BrainSynthesisPayload | None:
-        if self._llm_router is None:
+        if self._llm_router is None or inspection.file_count == 0:
             return None
 
         readme_excerpt = _read_text_safe(repo / "README.md", max_bytes=2_000)

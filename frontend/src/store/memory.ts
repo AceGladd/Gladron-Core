@@ -17,8 +17,13 @@ import type {
 
 const MAX_LRU_FILES = 30;
 
+export function brainCacheKey(projectId: string, filePath: string): string {
+  return `${projectId}::${filePath}`;
+}
+
 export interface MemoryState {
   tree: string[];
+  treeProjectId: string | null;
   fileCache: Record<string, BrainFileResponse>;
   cacheOrder: string[];
   proposals: ProposalView[];
@@ -29,6 +34,7 @@ export interface MemoryState {
 
   loadTree: (projectId: string) => Promise<void>;
   loadFile: (projectId: string, path: string) => Promise<BrainFileResponse>;
+  getCachedFile: (projectId: string, path: string) => BrainFileResponse | undefined;
   loadProposals: (
     projectId: string,
     status?: ProposalStatus,
@@ -52,6 +58,7 @@ export interface MemoryState {
 
 export const useMemoryStore = create<MemoryState>((set, get) => ({
   tree: [],
+  treeProjectId: null,
   fileCache: {},
   cacheOrder: [],
   proposals: [],
@@ -60,11 +67,16 @@ export const useMemoryStore = create<MemoryState>((set, get) => ({
   loading: false,
   error: null,
 
+  getCachedFile: (projectId, filePath): BrainFileResponse | undefined => {
+    const key = brainCacheKey(projectId, filePath);
+    return get().fileCache[key];
+  },
+
   loadTree: async (projectId): Promise<void> => {
     set({ loading: true, error: null });
     try {
       const res = await memoryApi.brainTree(projectId);
-      set({ tree: res.files, loading: false });
+      set({ tree: res.files, treeProjectId: projectId, loading: false });
     } catch (err: unknown) {
       set({
         loading: false,
@@ -75,12 +87,14 @@ export const useMemoryStore = create<MemoryState>((set, get) => ({
 
   loadFile: async (projectId, filePath): Promise<BrainFileResponse> => {
     const { fileCache, cacheOrder } = get();
+    const cacheKey = brainCacheKey(projectId, filePath);
 
-    // 1. If cached, update LRU access order and return immediately
-    if (fileCache[filePath]) {
-      const filteredOrder = cacheOrder.filter((p) => p !== filePath);
-      set({ cacheOrder: [...filteredOrder, filePath] });
-      return fileCache[filePath];
+    // 1. If cached for this project, update LRU access order and return immediately
+    const cached = fileCache[cacheKey];
+    if (cached) {
+      const filteredOrder = cacheOrder.filter((p) => p !== cacheKey);
+      set({ cacheOrder: [...filteredOrder, cacheKey] });
+      return cached;
     }
 
     // 2. Fetch file content
@@ -89,7 +103,7 @@ export const useMemoryStore = create<MemoryState>((set, get) => ({
       const res = await memoryApi.brainFile(projectId, filePath);
 
       set((state) => {
-        let nextOrder = state.cacheOrder.filter((p) => p !== filePath);
+        let nextOrder = state.cacheOrder.filter((p) => p !== cacheKey);
         const nextCache = { ...state.fileCache };
 
         // Evict oldest if exceeding limit
@@ -101,8 +115,8 @@ export const useMemoryStore = create<MemoryState>((set, get) => ({
           }
         }
 
-        nextCache[filePath] = res;
-        nextOrder.push(filePath);
+        nextCache[cacheKey] = res;
+        nextOrder.push(cacheKey);
 
         return {
           fileCache: nextCache,

@@ -277,6 +277,35 @@ describe("API Client & Types", () => {
       ).rejects.toThrow("aborted");
     });
 
+    it("classifies TimeoutError as TIMEOUT instead of NETWORK_ERROR", async () => {
+      const { clearRecentApiTraffic, getRecentApiTraffic } = await import("./client");
+      clearRecentApiTraffic();
+      const fetchCalls: string[] = [];
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string | URL | Request) => {
+          const url =
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          fetchCalls.push(url);
+          return Promise.reject(new DOMException("signal timed out", "TimeoutError"));
+        }),
+      );
+
+      await expect(request("GET", "/api/workers/catalog")).rejects.toThrow(
+        "signal timed out",
+      );
+      const traffic = getRecentApiTraffic();
+      const entry = traffic.find((item) => item.path === "/api/workers/catalog");
+      expect(entry).toBeDefined();
+      expect(entry?.errorCode).toBe("TIMEOUT");
+      expect(fetchCalls.some((u) => u.includes("/api/logs/error-event"))).toBe(false);
+    });
+
     it("throws ApiError when response does not satisfy provided guard", async () => {
       vi.stubGlobal(
         "fetch",
@@ -567,6 +596,17 @@ describe("API Client & Types", () => {
       await endpoints.workers.probe();
       await endpoints.workers.priority();
       await endpoints.workers.putPriority({ priority: ["p1"] });
+      await endpoints.workers.catalog();
+      await endpoints.workers.verifyTool("antigravity");
+      await endpoints.workers.syncModels("antigravity");
+      await endpoints.workers.getProjectConfig("p1");
+      await endpoints.workers.updateProjectConfig("p1", {
+        active_tool_id: "antigravity",
+        active_model_id: "gemini-3.8-flash-high",
+        auto_sync_models: true,
+        reviewer_tool_id: "antigravity",
+        reviewer_model_id: "claude-sonnet-5-5-high",
+      });
       await endpoints.workers.hooksStatus("p1");
       await endpoints.workers.installHooks("p1");
       await endpoints.workers.uninstallHooks("p1");
@@ -758,7 +798,7 @@ describe("API Client & Types", () => {
         {
           method: "POST",
           path: "/api/projects/p1/chats/c1/messages",
-          body: { content: "hello" },
+          body: { content: "hello", mode: "agent" },
         },
       ]);
     });
@@ -800,5 +840,549 @@ describe("API Client & Types", () => {
         expect(apiErr.message).toBe("folder path is empty");
       }
     });
+
+    describe("Backend Response Shape Contracts", () => {
+    it("unwraps GET /api/workers/priority object shape and handles malformed responses", async () => {
+      stubRecordingFetch({ priority: ["claude_code", "codex", "opencode"] });
+      expect(await endpoints.workers.priority()).toEqual([
+        "claude_code",
+        "codex",
+        "opencode",
+      ]);
+
+      stubRecordingFetch({ unexpected: true });
+      expect(await endpoints.workers.priority()).toEqual([]);
+
+      stubRecordingFetch(["aider", "codex"]);
+      expect(await endpoints.workers.priority()).toEqual(["aider", "codex"]);
+    });
+
+    it("reads GET /api/projects/{id}/codemap/report as text/plain without JSON parse errors", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          Promise.resolve(
+            new Response("# Graph Report\nAll clear", {
+              status: 200,
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+            }),
+          ),
+        ),
+      );
+
+      const res = await endpoints.codemap.report("proj-1");
+      expect(res).toEqual({ report: "# Graph Report\nAll clear" });
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ report: "JSON fallback report" }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          ),
+        ),
+      );
+      const jsonRes = await endpoints.codemap.report("proj-1");
+      expect(jsonRes).toEqual({ report: "JSON fallback report" });
+    });
+
+    it("preserves exact hooks array and git_initialized fields from GET hooks/status", async () => {
+      stubRecordingFetch({
+        hooks: [
+          { name: "pre-commit", installed: true, managed: true, has_backup: false },
+          { name: "post-checkout", installed: false, managed: false, has_backup: false },
+        ],
+        git_initialized: true,
+      });
+
+      const status = await endpoints.workers.hooksStatus("proj-1");
+      expect(status).toEqual({
+        hooks: [
+          { name: "pre-commit", installed: true, managed: true, has_backup: false },
+          { name: "post-checkout", installed: false, managed: false, has_backup: false },
+        ],
+        git_initialized: true,
+      });
+    });
+
+    it("unwraps GET /api/projects/{id}/llm/routes envelope and effective_routes fallback", async () => {
+      const effective = {
+        plan: { provider: "antigravity_cli", model: "gemini-3.8-flash-high" },
+        red_team: { provider: "antigravity_cli", model: "claude-sonnet-5-5-high" },
+      };
+      stubRecordingFetch({
+        routes: {},
+        effective_routes: effective,
+        default_source: "antigravity_cli",
+      });
+      expect(await endpoints.llm.routes("proj-1")).toEqual(effective);
+
+      const explicit = {
+        plan: { provider: "openai", model: "gpt-4o" },
+      };
+      stubRecordingFetch({ routes: explicit, effective_routes: explicit });
+      expect(await endpoints.llm.routes("proj-1")).toEqual(explicit);
+
+      stubRecordingFetch(explicit);
+      expect(await endpoints.llm.routes("proj-1")).toEqual(explicit);
+    });
+
+    it("posts POST /api/workers/{tool_id}/sync-models and returns typed response", async () => {
+      const payload = {
+        tool_id: "antigravity",
+        sync_source: "live_cli",
+        models: [
+          {
+            id: "gemini-3.8-flash-high",
+            display_name: "Gemini 3.8 Flash (High)",
+            provider: "antigravity_cli",
+            brand: "antigravity_cli",
+            context_window: 1000000,
+            input_price_per_mtok: 0,
+            output_price_per_mtok: 0,
+            recommended: true,
+          },
+        ],
+        synced_at: "2026-11-15T00:00:00Z",
+      };
+      stubRecordingFetch(payload);
+      expect(await endpoints.workers.syncModels("antigravity")).toEqual(payload);
+    });
+
+    it("supports execution-mode global/project/preflight and custom-cli endpoints", async () => {
+      const globalModePayload = {
+        mode: "cli" as const,
+        available_modes: ["cli", "direct_api", "hybrid"] as const,
+        configured_api_providers: [],
+        available_cli_providers: ["antigravity_cli"],
+      };
+      const calls1 = stubRecordingFetch(globalModePayload);
+      expect(await endpoints.llm.globalExecutionMode()).toEqual(globalModePayload);
+      expect(await endpoints.llm.setGlobalExecutionMode("cli")).toEqual(globalModePayload);
+      expect(calls1.map((c) => `${c.method} ${c.path}`)).toEqual([
+        "GET /api/llm/execution-mode",
+        "PUT /api/llm/execution-mode",
+      ]);
+
+      const preflight = {
+        mode: "cli" as const,
+        global_mode: "hybrid" as const,
+        source: "project" as const,
+        ready: true,
+        status: "ready" as const,
+        summary: "CLI mode ready via antigravity_cli (zero paid API keys required).",
+        missing_requirements: [],
+        configured_api_providers: [],
+        available_cli_providers: ["antigravity_cli"],
+        available_worker_adapters: ["agy_headless"],
+        active_cli_provider: "antigravity_cli",
+        active_coder_tool: "antigravity",
+        active_reviewer_tool: "antigravity",
+      };
+      const projectModePayload = {
+        project_id: "proj-1",
+        mode: "cli" as const,
+        global_mode: "hybrid" as const,
+        source: "project" as const,
+        cli_provider: "antigravity_cli",
+        preflight,
+      };
+      const calls2 = stubRecordingFetch(projectModePayload);
+      expect(await endpoints.llm.projectExecutionMode("proj-1")).toEqual(projectModePayload);
+      expect(
+        await endpoints.llm.setProjectExecutionMode("proj-1", { use_global: true }),
+      ).toEqual(projectModePayload);
+      expect(calls2.map((c) => `${c.method} ${c.path}`)).toEqual([
+        "GET /api/projects/proj-1/execution-mode",
+        "PUT /api/projects/proj-1/execution-mode",
+      ]);
+
+      stubRecordingFetch(preflight);
+      expect(await endpoints.llm.executionModePreflight("proj-1")).toEqual(preflight);
+
+      const customList = { items: [], errors: [] };
+      const calls3 = stubRecordingFetch(customList);
+      expect(await endpoints.workers.customClis.list()).toEqual(customList);
+      await endpoints.workers.customClis.create({
+        name: "my_cli",
+        command: ["my-cli", "--prompt", "{prompt_file}"],
+      });
+      await endpoints.workers.customClis.test("my_cli");
+      await endpoints.workers.customClis.remove("my_cli");
+      expect(calls3.map((c) => `${c.method} ${c.path}`)).toEqual([
+        "GET /api/workers/custom-clis",
+        "POST /api/workers/custom-clis",
+        "POST /api/workers/custom-clis/my_cli/test",
+        "DELETE /api/workers/custom-clis/my_cli",
+      ]);
+    });
+
+    it("uses 30s default timeout, uncapped timeout on agent chat sends, and 300s long timeout on ask/analysis/planning/workers", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ ok: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          ),
+        ),
+      );
+
+      await request("GET", "/api/health");
+      expect(timeoutSpy).toHaveBeenLastCalledWith(30_000);
+      const countBeforeAgent = timeoutSpy.mock.calls.length;
+
+      await endpoints.chats.send("p1", "c1", "hello agent", "agent");
+      expect(timeoutSpy.mock.calls.length).toBe(countBeforeAgent);
+
+      await endpoints.chats.send("p1", "c1", "hello ask", "ask");
+      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
+
+      await endpoints.analysis.approve("p1", { init_git: false, initial_commit: false });
+      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
+
+      await endpoints.planning.decompose("p1");
+      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
+
+      await endpoints.workers.syncModels("antigravity");
+      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
+
+      await endpoints.codemap.refresh("p1");
+      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
+    });
+
+    it("calls pause, emergencyStop, and chats.cancel endpoints cleanly", async () => {
+      const calls: Array<{ method: string; path: string }> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string | URL | Request, init?: RequestInit) => {
+          const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+          calls.push({ method: init?.method ?? "GET", path: urlStr });
+          const payload = urlStr.endsWith("/cancel")
+            ? { cancelled: 1 }
+            : { ok: true, state: "IDLE", message: "Stopped" };
+          return Promise.resolve(
+            new Response(JSON.stringify(payload), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }),
+      );
+
+      const pauseRes = await endpoints.control.pause("p1");
+      const stopRes = await endpoints.control.emergencyStop("p1");
+      const cancelRes = await endpoints.chats.cancel("p1", "c1");
+
+      expect(pauseRes.ok).toBe(true);
+      expect(stopRes.ok).toBe(true);
+      expect(cancelRes.cancelled).toBe(1);
+      expect(calls).toEqual([
+        { method: "POST", path: "/api/projects/p1/pause" },
+        { method: "POST", path: "/api/projects/p1/emergency-stop" },
+        { method: "POST", path: "/api/projects/p1/chats/c1/cancel" },
+      ]);
+    });
+
+    it("normalizes GET /api/doctor and POST /api/doctor/fix payloads while staying compatible with legacy mocks", async () => {
+      stubRecordingFetch({
+        overall: "WARN",
+        counts: { ok: 1, warn: 1, fail: 0 },
+        results: [
+          {
+            id: "os.version",
+            title: "Windows 11 Build",
+            group: "os",
+            status: "OK",
+            cause: "",
+            fix_command: null,
+          },
+          {
+            id: "workspace.dirs",
+            title: "Workspace Directories",
+            group: "dirs",
+            status: "WARN",
+            cause: "Missing data folder",
+            fix_command: "mkdir data",
+          },
+        ],
+      });
+
+      const normalized = await endpoints.doctor.diagnose();
+      expect(normalized.ok).toBe(true);
+      expect(normalized.overall).toBe("WARN");
+      expect(normalized.checks).toEqual([
+        {
+          id: "os.version",
+          group: "os",
+          check: "Windows 11 Build",
+          status: "OK",
+          cause: "",
+        },
+        {
+          id: "workspace.dirs",
+          group: "dirs",
+          check: "Workspace Directories",
+          status: "WARN",
+          cause: "Missing data folder",
+          fix_command: "mkdir data",
+        },
+      ]);
+
+      stubRecordingFetch({
+        ok: false,
+        checks: [{ check: "python_runtime", status: "FAIL", cause: "missing" }],
+      });
+      const legacy = await endpoints.doctor.diagnose();
+      expect(legacy.ok).toBe(false);
+      expect(legacy.checks).toEqual([
+        { check: "python_runtime", status: "FAIL", cause: "missing" },
+      ]);
+
+      const fixCalls = stubRecordingFetch({
+        overall: "OK",
+        counts: { ok: 2, warn: 0, fail: 0 },
+        results: [
+          {
+            id: "workspace.dirs",
+            title: "Workspace Directories",
+            group: "dirs",
+            status: "OK",
+            cause: "",
+            fix_command: null,
+          },
+        ],
+        outcomes: [
+          { check_id: "workspace.dirs", applied: true, message: "Created directory" },
+        ],
+      });
+      const fixed = await endpoints.doctor.fixSafe();
+      expect(fixCalls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/doctor/fix"]);
+      expect(fixed.ok).toBe(true);
+      expect(fixed.outcomes).toEqual([
+        { check_id: "workspace.dirs", applied: true, message: "Created directory" },
+      ]);
+    });
+
+    it("sends PATCH /api/projects/{pid} with permissions and per-stage model routing", async () => {
+      const patchCalls = stubRecordingFetch({
+        id: "p1",
+        name: "My App",
+        repo_path: "C:/repo",
+        base_branch: "main",
+        created_at: "2026-11-15T00:00:00Z",
+        auto_pilot: true,
+        execution_policy: "turbo",
+        stage_models: { coder: "cli:antigravity:claude-sonnet-5-5-high" },
+      });
+      const updated = await endpoints.projects.update("p1", {
+        execution_policy: "turbo",
+        auto_pilot: true,
+        stage_models: { coder: "cli:antigravity:claude-sonnet-5-5-high" },
+      });
+      expect(updated.execution_policy).toBe("turbo");
+      expect(patchCalls.map((c) => `${c.method} ${c.path}`)).toEqual(["PATCH /api/projects/p1"]);
+    });
+
+    it("records API traffic ring buffer and forwards >=500 errors to POST /api/logs/error-event without recursion", async () => {
+      const {
+        request,
+        setToken,
+        clearRecentApiTraffic,
+        getRecentApiTraffic,
+      } = await import("./client");
+      clearRecentApiTraffic();
+      setToken("tok-test");
+
+      const recorded: Array<{ url: string; method: string }> = [];
+      let failErrorEvent = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string | URL | Request, init?: RequestInit) => {
+          const url =
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          const method = init?.method ?? "GET";
+          recorded.push({ url, method });
+          if (url.includes("/api/logs/error-event")) {
+            if (failErrorEvent) {
+              return Promise.resolve(
+                new Response(JSON.stringify({ detail: "Logger down", error_code: "INTERNAL" }), {
+                  status: 500,
+                  headers: { "Content-Type": "application/json" },
+                }),
+              );
+            }
+            return Promise.resolve(
+              new Response(JSON.stringify({ id: "e1", resolved: false }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ detail: "Boom", error_code: "INTERNAL" }),
+              {
+                status: 500,
+                headers: { "Content-Type": "application/json" },
+              },
+            ),
+          );
+        }),
+      );
+
+      try {
+        await expect(request("POST", "/api/projects/p1/prepare")).rejects.toThrow();
+
+        await Promise.resolve();
+        await Promise.resolve();
+        const traffic = getRecentApiTraffic();
+        expect(traffic.some((t) => t.path === "/api/projects/p1/prepare" && t.status === 500)).toBe(
+          true,
+        );
+        expect(
+          recorded.filter((r) => r.method === "POST" && r.url.includes("/api/logs/error-event")),
+        ).toHaveLength(1);
+
+        failErrorEvent = true;
+        await expect(
+          request("POST", "/api/logs/error-event", { body: { message: "test" } }),
+        ).rejects.toThrow();
+        await Promise.resolve();
+        expect(
+          recorded.filter((r) => r.method === "POST" && r.url.includes("/api/logs/error-event")),
+        ).toHaveLength(2);
+      } finally {
+        setToken(null);
+      }
+    });
+
+    it("triggers POST /api/system/self-update and decodes 202 response", async () => {
+      const { setToken } = await import("./client");
+      const { system } = await import("./endpoints");
+      setToken("tok-test");
+
+      const calls: Array<{ url: string; method: string; body: string | null }> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string | URL | Request, init?: RequestInit) => {
+          const url =
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          calls.push({
+            url,
+            method: init?.method ?? "GET",
+            body: typeof init?.body === "string" ? init.body : null,
+          });
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                accepted: true,
+                pid: 4321,
+                log_path: "logs/self_update.log",
+                script: "scripts/build_exe.ps1",
+                message: "Detached Gladron Core rebuild and restart scheduled.",
+              }),
+              {
+                status: 202,
+                headers: { "Content-Type": "application/json" },
+              },
+            ),
+          );
+        }),
+      );
+
+      try {
+        const res = await system.selfUpdate({ auto_restart: true });
+        expect(res.accepted).toBe(true);
+        expect(res.pid).toBe(4321);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.method).toBe("POST");
+        expect(calls[0]?.url).toContain("/api/system/self-update");
+        expect(calls[0]?.body).toBe(JSON.stringify({ auto_restart: true }));
+      } finally {
+        setToken(null);
+      }
+    });
+
+    it("uses LONG_LLM_TIMEOUT_MS (300_000ms) for techintel.refresh and techintel.maint", async () => {
+      const { LONG_LLM_TIMEOUT_MS, setToken } = await import("./client");
+      const { techintel } = await import("./endpoints");
+      setToken("tok-radar");
+
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          Promise.resolve(
+            new Response(JSON.stringify({ ok: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          ),
+        ),
+      );
+
+      try {
+        await techintel.refresh({ project_id: "p1", force: true });
+        await techintel.maint({ project_id: "p1", update_proposal_id: "prop-1" });
+        expect(timeoutSpy).toHaveBeenCalledWith(LONG_LLM_TIMEOUT_MS);
+        expect(timeoutSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        timeoutSpy.mockRestore();
+        setToken(null);
+      }
+    });
+
+    it("suppresses persistent NETWORK_ERROR telemetry during teardown or self-update window", async () => {
+      const {
+        resetNetworkErrorSuppressionForTest,
+        setToken,
+        suppressNetworkErrorReporting,
+      } = await import("./client");
+      setToken("tok-teardown");
+      const errorPosts: string[] = [];
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string | URL | Request) => {
+          const url =
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          if (url.includes("/api/logs/error-event")) {
+            errorPosts.push(url);
+            return Promise.resolve(new Response("{}", { status: 200 }));
+          }
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }),
+      );
+
+      try {
+        suppressNetworkErrorReporting(30_000);
+        await expect(
+          request("POST", "/api/projects/p1/chats/c1/messages", { body: { content: "hi" } }),
+        ).rejects.toThrow("Failed to fetch");
+        expect(errorPosts).toHaveLength(0);
+      } finally {
+        resetNetworkErrorSuppressionForTest();
+        setToken(null);
+      }
+    });
+  });
   });
 });

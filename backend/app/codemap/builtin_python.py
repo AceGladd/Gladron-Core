@@ -1,14 +1,16 @@
-"""Built-in Python AST code graph indexer and fallback provider."""
+"""Built-in multi-language AST/structural code graph indexer and primary provider."""
 
 from __future__ import annotations
 
 import ast
 import json
 import os
+import posixpath
+import re
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import Final
 
 from app.codemap.provider import (
     CodeGraph,
@@ -16,6 +18,7 @@ from app.codemap.provider import (
     Edge,
     EdgeKind,
     GraphSummary,
+    ProbeResultTuple,
     QueryResult,
     Symbol,
     SymbolKind,
@@ -26,19 +29,123 @@ SKIPPED_DIRS: Final[frozenset[str]] = frozenset(
     {
         ".git",
         ".venv",
+        ".venv-spikes",
         "venv",
         "node_modules",
         "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".hypothesis",
         "build",
         "dist",
+        "target",
         "graphify-out",
         ".gladron",
+        ".gladron_brain",
+        "assets_zed",
+        "spikes",
+        "audit",
+        "docs",
+        "test-results",
+        "logs",
     }
 )
+
+
+def _is_skipped_dir(name: str) -> bool:
+    """Return True for virtualenv, cache, build, or internal directories."""
+    lowered = name.lower()
+    return (
+        name in SKIPPED_DIRS
+        or lowered.startswith(".venv")
+        or lowered.endswith("-venv")
+        or lowered.startswith(".gladron")
+    )
+
+
 MAX_FILE_BYTES: Final[int] = 1_000_000
 BUILTIN_SCHEMA_VERSION: Final[str] = "builtin-1"
 BUILTIN_LIMITS_NOTE: Final[str] = (
-    "ast fallback; limits: dynamic dispatch, re-exports, type-based method resolution"
+    "builtin multi-language indexer (Python AST, TypeScript/JavaScript, Rust)"
+)
+
+_TS_JS_EXTENSIONS: Final[dict[str, str]] = {
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+}
+_TS_DECL_PATTERNS: Final[tuple[tuple[re.Pattern[str], SymbolKind, bool], ...]] = (
+    (
+        re.compile(
+            r"^[ \t]*export\s+(?:default\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+        ),
+        SymbolKind.FUNCTION,
+        True,
+    ),
+    (
+        re.compile(r"^(?:async\s+)?function\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)"),
+        SymbolKind.FUNCTION,
+        True,
+    ),
+    (
+        re.compile(r"^[ \t]*export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)"),
+        SymbolKind.VARIABLE,
+        False,
+    ),
+    (
+        re.compile(
+            r"^[ \t]*export\s+(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+        ),
+        SymbolKind.CLASS,
+        True,
+    ),
+    (
+        re.compile(r"^(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)"),
+        SymbolKind.CLASS,
+        True,
+    ),
+    (
+        re.compile(r"^[ \t]*(?:export\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)"),
+        SymbolKind.INTERFACE,
+        True,
+    ),
+    (
+        re.compile(r"^[ \t]*(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)"),
+        SymbolKind.TYPE,
+        True,
+    ),
+    (
+        re.compile(r"^[ \t]*(?:export\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:=|<)"),
+        SymbolKind.TYPE,
+        True,
+    ),
+)
+_TS_IMPORT_RE: Final[re.Pattern[str]] = re.compile(
+    r"""(?m)^[ \t]*(?:import|export)\b[^;]*?\bfrom\s+["']([^"']+)["']|^[ \t]*import\s+["']([^"']+)["']"""
+)
+_RUST_FN_RE: Final[re.Pattern[str]] = re.compile(
+    r'^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?'
+    r'(?:(?:async|unsafe|const)\s+|extern\s+(?:"[^"]*"\s+)?)*'
+    r"fn\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_RUST_STRUCT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_RUST_ENUM_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?enum\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_RUST_TRAIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_RUST_MOD_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
+)
+_RUST_USE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);"
 )
 
 
@@ -75,40 +182,372 @@ def _find_calls(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.Cal
     return calls
 
 
+def _find_brace_block_end(lines: Sequence[str], start_idx: int, *, brace_expected: bool) -> int:
+    """Estimate 1-based inclusive end line for a JS/TS/Rust declaration."""
+    depth = 0
+    seen_open = False
+    max_scan = min(len(lines), start_idx + 2_000)
+    for idx in range(start_idx, max_scan):
+        line = lines[idx]
+        code = line.split("//", 1)[0]
+        opens = code.count("{")
+        closes = code.count("}")
+        if opens > 0:
+            seen_open = True
+        depth += opens - closes
+        if seen_open and depth <= 0:
+            return idx + 1
+        if not seen_open and (";" in code or (not brace_expected and idx > start_idx)):
+            return idx + 1
+        if not seen_open and not brace_expected and idx - start_idx >= 5:
+            return start_idx + 1
+    return max(start_idx + 1, min(len(lines), start_idx + 1))
+
+
+def _unique_symbol_id(rel_path: str, name: str, lineno: int, used_ids: set[str]) -> str:
+    base = f"{rel_path}::{name}"
+    if base not in used_ids:
+        used_ids.add(base)
+        return base
+    fallback = f"{base}@L{lineno}"
+    used_ids.add(fallback)
+    return fallback
+
+
+def _is_ts_component_or_fn(name: str, line: str) -> bool:
+    if name and name[0].isupper():
+        return True
+    markers = ("=>", "function(", "function (", "memo(", "forwardRef(")
+    return any(marker in line for marker in markers)
+
+
+def _parse_ts_js_file(
+    rel_path: str,
+    content: str,
+    language: str,
+) -> tuple[Symbol, list[Symbol], list[str]]:
+    """Extract FILE, function, component, class, interface, and type symbols plus ES imports."""
+    lines = content.splitlines()
+    total_lines = len(lines) or 1
+    file_id = f"{rel_path}::__file__"
+    used_ids: set[str] = {file_id}
+    file_sym = Symbol(
+        id=file_id,
+        name=Path(rel_path).name,
+        qualified_name=rel_path,
+        kind=SymbolKind.FILE,
+        file=rel_path,
+        line_start=1,
+        line_end=total_lines,
+        language=language,
+    )
+    decls: list[Symbol] = []
+    for idx, line in enumerate(lines):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("//") or stripped.startswith("/*"):
+            continue
+        matched_kind: SymbolKind | None = None
+        matched_name: str | None = None
+        brace_expected = True
+        for pattern, kind, expects_brace in _TS_DECL_PATTERNS:
+            match = pattern.match(line)
+            if match:
+                matched_name = match.group(1)
+                if kind == SymbolKind.VARIABLE:
+                    snippet = "\n".join(lines[idx : min(len(lines), idx + 4)])
+                    matched_kind = (
+                        SymbolKind.FUNCTION
+                        if _is_ts_component_or_fn(matched_name, snippet)
+                        else SymbolKind.VARIABLE
+                    )
+                    brace_expected = "{" in snippet
+                else:
+                    matched_kind = kind
+                    brace_expected = expects_brace
+                break
+        if matched_kind is None or matched_name is None:
+            continue
+        lineno = idx + 1
+        end_line = _find_brace_block_end(lines, idx, brace_expected=brace_expected)
+        sym_id = _unique_symbol_id(rel_path, matched_name, lineno, used_ids)
+        decls.append(
+            Symbol(
+                id=sym_id,
+                name=matched_name,
+                qualified_name=matched_name,
+                kind=matched_kind,
+                file=rel_path,
+                line_start=lineno,
+                line_end=end_line,
+                language=language,
+            )
+        )
+
+    imports: list[str] = []
+    for m in _TS_IMPORT_RE.finditer(content):
+        spec = m.group(1) or m.group(2)
+        if spec:
+            imports.append(spec)
+    return file_sym, decls, imports
+
+
+def _parse_rust_file(
+    rel_path: str,
+    content: str,
+) -> tuple[Symbol, list[Symbol], list[tuple[str, str]]]:
+    """Extract FILE, fn, and struct symbols plus mod/use imports from Rust source."""
+    lines = content.splitlines()
+    total_lines = len(lines) or 1
+    file_id = f"{rel_path}::__file__"
+    used_ids: set[str] = {file_id}
+    file_sym = Symbol(
+        id=file_id,
+        name=Path(rel_path).name,
+        qualified_name=rel_path,
+        kind=SymbolKind.FILE,
+        file=rel_path,
+        line_start=1,
+        line_end=total_lines,
+        language="rust",
+    )
+    decls: list[Symbol] = []
+    refs: list[tuple[str, str]] = []
+    for idx, line in enumerate(lines):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("//") or stripped.startswith("/*"):
+            continue
+        fn_match = _RUST_FN_RE.match(line)
+        if fn_match:
+            name = fn_match.group(1)
+            lineno = idx + 1
+            decls.append(
+                Symbol(
+                    id=_unique_symbol_id(rel_path, name, lineno, used_ids),
+                    name=name,
+                    qualified_name=name,
+                    kind=SymbolKind.FUNCTION,
+                    file=rel_path,
+                    line_start=lineno,
+                    line_end=_find_brace_block_end(lines, idx, brace_expected=True),
+                    language="rust",
+                )
+            )
+            continue
+        struct_match = _RUST_STRUCT_RE.match(line)
+        if struct_match:
+            name = struct_match.group(1)
+            lineno = idx + 1
+            decls.append(
+                Symbol(
+                    id=_unique_symbol_id(rel_path, name, lineno, used_ids),
+                    name=name,
+                    qualified_name=name,
+                    kind=SymbolKind.CLASS,
+                    file=rel_path,
+                    line_start=lineno,
+                    line_end=_find_brace_block_end(lines, idx, brace_expected=True),
+                    language="rust",
+                )
+            )
+            continue
+        enum_match = _RUST_ENUM_RE.match(line)
+        if enum_match:
+            name = enum_match.group(1)
+            lineno = idx + 1
+            decls.append(
+                Symbol(
+                    id=_unique_symbol_id(rel_path, name, lineno, used_ids),
+                    name=name,
+                    qualified_name=name,
+                    kind=SymbolKind.TYPE,
+                    file=rel_path,
+                    line_start=lineno,
+                    line_end=_find_brace_block_end(lines, idx, brace_expected=True),
+                    language="rust",
+                )
+            )
+            continue
+        trait_match = _RUST_TRAIT_RE.match(line)
+        if trait_match:
+            name = trait_match.group(1)
+            lineno = idx + 1
+            decls.append(
+                Symbol(
+                    id=_unique_symbol_id(rel_path, name, lineno, used_ids),
+                    name=name,
+                    qualified_name=name,
+                    kind=SymbolKind.INTERFACE,
+                    file=rel_path,
+                    line_start=lineno,
+                    line_end=_find_brace_block_end(lines, idx, brace_expected=True),
+                    language="rust",
+                )
+            )
+            continue
+        mod_match = _RUST_MOD_RE.match(line)
+        if mod_match:
+            refs.append(("mod", mod_match.group(1)))
+            continue
+        use_match = _RUST_USE_RE.match(line)
+        if use_match:
+            refs.append(("use", use_match.group(1).strip()))
+    return file_sym, decls, refs
+
+
+def _resolve_ts_import(
+    source_rel: str,
+    spec: str,
+    file_ids_by_rel: Mapping[str, str],
+) -> str | None:
+    """Resolve relative or `@/` ES module specifier to an indexed file symbol ID."""
+    base_dir = posixpath.dirname(source_rel)
+    candidates_base: list[str] = []
+    if spec.startswith("."):
+        joined = posixpath.normpath(posixpath.join(base_dir, spec))
+        candidates_base.append(joined)
+    elif spec.startswith("@/"):
+        sub = spec[2:].lstrip("/")
+        if "/" in source_rel:
+            src_root = source_rel.split("/src/", 1)[0]
+            prefix = f"{src_root}/src" if "/src/" in source_rel else "src"
+            candidates_base.append(posixpath.normpath(f"{prefix}/{sub}"))
+        candidates_base.append(posixpath.normpath(f"src/{sub}"))
+    else:
+        return None
+
+    exts = (
+        "",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        "/index.ts",
+        "/index.tsx",
+        "/index.js",
+        "/index.jsx",
+        "/index.mjs",
+    )
+    for base in candidates_base:
+        for ext in exts:
+            cand = f"{base}{ext}"
+            if cand in file_ids_by_rel:
+                return file_ids_by_rel[cand]
+    return None
+
+
+def _rust_crate_src_root(rel_path: str) -> str:
+    if "/src/" in rel_path:
+        return rel_path.split("/src/", 1)[0] + "/src"
+    if rel_path.startswith("src/"):
+        return "src"
+    return posixpath.dirname(rel_path)
+
+
+def _resolve_rust_ref(
+    source_rel: str,
+    ref_kind: str,
+    ref_val: str,
+    file_ids_by_rel: Mapping[str, str],
+) -> list[str]:
+    """Resolve Rust `mod` or `use` reference to indexed Rust file symbol IDs."""
+    cur_dir = posixpath.dirname(source_rel)
+    stem = Path(source_rel).stem
+    targets: list[str] = []
+
+    def _lookup_mod(parent_dir: str, mod_name: str) -> str | None:
+        prefix = f"{parent_dir}/" if parent_dir else ""
+        for cand in (f"{prefix}{mod_name}.rs", f"{prefix}{mod_name}/mod.rs"):
+            if cand in file_ids_by_rel:
+                return file_ids_by_rel[cand]
+        return None
+
+    if ref_kind == "mod":
+        mod_parent = cur_dir if stem in ("main", "lib", "mod") else (f"{cur_dir}/{stem}" if cur_dir else stem)
+        hit = _lookup_mod(mod_parent, ref_val)
+        if hit:
+            targets.append(hit)
+        return targets
+
+    cleaned = ref_val.split("{", 1)[0].split(" as ", 1)[0].strip().rstrip(":*")
+    parts = [p.strip() for p in cleaned.split("::") if p.strip()]
+    if not parts:
+        return targets
+    head = parts[0]
+    if head == "crate" and len(parts) >= 2:
+        root_dir = _rust_crate_src_root(source_rel)
+        hit = _lookup_mod(root_dir, parts[1])
+        if hit:
+            targets.append(hit)
+    elif head == "self" and len(parts) >= 2:
+        mod_parent = cur_dir if stem in ("main", "lib", "mod") else (f"{cur_dir}/{stem}" if cur_dir else stem)
+        hit = _lookup_mod(mod_parent, parts[1])
+        if hit:
+            targets.append(hit)
+    elif head == "super" and len(parts) >= 2:
+        parent_dir = posixpath.dirname(cur_dir) if stem in ("main", "lib", "mod") else cur_dir
+        hit = _lookup_mod(parent_dir, parts[1])
+        if hit:
+            targets.append(hit)
+    else:
+        for rel, fid in file_ids_by_rel.items():
+            if rel.endswith(f"/{head}.rs") or rel == f"{head}.rs" or rel.endswith(f"/{head}/mod.rs"):
+                targets.append(fid)
+                break
+    return targets
+
+
 def index_python_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGraph:
-    """Index Python source files in repository using local AST parsing."""
+    """Index Python, TypeScript/JavaScript, and Rust source files in repository."""
     notes: list[str] = []
     py_files: list[tuple[Path, str]] = []
+    ts_js_files: list[tuple[Path, str, str]] = []
+    rust_files: list[tuple[Path, str]] = []
+
+    def _classify_file(full_p: Path, rel_posix: str) -> None:
+        ext = full_p.suffix.lower()
+        if ext == ".py":
+            py_files.append((full_p, rel_posix))
+        elif ext in _TS_JS_EXTENSIONS:
+            ts_js_files.append((full_p, rel_posix, _TS_JS_EXTENSIONS[ext]))
+        elif ext == ".rs":
+            rust_files.append((full_p, rel_posix))
+
     if files is None:
         for root, dirs, filenames in os.walk(repo):
-            dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS]
+            dirs[:] = [d for d in dirs if not _is_skipped_dir(d)]
             for f in filenames:
-                if f.endswith(".py"):
-                    full_p = Path(root) / f
+                full_p = Path(root) / f
+                ext = full_p.suffix.lower()
+                if ext == ".py" or ext in _TS_JS_EXTENSIONS or ext == ".rs":
                     try:
                         if full_p.stat().st_size <= MAX_FILE_BYTES:
                             rel_posix = full_p.relative_to(repo).as_posix()
-                            py_files.append((full_p, rel_posix))
+                            _classify_file(full_p, rel_posix)
                     except OSError:
                         notes.append(f"stat error: {full_p}")
     else:
         for rel in files:
             full_p = repo / rel
-            if full_p.suffix == ".py" and full_p.is_file():
-                try:
-                    if full_p.stat().st_size <= MAX_FILE_BYTES:
-                        rel_posix = full_p.relative_to(repo).as_posix()
-                        py_files.append((full_p, rel_posix))
-                except OSError:
-                    notes.append(f"stat error: {rel}")
+            if full_p.is_file():
+                ext = full_p.suffix.lower()
+                if ext == ".py" or ext in _TS_JS_EXTENSIONS or ext == ".rs":
+                    try:
+                        if full_p.stat().st_size <= MAX_FILE_BYTES:
+                            rel_posix = full_p.relative_to(repo).as_posix()
+                            _classify_file(full_p, rel_posix)
+                    except OSError:
+                        notes.append(f"stat error: {rel}")
 
     py_files.sort(key=lambda t: t[1])
+    ts_js_files.sort(key=lambda t: t[1])
+    rust_files.sort(key=lambda t: t[1])
 
     symbols: list[Symbol] = []
     parsed_trees: dict[str, ast.Module] = {}
     module_map: dict[str, str] = {}  # module_name -> rel_path
 
-    # Phase 1: Parse AST and extract FILE, CLASS, FUNCTION, METHOD symbols
     for full_path, rel_path in py_files:
         try:
             content = full_path.read_text(encoding="utf-8", errors="replace")
@@ -193,7 +632,6 @@ def index_python_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGra
     symbols_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     edges: list[Edge] = []
 
-    # Phase 2: Structural CONTAINS edges
     for s in symbols:
         if s.kind == SymbolKind.CLASS or s.kind == SymbolKind.FUNCTION:
             # File -> Class / Function
@@ -233,7 +671,6 @@ def index_python_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGra
         elif s.kind in (SymbolKind.FUNCTION, SymbolKind.METHOD):
             functions_by_name.setdefault(s.name, []).append(s)
 
-    # Phase 3: IMPORTS, INHERITS, CALLS edges
     for rel_path, tree in parsed_trees.items():
         mod_name = module_name_for(rel_path)
         file_id = f"{rel_path}::{mod_name}"
@@ -472,14 +909,160 @@ def index_python_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGra
                             )
                         )
 
+    ts_file_ids: dict[str, str] = {}
+    ts_imports_by_file: dict[str, list[str]] = {}
+    for full_path, rel_path, language in ts_js_files:
+        try:
+            content = full_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        file_sym, decls, imports = _parse_ts_js_file(rel_path, content, language)
+        symbols.append(file_sym)
+        ts_file_ids[rel_path] = file_sym.id
+        ts_imports_by_file[rel_path] = imports
+        for decl in decls:
+            symbols.append(decl)
+            edges.append(
+                Edge(
+                    source=file_sym.id,
+                    target=decl.id,
+                    kind=EdgeKind.CONTAINS,
+                    confidence=Confidence.EXTRACTED,
+                    provenance="builtin",
+                )
+            )
+
+    seen_non_py_edges: set[tuple[str, str]] = set()
+    for rel_path, specs in ts_imports_by_file.items():
+        source_id = ts_file_ids[rel_path]
+        for spec in specs:
+            target_id = _resolve_ts_import(rel_path, spec, ts_file_ids)
+            if target_id and target_id != source_id and (source_id, target_id) not in seen_non_py_edges:
+                seen_non_py_edges.add((source_id, target_id))
+                edges.append(
+                    Edge(
+                        source=source_id,
+                        target=target_id,
+                        kind=EdgeKind.IMPORTS,
+                        confidence=Confidence.EXTRACTED,
+                        provenance="builtin",
+                    )
+                )
+
+    rust_file_ids: dict[str, str] = {}
+    rust_refs_by_file: dict[str, list[tuple[str, str]]] = {}
+    for full_path, rel_path in rust_files:
+        try:
+            content = full_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        file_sym, decls, refs = _parse_rust_file(rel_path, content)
+        symbols.append(file_sym)
+        rust_file_ids[rel_path] = file_sym.id
+        rust_refs_by_file[rel_path] = refs
+        for decl in decls:
+            symbols.append(decl)
+            edges.append(
+                Edge(
+                    source=file_sym.id,
+                    target=decl.id,
+                    kind=EdgeKind.CONTAINS,
+                    confidence=Confidence.EXTRACTED,
+                    provenance="builtin",
+                )
+            )
+
+    for rel_path, refs in rust_refs_by_file.items():
+        source_id = rust_file_ids[rel_path]
+        for ref_kind, ref_val in refs:
+            for target_id in _resolve_rust_ref(rel_path, ref_kind, ref_val, rust_file_ids):
+                if target_id != source_id and (source_id, target_id) not in seen_non_py_edges:
+                    seen_non_py_edges.add((source_id, target_id))
+                    edges.append(
+                        Edge(
+                            source=source_id,
+                            target=target_id,
+                            kind=EdgeKind.IMPORTS,
+                            confidence=Confidence.EXTRACTED,
+                            provenance="builtin",
+                        )
+                    )
+
     return CodeGraph(symbols=symbols, edges=edges, notes=notes)
 
 
-class ProbeResultTuple(NamedTuple):
-    """Named tuple representing probe outcome, compatible with both tuples and objects with .ok."""
+def _render_builtin_report(
+    graph: CodeGraph,
+    *,
+    provider: str,
+    commit: str | None,
+    languages: Sequence[str],
+) -> str:
+    """Deterministically generate GRAPH_REPORT.md summarizing the indexed code graph."""
+    symbols = list(graph.symbols.values())
+    degree_by_id: dict[str, int] = {s.id: 0 for s in symbols}
+    file_of_id: dict[str, str] = {s.id: s.file for s in symbols}
+    file_sym_counts: dict[str, int] = {}
+    for s in symbols:
+        file_sym_counts[s.file] = file_sym_counts.get(s.file, 0) + 1
 
-    ok: bool
-    detail: str
+    file_degree: dict[str, int] = {}
+    for edge in graph.edges:
+        if edge.source in degree_by_id:
+            degree_by_id[edge.source] += 1
+        if edge.target in degree_by_id:
+            degree_by_id[edge.target] += 1
+        src_file = file_of_id.get(edge.source)
+        tgt_file = file_of_id.get(edge.target)
+        if src_file:
+            file_degree[src_file] = file_degree.get(src_file, 0) + 1
+        if tgt_file and tgt_file != src_file:
+            file_degree[tgt_file] = file_degree.get(tgt_file, 0) + 1
+
+    top_files = sorted(
+        file_sym_counts.items(),
+        key=lambda item: (-file_degree.get(item[0], 0), -item[1], item[0]),
+    )[:15]
+    top_symbols = sorted(
+        symbols,
+        key=lambda s: (-degree_by_id.get(s.id, 0), s.file, s.name, s.id),
+    )[:20]
+
+    lang_str = ", ".join(languages) if languages else "none"
+    commit_line = f"- Commit: `{commit[:12]}`" if commit else "- Commit: `snapshot`"
+    lines: list[str] = [
+        "# Code Map Report",
+        "",
+        "## Summary",
+        f"- Provider: `{provider}`",
+        commit_line,
+        f"- Symbols (nodes): {len(symbols)}",
+        f"- Relationships (edges): {len(graph.edges)}",
+        f"- Languages: {lang_str}",
+        "",
+        "## Top Connected Files",
+    ]
+    if top_files:
+        for fpath, sym_cnt in top_files:
+            deg = file_degree.get(fpath, 0)
+            lines.append(f"- `{fpath}` ({sym_cnt} symbols, {deg} connections)")
+    else:
+        lines.append("- No source files indexed.")
+
+    lines.extend(["", "## Top Connected Symbols"])
+    if top_symbols:
+        for sym in top_symbols:
+            deg = degree_by_id.get(sym.id, 0)
+            lines.append(
+                f"- `{sym.name}` ({sym.kind.value}) in `{sym.file}` — {deg} connections"
+            )
+    else:
+        lines.append("- No symbols indexed.")
+
+    if graph.notes:
+        lines.extend(["", "## Notes", *(f"- {note}" for note in sorted(set(graph.notes))[:20])])
+
+    return "\n".join(lines) + "\n"
 
 
 class BuiltinAstProvider:
@@ -553,12 +1136,19 @@ class BuiltinAstProvider:
             "notes": sorted(merged_graph.notes),
         }
 
-        raw_json = json.dumps(doc, indent=2) + "\n"
-        (out_dir / "graph.json").write_text(raw_json, encoding="utf-8")
+        raw_json = json.dumps(doc, separators=(",", ":")) + "\n"
+        (out_dir / "graph.json").write_text(raw_json, encoding="utf-8", newline="\n")
 
         languages = sorted(
             {s.language for s in merged_graph.symbols.values() if s.language}
         )
+        report_md = _render_builtin_report(
+            merged_graph,
+            provider=self.name,
+            commit=commit,
+            languages=languages,
+        )
+        (out_dir / "GRAPH_REPORT.md").write_text(report_md, encoding="utf-8", newline="\n")
 
         return GraphSummary(
             provider=self.name,
@@ -568,7 +1158,7 @@ class BuiltinAstProvider:
             node_count=len(merged_graph.symbols),
             edge_count=len(merged_graph.edges),
             languages=languages,
-            degraded=True,
+            degraded=len(merged_graph.symbols) == 0,
             notes=[BUILTIN_LIMITS_NOTE, *all_notes],
         )
 

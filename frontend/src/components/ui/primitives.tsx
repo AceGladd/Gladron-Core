@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
+import { logUiEvent } from '../../api/uiLogger';
 
 export { SafeMarkdown } from '../SafeMarkdown';
 export type { SafeMarkdownProps } from '../SafeMarkdown';
@@ -349,6 +350,16 @@ export class ErrorBoundary extends React.Component<
   override componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
     // eslint-disable-next-line no-console
     console.error('ErrorBoundary caught unhandled error:', error, errorInfo);
+    logUiEvent({
+      category: 'ui.error',
+      level: 'ERROR',
+      component: 'ErrorBoundary',
+      message: error.message || error.name || 'Component render error',
+      detail: {
+        kind: 'react.error_boundary',
+        componentStack: (errorInfo.componentStack ?? '').trim().slice(0, 600),
+      },
+    });
   }
 
   reset = (): void => {

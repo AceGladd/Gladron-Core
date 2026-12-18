@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -37,6 +37,7 @@ from app.llm.model_sync import apply_unified_selection, provider_for_tool_id
 from app.llm.registry import ModelRegistry
 from app.memory.brain_store import validate_project_id
 from app.workers.cli_catalog import (
+    CORE_CLI_TOOL_IDS,
     SUPPORTED_CLI_TOOL_IDS,
     list_cli_catalog,
     probe_cli_tool,
@@ -368,13 +369,18 @@ def build_workers_router(
         return {"hooks": [_serialize_hook_status(s) for s in statuses], "git_initialized": True}
 
     @router.get("/api/workers/catalog", status_code=200)
-    async def get_workers_catalog() -> dict[str, Any]:
+    async def get_workers_catalog(
+        core_only: bool = Query(default=False),
+    ) -> dict[str, Any]:
         """Return built-in and custom coding CLI tools with live compatible models and setup guides."""
-        manifests, _errs = await asyncio.to_thread(_custom_manifests)
+        manifests: list[CliManifest] = []
+        if not core_only:
+            manifests, _errs = await asyncio.to_thread(_custom_manifests)
         tools = await asyncio.to_thread(
             list_cli_catalog,
             active_model_registry,
             custom_manifests=manifests,
+            tool_ids=CORE_CLI_TOOL_IDS if core_only else None,
         )
         return {
             "tools": [tool.model_dump() for tool in tools],

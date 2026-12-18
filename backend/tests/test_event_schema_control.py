@@ -133,11 +133,11 @@ def test_app_and_client(
 
 
 def test_all_21_event_types_registered() -> None:
-    """Verify all 21 required event models are registered and discoverable."""
+    """Verify all 22 required event models are registered and discoverable."""
     types = known_event_types()
-    assert len(types) == 21
-    assert len(EVENT_MODELS) == 21
-    assert len(SAMPLE_EVENT_PAYLOADS) == 21
+    assert len(types) == 22
+    assert len(EVENT_MODELS) == 22
+    assert len(SAMPLE_EVENT_PAYLOADS) == 22
     for t in types:
         assert t in EVENT_MODELS
         assert t in SAMPLE_EVENT_PAYLOADS
@@ -661,7 +661,7 @@ def test_export_api_docs_in_temp_dir(tmp_path: Path) -> None:
     md_content = ws_events_file.read_text(encoding="utf-8")
     assert "Event Envelope Specification" in md_content
     assert "Sequence Counters and Client Resynchronization Rules" in md_content
-    assert "Registered Event Payloads (21 Types)" in md_content
+    assert "Registered Event Payloads (22 Types)" in md_content
     assert "REST Endpoint Directory" in md_content
 
     for event_type in EVENT_MODELS:

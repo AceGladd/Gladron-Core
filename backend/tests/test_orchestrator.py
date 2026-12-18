@@ -456,7 +456,7 @@ async def test_pass_cycle_2_modules_auto_pilot_false_await_approval_and_completi
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
     commander = orchestrator.commander()
-    user = UserActor(name="bedirhan", channel="cli")
+    user = UserActor(name="operator", channel="cli")
 
     # Start loop
     runner.start_loop()
@@ -534,7 +534,7 @@ async def test_auto_pilot_cap_1_stops_after_one_advance(tmp_path: Path) -> None:
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
     commander = orchestrator.commander()
-    user = UserActor(name="bedirhan", channel="cli")
+    user = UserActor(name="operator", channel="cli")
 
     runner.start_loop()
     await asyncio.sleep(0.01)
@@ -609,7 +609,7 @@ async def test_failure_then_success_on_attempt_2(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     for _ in range(60):
         st, _ = services.fsm.get_state(pid)
@@ -674,7 +674,7 @@ async def test_five_failures_halts_max_attempts(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     for _ in range(80):
         st, _ = services.fsm.get_state(pid)
@@ -716,7 +716,7 @@ async def test_infra_failure_blocked_infra_and_resume_same_attempt(tmp_path: Pat
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
     commander = orchestrator.commander()
-    user = UserActor(name="bedirhan", channel="cli")
+    user = UserActor(name="operator", channel="cli")
 
     runner.start_loop()
     await asyncio.sleep(0.01)
@@ -792,7 +792,7 @@ async def test_quota_pause_and_auto_resume(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     # Will hit quota and transition to PAUSED
     for _ in range(40):
@@ -847,7 +847,7 @@ async def test_stall_leads_to_halted_stalled(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     for _ in range(50):
         st, _ = services.fsm.get_state(pid)
@@ -904,7 +904,7 @@ async def test_policy_tamper_streak_halted_policy(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     for _ in range(70):
         st, _ = services.fsm.get_state(pid)
@@ -941,7 +941,7 @@ async def test_merge_conflict_awaiting_decision(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     for _ in range(50):
         st, _ = services.fsm.get_state(pid)
@@ -978,7 +978,7 @@ async def test_unexpected_handler_exception_paused(tmp_path: Path) -> None:
     runner.start_loop()
     await asyncio.sleep(0.01)
 
-    commander.start(pid, user=UserActor(name="bedirhan", channel="cli"))
+    commander.start(pid, user=UserActor(name="operator", channel="cli"))
 
     for _ in range(50):
         st, _ = services.fsm.get_state(pid)
@@ -1049,7 +1049,7 @@ async def test_abort_during_working(tmp_path: Path) -> None:
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
     commander = orchestrator.commander()
-    user = UserActor(name="bedirhan", channel="cli")
+    user = UserActor(name="operator", channel="cli")
 
     runner.start_loop()
     await asyncio.sleep(0.01)
@@ -1106,7 +1106,7 @@ async def test_emergency_pause_during_working(tmp_path: Path) -> None:
     orchestrator = Orchestrator(services, halt_reporter)
     runner = orchestrator.runner(pid)
     commander = orchestrator.commander()
-    user = UserActor(name="bedirhan", channel="cli")
+    user = UserActor(name="operator", channel="cli")
 
     runner.start_loop()
     await asyncio.sleep(0.01)

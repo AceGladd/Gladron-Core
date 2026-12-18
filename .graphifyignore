@@ -1,0 +1,30 @@
+node_modules/
+.venv/
+venv/
+dist/
+build/
+.git/
+graphify-out/
+.gladron/
+__pycache__/
+*.log
+
+# GLADRON:BEGIN ignore
+.venv/
+node_modules/
+dist/
+build/
+target/
+*.lock
+package-lock.json
+pnpm-lock.yaml
+uv.lock
+graphify-out/
+.gladron_brain/archive/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+secrets/
+credentials/
+# GLADRON:END ignore

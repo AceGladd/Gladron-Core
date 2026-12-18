@@ -15,7 +15,9 @@ import type {
   ApproveAnalysisRequest,
   CreateProjectRequest,
   FolderInspection,
+  PatchProjectRequest,
   PickFolderResponse,
+  PrepareProjectStatusResponse,
   ProjectItemResponse,
 } from "../api/types";
 import { useRunStore } from "./run";
@@ -40,11 +42,14 @@ export interface ProjectsState {
   projects: ProjectSummary[];
   activeProjectId: string | null;
   analysis: Record<string, AnalysisState>;
+  prepareStatus: Record<string, PrepareProjectStatusResponse>;
   loading: boolean;
   error: string | null;
   load: () => Promise<void>;
   select: (id: string | null) => Promise<void>;
   create: (body: CreateProjectRequest) => Promise<ProjectSummary>;
+  updateProject: (pid: string, body: PatchProjectRequest) => Promise<ProjectSummary>;
+  remove: (pid: string) => Promise<void>;
   inspect: (path: string) => Promise<FolderInspection>;
   pickFolder: () => Promise<PickFolderResponse>;
   addRoot: (path: string) => Promise<AddRootResponse>;
@@ -53,6 +58,8 @@ export interface ProjectsState {
     pid: string,
     opts: ApproveAnalysisRequest,
   ) => Promise<void>;
+  loadPrepareStatus: (pid: string) => Promise<PrepareProjectStatusResponse>;
+  prepareProject: (pid: string, opts?: { force?: boolean }) => Promise<void>;
   stopAnalysisPolling: () => void;
 }
 
@@ -60,6 +67,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
   projects: [],
   activeProjectId: null,
   analysis: {},
+  prepareStatus: {},
   loading: false,
   error: null,
 
@@ -100,6 +108,47 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
       set({
         loading: false,
         error: err instanceof Error ? err.message : "Failed to create project",
+      });
+      throw err;
+    }
+  },
+
+  remove: async (pid: string): Promise<void> => {
+    clearAnalysisPoll();
+    set({ error: null });
+    try {
+      await projectsApi.remove(pid);
+      set((state) => {
+        const nextAnalysis = { ...state.analysis };
+        delete nextAnalysis[pid];
+        return {
+          projects: state.projects.filter((project) => project.id !== pid),
+          activeProjectId: state.activeProjectId === pid ? null : state.activeProjectId,
+          analysis: nextAnalysis,
+        };
+      });
+    } catch (err: unknown) {
+      set({
+        error: err instanceof Error ? err.message : "Failed to remove project",
+      });
+      throw err;
+    }
+  },
+
+  updateProject: async (
+    pid: string,
+    body: PatchProjectRequest,
+  ): Promise<ProjectSummary> => {
+    set({ error: null });
+    try {
+      const updated = await projectsApi.update(pid, body);
+      set((state) => ({
+        projects: state.projects.map((p) => (p.id === pid ? updated : p)),
+      }));
+      return updated;
+    } catch (err: unknown) {
+      set({
+        error: err instanceof Error ? err.message : "Failed to update project settings",
       });
       throw err;
     }
@@ -188,6 +237,56 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
   stopAnalysisPolling: (): void => {
     clearAnalysisPoll();
   },
+
+  loadPrepareStatus: async (pid: string): Promise<PrepareProjectStatusResponse> => {
+    const status = await projectsApi.prepareStatus(pid);
+    set((state) => ({
+      prepareStatus: { ...state.prepareStatus, [pid]: status },
+      projects: status.is_prepared
+        ? state.projects.map((p) => (p.id === pid ? { ...p, is_prepared: true } : p))
+        : state.projects,
+    }));
+    return status;
+  },
+
+  prepareProject: async (pid: string, opts?: { force?: boolean }): Promise<void> => {
+    const initial = await projectsApi.prepare(pid, { force: Boolean(opts?.force) });
+    set((state) => ({
+      prepareStatus: { ...state.prepareStatus, [pid]: initial },
+    }));
+    if (initial.is_prepared || initial.status === "ready" || initial.status === "failed") {
+      if (initial.is_prepared) {
+        set((state) => ({
+          projects: state.projects.map((p) => (p.id === pid ? { ...p, is_prepared: true } : p)),
+        }));
+      }
+      return;
+    }
+
+    const deadline = Date.now() + ANALYSIS_POLL_MAX_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const next = await get().loadPrepareStatus(pid);
+      if (next.is_prepared || next.status === "ready" || next.status === "failed") {
+        break;
+      }
+    }
+  },
 }));
+
+export function isSelfUpdateProject(project: {
+  id?: string | undefined;
+  name?: string | undefined;
+  repo_path?: string | undefined;
+}): boolean {
+  const idLower = (project.id ?? "").trim().toLowerCase();
+  const nameLower = (project.name ?? "").trim().toLowerCase();
+  const normRepo = (project.repo_path ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return (
+    idLower === "gladron_core" ||
+    nameLower === "gladron_core" ||
+    normRepo.endsWith("/gladron_core")
+  );
+}
 
 export const projectsStore = useProjectsStore;

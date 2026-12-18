@@ -1,5 +1,6 @@
-import type { ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import createDOMPurify from 'dompurify';
+import { Check, Copy } from 'lucide-react';
 
 export interface SafeMarkdownProps {
   source: string;
@@ -29,7 +30,6 @@ const ALLOWED_TAGS: string[] = [
 
 const ALLOWED_ATTR: string[] = ['href', 'title', 'class'];
 
-// Initialize purifier supporting browser, jsdom, and node environments
 const purifier =
   typeof createDOMPurify.sanitize === 'function'
     ? createDOMPurify
@@ -39,7 +39,6 @@ const purifier =
           : undefined
       );
 
-// Setup DOMPurify hook to force security policies on links
 purifier.addHook('afterSanitizeAttributes', (node: Element) => {
   if (node.tagName === 'A') {
     const rawHref = node.getAttribute('href');
@@ -53,10 +52,7 @@ purifier.addHook('afterSanitizeAttributes', (node: Element) => {
     if (isHttp) {
       node.setAttribute('target', '_blank');
       node.setAttribute('rel', 'noopener noreferrer');
-    } else if (isRelative) {
-      // Relative links allowed as-is
-    } else {
-      // Disallow javascript:, data:, and all other dangerous or non-http protocols
+    } else if (!isRelative) {
       node.removeAttribute('href');
     }
   }
@@ -205,22 +201,200 @@ function renderMarkdownSubset(raw: string): string {
   return htmlBlocks.join('');
 }
 
+type MarkdownSegment =
+  | { kind: 'markdown'; content: string }
+  | { kind: 'code'; language: string; code: string };
+
+function splitMarkdownSegments(raw: string): MarkdownSegment[] {
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized.split('\n');
+  const segments: MarkdownSegment[] = [];
+  let markdownLines: string[] = [];
+  let inCodeBlock = false;
+  let codeLanguage = '';
+  let codeLines: string[] = [];
+
+  const flushMarkdown = (): void => {
+    if (markdownLines.length > 0) {
+      segments.push({ kind: 'markdown', content: markdownLines.join('\n') });
+      markdownLines = [];
+    }
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      if (inCodeBlock) {
+        segments.push({
+          kind: 'code',
+          language: codeLanguage,
+          code: codeLines.join('\n'),
+        });
+        inCodeBlock = false;
+        codeLanguage = '';
+        codeLines = [];
+      } else {
+        flushMarkdown();
+        const rawLang = trimmed.slice(3).trim().split(/\s+/)[0] ?? '';
+        codeLanguage = rawLang.replace(/[^a-zA-Z0-9_+#.-]/g, '');
+        inCodeBlock = true;
+        codeLines = [];
+      }
+      continue;
+    }
+
+    if (inCodeBlock) {
+      codeLines.push(line);
+    } else {
+      markdownLines.push(line);
+    }
+  }
+
+  if (inCodeBlock) {
+    segments.push({
+      kind: 'code',
+      language: codeLanguage,
+      code: codeLines.join('\n'),
+    });
+  } else {
+    flushMarkdown();
+  }
+
+  return segments;
+}
+
+async function copyCodeToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      document.body.removeChild(el);
+    }
+  }
+  return false;
+}
+
+function InteractiveCodeBlock({
+  language,
+  code,
+}: {
+  language: string;
+  code: string;
+}): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = (): void => {
+    void copyCodeToClipboard(code).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1800);
+    });
+  };
+
+  return (
+    <div
+      data-testid="markdown-code-block"
+      className="my-2 overflow-hidden rounded-lg border border-border/80 bg-background/80"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-raised/80 px-2.5 py-1 text-[0.625rem]">
+        <span
+          data-testid="code-block-language"
+          className="font-mono uppercase tracking-wider text-muted"
+        >
+          {language}
+        </span>
+        <button
+          type="button"
+          data-testid="code-block-copy-btn"
+          aria-label={copied ? 'Copied!' : 'Copy code'}
+          onClick={handleCopy}
+          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[0.625rem] font-medium text-muted transition-colors hover:bg-card hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        >
+          {copied ? (
+            <>
+              <Check size={11} className="text-success" aria-hidden="true" />
+              <span>Copied!</span>
+            </>
+          ) : (
+            <>
+              <Copy size={11} aria-hidden="true" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="select-text overflow-x-auto p-2.5 text-[0.75rem] leading-relaxed">
+        <code className="select-text font-mono">{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 export function SafeMarkdown({ source, className }: SafeMarkdownProps): ReactElement {
   const isTruncated = source.length > MAX_SOURCE_LENGTH;
   const processedSource = isTruncated ? source.slice(0, MAX_SOURCE_LENGTH) : source;
-
-  const rawHtml = renderMarkdownSubset(processedSource);
-  const sanitizedHtml = purifier.sanitize(rawHtml, {
-    ALLOWED_TAGS,
-    ALLOWED_ATTR,
-    ALLOW_DATA_ATTR: false,
-  });
+  const segments = splitMarkdownSegments(processedSource);
 
   return (
-    <div className={className}>
-      <div
-        dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-      />
+    <div className={`select-text ${className ?? ''}`.trim()}>
+      {segments.map((segment, index) => {
+        if (segment.kind === 'code') {
+          return (
+            <InteractiveCodeBlock
+              key={`code-${index}`}
+              language={segment.language}
+              code={segment.code}
+            />
+          );
+        }
+        const rawHtml = renderMarkdownSubset(segment.content);
+        const sanitizedHtml = purifier.sanitize(rawHtml, {
+          ALLOWED_TAGS,
+          ALLOWED_ATTR,
+          ALLOW_DATA_ATTR: false,
+        });
+        return (
+          <div
+            key={`md-${index}`}
+            className="select-text"
+            dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+          />
+        );
+      })}
       {isTruncated && (
         <div
           role="status"

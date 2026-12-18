@@ -31,6 +31,7 @@ __all__ = [
     "WorkspaceRoots",
     "check_user_folder",
     "inspect_folder",
+    "is_skipped_dir",
 ]
 
 MAX_ENTRIES: Final[int] = 20_000
@@ -43,13 +44,25 @@ SKIP_DIRS: Final[frozenset[str]] = frozenset({
     ".git",
     "node_modules",
     ".venv",
+    ".venv-spikes",
     "venv",
     "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".hypothesis",
     "dist",
     "build",
     "target",
     ".next",
+    ".gladron_brain",
 })
+
+
+def is_skipped_dir(name: str) -> bool:
+    """Return True when a directory should be omitted from repo inspection and indexing."""
+    lowered = name.lower()
+    return name in SKIP_DIRS or lowered.startswith(".venv") or lowered.endswith("-venv")
 
 EMPTY_IGNORE: Final[frozenset[str]] = frozenset({
     ".git",
@@ -285,7 +298,7 @@ def _inspect(root: Path) -> FolderInspection:
 
             non_ignored_content = True
             if is_dir:
-                if name in SKIP_DIRS:
+                if is_skipped_dir(name):
                     continue
                 if depth + 1 > MAX_DEPTH:
                     truncated = True

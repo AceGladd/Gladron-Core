@@ -402,3 +402,167 @@ def test_router_enforces_token_auth_and_custom_dependency(tmp_path: Path) -> Non
             )
     finally:
         recorder.close()
+
+
+def test_error_ledger_auto_capture_native_log_and_clear_endpoints(tmp_path: Path) -> None:
+    """ERROR events and native desktop logs persist to error_events.jsonl and clear cleanly."""
+    recorder = FlightRecorder(tmp_path, session_id="sess-err-ledger")
+    try:
+        recorder.record(
+            source="backend",
+            category="runtime.fail",
+            level="ERROR",
+            component="WorkerPool",
+            message=f"Failed to spawn with secret {'sk-' + '1234567890abcdefghijklmnop'}",
+            detail={"code": "WORKER_SPAWN_ERR"},
+        )
+
+        # Simulate native Windows C# desktop host error line
+        native_log = tmp_path / "native-desktop.log"
+        native_log.write_text(
+            "[2026-11-15T20:00:00Z] [ERROR] WebViewHost: WebView2 core initialization failed\n",
+            encoding="utf-8",
+        )
+
+        token_auth = TokenAuth("e" * 40)
+        app = create_app(
+            settings=Settings(),
+            token_auth=token_auth,
+            routers=[build_flight_log_router(token_auth=token_auth, recorder=recorder)],
+        )
+        headers = {"Authorization": f"Bearer {token_auth.token}"}
+
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            posted = client.post(
+                "/api/logs/error-event",
+                headers=headers,
+                json={
+                    "source": "ui",
+                    "level": "ERROR",
+                    "category": "ui.render",
+                    "component": "ChatWorkspace",
+                    "message": f"Unhandled token {'sk-' + 'abcdef1234567890abcdef'}",
+                    "error_code": "UI_CRASH",
+                    "http_status": 500,
+                },
+            )
+            assert posted.status_code == 200
+            posted_id = posted.json()["id"]
+            assert "sk-abcdef" not in posted.json()["message"]
+
+            listed = client.get("/api/logs/error-events", headers=headers)
+            assert listed.status_code == 200
+            payload = listed.json()
+            assert payload["unresolved_count"] >= 3
+            sources = {ev["source"] for ev in payload["events"]}
+            assert {"backend", "desktop", "ui"}.issubset(sources)
+            assert all("sk-1234567890" not in ev["message"] for ev in payload["events"])
+
+            # Clear a single event by ID
+            clear_one = client.post(
+                "/api/logs/error-events/clear",
+                headers=headers,
+                json={"ids": [posted_id]},
+            )
+            assert clear_one.status_code == 200
+            assert clear_one.json()["cleared"] == 1
+
+            # Clear all remaining unresolved events
+            clear_all = client.post(
+                "/api/logs/error-events/clear",
+                headers=headers,
+                json={},
+            )
+            assert clear_all.status_code == 200
+            assert clear_all.json()["unresolved_count"] == 0
+    finally:
+        recorder.close()
+
+
+def test_native_desktop_errors_multi_path_patterns_and_stable_clear_ids(tmp_path: Path) -> None:
+    """Native ledger scans multiple log paths, parses new markers, and keeps IDs stable."""
+    logs_dir = tmp_path / "appdata_logs"
+    repo_logs = tmp_path / "repo_logs"
+    repo_logs.mkdir(parents=True, exist_ok=True)
+    primary_log = logs_dir / "native-desktop.log"
+    repo_log = repo_logs / "native-desktop.log"
+
+    recorder = FlightRecorder(
+        logs_dir,
+        native_log_paths=(primary_log, repo_log),
+    )
+    try:
+        info_json = '{"ts":"2026-11-16T01:00:00Z","level":"INFO","msg":"ok"}'
+        err_json = '{"ts":"2026-11-16T01:00:01Z","level":"ERROR","msg":"uvicorn fail"}'
+        repo_log.write_text(
+            "\n".join(
+                [
+                    f"[2026-11-16T01:00:00Z] [backend-stderr] {info_json}",
+                    f"[2026-11-16T01:00:01Z] [backend-stderr] {err_json}",
+                    "[2026-11-16T01:00:02Z] [webview-error] unhandled rejection",
+                    "[2026-11-16T01:00:03Z] Graceful shutdown timed out; terminating tree.",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        events, unresolved, total = recorder.list_error_events()
+        assert total == 3
+        assert unresolved == 3
+        messages = [e.message for e in events]
+        assert any("uvicorn fail" in m for m in messages)
+        assert any("[webview-error]" in m for m in messages)
+        assert any("Graceful shutdown timed out" in m for m in messages)
+        assert not any("level\":\"INFO\"" in m for m in messages)
+
+        # Clear all current native events, then prepend/append log lines; cleared IDs stay resolved.
+        cleared_ids = [e.id for e in events]
+        recorder.clear_error_events(ids=cleared_ids)
+        _, after_clear_unresolved, _ = recorder.list_error_events()
+        assert after_clear_unresolved == 0
+
+        existing = repo_log.read_text(encoding="utf-8")
+        repo_log.write_text(
+            "[2026-11-16T00:59:59Z] [INFO] earlier startup line\n"
+            + existing
+            + "[2026-11-16T01:00:04Z] [INFO] trailing info line\n",
+            encoding="utf-8",
+        )
+        all_events, unresolved_after_append, total_after_append = recorder.list_error_events(
+            include_resolved=True
+        )
+        assert total_after_append == 3
+        assert unresolved_after_append == 0
+        assert {e.id for e in all_events} == set(cleared_ids)
+    finally:
+        recorder.close()
+
+
+def test_native_error_line_excludes_benign_proactor_and_webview_timeout_noise(
+    tmp_path: Path,
+) -> None:
+    """WinError 10054 Proactor resets and webview signal timeout noise are excluded from ledger."""
+    logs_dir = tmp_path / "logs"
+    native_log = logs_dir / "native-desktop.log"
+    recorder = FlightRecorder(logs_dir, native_log_paths=(native_log,))
+    try:
+        native_log.write_text(
+            "\n".join(
+                [
+                    "[2026-11-20T01:00:00Z] [backend-stderr] Exception in callback "
+                    "_ProactorBasePipeTransport._call_connection_lost()",
+                    "[2026-11-20T01:00:01Z] [backend-stderr] ConnectionResetError: "
+                    "[WinError 10054] An existing connection was forcibly closed",
+                    "[2026-11-20T01:00:02Z] [webview-error] TimeoutError: signal timed out",
+                    "[2026-11-20T01:00:03Z] [webview-error] TypeError: Cannot read properties of null",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        events, unresolved, total = recorder.list_error_events()
+        assert total == 1
+        assert unresolved == 1
+        assert "TypeError: Cannot read properties of null" in events[0].message
+    finally:
+        recorder.close()

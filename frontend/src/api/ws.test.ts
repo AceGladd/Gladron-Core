@@ -425,6 +425,29 @@ describe("StreamClient & WebSocket Events", () => {
     client.close();
   });
 
+  it("resets heartbeat timer cleanly on server control ping without dropping", async () => {
+    const { client, receivedEvents } = createTestClient();
+
+    await client.connect(0);
+    const socket = currentSocket;
+    socket?.open();
+
+    // Advance 25s, receive server ping control frame, then advance 30s more (>45s total)
+    vi.advanceTimersByTime(25_000);
+    socket?.sendServerMessage(
+      JSON.stringify({ type: "ping", ts: "2026-11-16T00:00:25Z" }),
+    );
+    await flushAsync();
+
+    vi.advanceTimersByTime(30_000);
+    expect(socket?.isClosed).toBe(false);
+    expect(client.getStatus()).toBe("open");
+    expect(client.stats.dropped).toBe(0);
+    expect(receivedEvents).toHaveLength(0);
+
+    client.close();
+  });
+
   it("tracks status transitions correctly", async () => {
     const statuses: StreamStatus[] = [];
     const { client } = createTestClient({
@@ -451,7 +474,7 @@ describe("StreamClient & WebSocket Events", () => {
   });
 
   describe("Event Specification Contract", () => {
-    it("asserts EVENT_TYPES exactly matches the 21 event types in docs/ws-events.md", () => {
+    it("asserts EVENT_TYPES exactly matches the 22 event types in docs/ws-events.md", () => {
       const docPath = path.resolve(__dirname, "../../../docs/ws-events.md");
       expect(fs.existsSync(docPath)).toBe(true);
 
@@ -469,11 +492,11 @@ describe("StreamClient & WebSocket Events", () => {
         }
       }
 
-      expect(parsedDocTypes.length).toBe(21);
+      expect(parsedDocTypes.length).toBe(22);
       expect(EVENT_TYPES).toEqual(parsedDocTypes);
     });
 
-    it("verifies parseEnvelope correctly validates each of the 21 event payload structures", () => {
+    it("verifies parseEnvelope correctly validates each of the 22 event payload structures", () => {
       for (const evType of EVENT_TYPES) {
         let validPayload: Record<string, unknown> = {};
 
@@ -603,6 +626,16 @@ describe("StreamClient & WebSocket Events", () => {
               tokens_out: 20,
             };
             break;
+          case "chat_task_stage":
+            validPayload = {
+              chat_id: "chat-1",
+              stage: "planning",
+              attempt: 1,
+              max_attempts: 3,
+              message: "Planning task execution",
+              detail: {},
+            };
+            break;
         }
 
         const envelopeStr = JSON.stringify({
@@ -619,5 +652,52 @@ describe("StreamClient & WebSocket Events", () => {
         expect(parsed?.type).toBe(evType);
       }
     });
+  });
+
+  it("uses bound global timers without throwing Illegal invocation under strict receiver checks", async () => {
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+
+    const strictSetTimeout = function (
+      this: unknown,
+      handler: (...args: unknown[]) => void,
+      timeout?: number,
+      ...args: unknown[]
+    ): ReturnType<typeof setTimeout> {
+      if (this !== globalThis) {
+        throw new TypeError("Illegal invocation");
+      }
+      return origSetTimeout.call(globalThis, handler, timeout, ...args);
+    };
+
+    const strictClearTimeout = function (
+      this: unknown,
+      handle: ReturnType<typeof setTimeout> | number | undefined,
+    ): void {
+      if (this !== globalThis) {
+        throw new TypeError("Illegal invocation");
+      }
+      origClearTimeout.call(globalThis, handle);
+    };
+
+    Reflect.set(globalThis, "setTimeout", strictSetTimeout);
+    Reflect.set(globalThis, "clearTimeout", strictClearTimeout);
+
+    try {
+      const { client } = createTestClient();
+      await client.connect(0);
+      currentSocket?.open();
+
+      // Unexpected close triggers reconnect timer scheduling (default setTimer).
+      currentSocket?.close();
+      await flushAsync();
+
+      // Closing client clears pending reconnect timer (default clearTimer).
+      client.close();
+      expect(client.getStatus()).toBe("closed");
+    } finally {
+      Reflect.set(globalThis, "setTimeout", origSetTimeout);
+      Reflect.set(globalThis, "clearTimeout", origClearTimeout);
+    }
   });
 });

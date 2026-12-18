@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from typing import Final, Protocol
 
 from app.core.types import ProbeResult
 from app.llm.prompts import build_gui_nudge
+from app.notify.base import Notifier, build_notification
 from app.workers.base import (
     DispatchHandle,
     TaskPackage,
@@ -130,3 +132,42 @@ class McpFileAdapter(WorkerAdapter):
         cwd_str = handle.extra.get("cwd")
         if cwd_str:
             await asyncio.to_thread(_write_cancel_marker, Path(cwd_str))
+
+
+class LocalNudgeChannel:
+    """NudgeChannel writing .gladron/MCP_NUDGE.md and dispatching UI notifications."""
+
+    def __init__(self, *, notifier_fn: Callable[[], Notifier]) -> None:
+        self._notifier_fn = notifier_fn
+
+    def available(self) -> bool:
+        """Return True because local pull-channel file + notifier dispatch is always ready."""
+        return True
+
+    async def nudge(self, task: TaskPackage, text: str) -> None:
+        """Persist MCP nudge instructions in cwd and notify the active UI notifier."""
+        nudge_file = task.cwd / ".gladron" / "MCP_NUDGE.md"
+        await asyncio.to_thread(self._write_nudge_file, nudge_file, text)
+        notification = build_notification(
+            "decision_needed",
+            task.project_id,
+            what=f"Module {task.module_order} ready via MCP pull-channel",
+            module_order=task.module_order,
+        )
+        await asyncio.to_thread(self._notifier_fn().notify, notification)
+
+    @staticmethod
+    def _write_nudge_file(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        path.write_text(normalized + "\n", encoding="utf-8", newline="\n")
+
+
+def has_local_mcp_config() -> bool:
+    """Return True if an Antigravity or local workspace MCP config file exists."""
+    user_profile = os.environ.get("USERPROFILE")
+    if user_profile and user_profile.strip():
+        agy_mcp = Path(user_profile.strip()) / ".gemini" / "antigravity" / "mcp_config.json"
+        if agy_mcp.is_file():
+            return True
+    return False

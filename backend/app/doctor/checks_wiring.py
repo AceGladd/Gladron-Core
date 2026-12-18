@@ -34,7 +34,9 @@ _ENTRY_PREFIXES: Final[tuple[str, ...]] = (
     "app.doctor.deep_scan",
     "app.db.migrations.",
 )
-_TS_API_PATH_RE: Final[re.Pattern[str]] = re.compile(r"""[`'"](/api/[A-Za-z0-9_/${}.-]+)[`'"]""")
+_TS_API_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"""[`'"](/api/(?:[A-Za-z0-9_/.{}-]|\$\{[^}]+\})+)[`'"]"""
+)
 _PY_ROUTE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"""prefix\s*=\s*['"](/api[^'"]*)['"]""")
 _PY_ROUTE_DECORATOR_RE: Final[re.Pattern[str]] = re.compile(
     r"""@\w+\.(?:get|post|put|patch|delete|websocket)\(\s*['"]([^'"]*)['"]"""
@@ -202,6 +204,50 @@ def _normalize_api_path(raw: str) -> str:
     return re.sub(r"\{[^}]+\}", "{param}", clean)
 
 
+def _collect_fastapi_api_paths(fastapi_app: Any) -> set[str]:
+    """Extract normalized `/api*` paths from a FastAPI/Starlette app, unwrapping included routers."""
+    backend_paths: set[str] = set()
+    routes = getattr(fastapi_app, "routes", None)
+    if routes is None:
+        return backend_paths
+
+    def _add_if_api(raw_path: object) -> None:
+        if isinstance(raw_path, str) and raw_path.startswith("/api"):
+            backend_paths.add(_normalize_api_path(raw_path))
+
+    def _walk(route_seq: Any, prefix: str = "") -> None:
+        for route in route_seq:
+            if hasattr(route, "effective_route_contexts"):
+                for ctx in route.effective_route_contexts():
+                    ctx_path = getattr(ctx, "path", None)
+                    if isinstance(ctx_path, str):
+                        _add_if_api(ctx_path)
+                    else:
+                        orig = getattr(ctx, "original_route", None)
+                        _add_if_api(getattr(orig, "path", None))
+                continue
+            sub_routes = getattr(route, "routes", None)
+            if sub_routes is not None and not hasattr(route, "endpoint"):
+                sub_prefix = prefix + str(getattr(route, "path", "") or "")
+                _walk(sub_routes, sub_prefix)
+                continue
+            raw = getattr(route, "path", None)
+            if isinstance(raw, str):
+                _add_if_api(f"{prefix}{raw}" if prefix else raw)
+
+    try:
+        from fastapi.routing import iter_route_contexts
+
+        for route_ctx in iter_route_contexts(routes):
+            _add_if_api(getattr(route_ctx, "path", None))
+    except Exception:
+        _walk(routes)
+
+    if not backend_paths:
+        _walk(routes)
+    return backend_paths
+
+
 def scan_frontend_backend_routes(
     repo_root: Path,
     fastapi_app: Any | None = None,
@@ -216,10 +262,7 @@ def scan_frontend_backend_routes(
 
     backend_paths: set[str] = set()
     if fastapi_app is not None and hasattr(fastapi_app, "routes"):
-        for route in fastapi_app.routes:
-            p = getattr(route, "path", None)
-            if isinstance(p, str) and p.startswith("/api"):
-                backend_paths.add(_normalize_api_path(p))
+        backend_paths = _collect_fastapi_api_paths(fastapi_app)
     else:
         api_dir = repo_root / "backend" / "app" / "api"
         if api_dir.is_dir():

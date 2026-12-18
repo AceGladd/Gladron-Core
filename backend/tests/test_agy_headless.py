@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -88,17 +90,21 @@ def _make_task(cwd: Path, *, prompt_text: str = "# Prompt\nRun task\n") -> TaskP
     )
 
 
-def test_facts_loading_default_has_missing_keys() -> None:
+def test_facts_loading_default_is_verified_and_complete() -> None:
     facts = load_agy_facts()
-    assert facts.source == "spikes/out/s01"
+    assert facts.source == "agy.exe 1.5.9 --help and headless stream-json verification"
     assert facts.reviewed is True
-    # Default facts from unverified spike have missing required fields
-    assert "executable" in facts.missing
-    assert "print_flag" in facts.missing
-    assert "prompt_via" in facts.missing
-    assert "cwd_mode" in facts.missing
-    assert "type_key" in facts.missing
-    assert "final_types" in facts.missing
+    assert facts.missing == ()
+    assert facts.executable == ("agy",)
+    assert facts.print_flag == "-p"
+    assert facts.json_flag == "--output-format"
+    assert facts.stream_flag == "stream-json"
+    assert facts.mode_flags == ("--mode", "accept-edits")
+    assert facts.permission_flag == "--dangerously-skip-permissions"
+    assert facts.type_key == "event"
+    assert facts.final_types == ("result",)
+    assert facts.error_types == ("error",)
+    assert facts.text_key == "response"
 
 
 def test_facts_loading_valid_custom_toml(tmp_path: Path) -> None:
@@ -394,3 +400,146 @@ async def test_json_lines_parser_tolerant_of_garbage(
     assert res.state == WorkerState.FINISHED
     assert res.detail == "process finished with final event"
     await adapter.cancel(handle)
+
+
+@pytest.mark.asyncio
+async def test_v159_ndjson_failed_status_at_exit_zero_maps_quota(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    fake_v159 = tmp_path / "fake_agy_v159_fail.py"
+    fake_v159.write_text(
+        "import json, sys\n"
+        "print(json.dumps({'event': 'init', 'status': 'STARTED'}), flush=True)\n"
+        "print(json.dumps({'event': 'result', 'status': 'FAILED', "
+        "'error': {'message': '429 quota exceeded'}}), flush=True)\n"
+        "sys.exit(0)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    facts = AgyFacts(
+        source="agy.exe 1.5.9 test",
+        reviewed=True,
+        executable=(sys.executable, str(fake_v159)),
+        print_flag="-p",
+        json_flag="--output-format",
+        stream_flag="stream-json",
+        prompt_via="arg",
+        model_flag="-m",
+        cwd_mode="process_cwd",
+        needs_tty=False,
+        quota_patterns=("quota exceeded", "resource_exhausted", r"429\b"),
+        auth_patterns=("authentication required", r"401\b"),
+        type_key="event",
+        final_types=("result",),
+        error_types=("error",),
+        text_key="response",
+        missing=(),
+        mode_flags=("--mode", "accept-edits"),
+        permission_flag="--dangerously-skip-permissions",
+    )
+    adapter = AgyHeadlessAdapter(facts=facts, env_allowlist=TEST_ALLOWLIST)
+    task = _make_task(tmp_path)
+    handle = await adapter.dispatch(task)
+    for _ in range(30):
+        res = await adapter.poll(handle)
+        if res.state != WorkerState.RUNNING:
+            break
+        await asyncio.sleep(0.05)
+
+    assert res.state == WorkerState.FAILED
+    assert res.failure_class == FailureClass.QUOTA
+    assert "status=FAILED" in res.detail
+    await adapter.cancel(handle)
+
+
+@pytest.mark.asyncio
+async def test_v159_argv_splits_flags_permission_and_task_model(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    argv_out = tmp_path / "captured_argv.json"
+    fake_argv = tmp_path / "fake_agy_argv.py"
+    fake_argv.write_text(
+        "import json, pathlib, sys\n"
+        f"pathlib.Path({str(argv_out)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+        "print(json.dumps({'event': 'result', 'status': 'SUCCESS', 'response': 'done'}), flush=True)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    facts = AgyFacts(
+        source="agy.exe 1.5.9 test",
+        reviewed=True,
+        executable=(sys.executable, str(fake_argv)),
+        print_flag="-p",
+        json_flag="--output-format",
+        stream_flag="stream-json",
+        prompt_via="arg",
+        model_flag="-m",
+        cwd_mode="process_cwd",
+        needs_tty=False,
+        quota_patterns=("quota exceeded",),
+        auth_patterns=("authentication required",),
+        type_key="event",
+        final_types=("result",),
+        error_types=("error",),
+        text_key="response",
+        missing=(),
+        mode_flags=("--mode", "accept-edits"),
+        permission_flag="--dangerously-skip-permissions",
+    )
+    adapter = AgyHeadlessAdapter(
+        facts=facts,
+        dangerously_skip_permissions=True,
+        env_allowlist=TEST_ALLOWLIST,
+    )
+    task = TaskPackage(
+        task_id="t-model",
+        project_id="p1",
+        module_id="m1",
+        module_order=1,
+        attempt=1,
+        prompt_text="implement feature",
+        prompt_path=tmp_path / ".gladron" / "tasks" / "current.md",
+        cwd=tmp_path,
+        timeout_s=30.0,
+        handoff_path=tmp_path / ".gladron" / "handoff" / "mod-1.json",
+        context_sha256="ctx_hash",
+        branch="main",
+        model="gemini-3.8-flash-high",
+    )
+    handle = await adapter.dispatch(task)
+    for _ in range(30):
+        res = await adapter.poll(handle)
+        if res.state != WorkerState.RUNNING:
+            break
+        await asyncio.sleep(0.05)
+
+    assert res.state == WorkerState.FINISHED
+    argv = json.loads(argv_out.read_text(encoding="utf-8"))
+    assert "--output-format" in argv
+    fmt_idx = argv.index("--output-format")
+    assert argv[fmt_idx + 1] == "stream-json"
+    assert "--mode" in argv
+    mode_idx = argv.index("--mode")
+    assert argv[mode_idx + 1] == "accept-edits"
+    assert "--dangerously-skip-permissions" in argv
+    assert "-m" in argv
+    model_idx = argv.index("-m")
+    assert argv[model_idx + 1] == "gemini-3.8-flash-high"
+    await adapter.cancel(handle)
+
+
+def test_resolve_executable_falls_back_to_localappdata_agy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin_dir = tmp_path / "localappdata" / "agy" / "bin"
+    fake_bin_dir.mkdir(parents=True, exist_ok=True)
+    fake_exe = fake_bin_dir / "agy.exe"
+    fake_exe.write_bytes(b"MZ")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+
+    facts = load_agy_facts()
+    adapter = AgyHeadlessAdapter(facts=facts)
+    assert adapter._resolve_executable() == [str(fake_exe)]

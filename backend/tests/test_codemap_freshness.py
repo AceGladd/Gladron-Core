@@ -281,7 +281,7 @@ def test_publish_worker_map_and_git_status_clean(tmp_path: Path) -> None:
     assert published == repo / MAP_DIR_DEFAULT
     assert (published / "graph.json").read_text(encoding="utf-8") == '{"nodes": 5}\n'
     assert (published / "GRAPH_REPORT.md").read_text(encoding="utf-8") == "# Report\n"
-    assert (published / "graph.html").read_text(encoding="utf-8") == "<html></html>\n"
+    assert not (published / "graph.html").exists()
 
     # Git status remains clean because info/exclude was configured
     res_status = safe_run(["git", "status", "--short"], cwd=repo, timeout_s=30.0)
@@ -567,3 +567,127 @@ def test_latest_ok_and_load_graph_isolation(tmp_path: Path) -> None:
     graph2 = manager.load_graph(PID, SHA1)
     assert graph2 is not None
     assert "prov::sym" in graph2.symbols
+
+
+@pytest.mark.asyncio
+async def test_build_trusted_sole_caller_exception_never_emits_unretrieved_future(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When build_trusted raises with no secondary waiter, GC must not log unretrieved future."""
+    import gc
+
+    from app.codemap.freshness import MapResult
+
+    dirs = ensure_data_dirs(tmp_path / "data")
+    session_factory = _make_db_session_factory()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+
+    provider = FakeProvider("prov", ok=True)
+    reg = ProviderRegistry(
+        {"prov": provider, "builtin": provider},
+        preferred="prov",
+        fallback="builtin",
+    )
+    manager = MapManager(registry=reg, dirs=dirs, session_factory=session_factory)
+
+    async def _boom(*_args: object, **_kwargs: object) -> MapResult:
+        raise RuntimeError("simulated unguarded failure")
+
+    monkeypatch.setattr(manager, "_execute_build_or_update", _boom)
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(dict(ctx)))
+    try:
+        with pytest.raises(RuntimeError, match="simulated unguarded failure"):
+            await manager.build_trusted(PID, checkout, SHA1)
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(prev_handler)
+
+    assert not any(
+        "Future exception was never retrieved" in str(ctx.get("message", ""))
+        for ctx in loop_errors
+    )
+
+
+@pytest.mark.asyncio
+async def test_build_trusted_registry_resolve_error_returns_failed_result(
+    tmp_path: Path,
+) -> None:
+    """When ProviderRegistry.resolve() raises ExecError, build_trusted returns ok=False and records FAILED."""
+    from app.core.errors import ExecError
+
+    dirs = ensure_data_dirs(tmp_path / "data")
+    session_factory = _make_db_session_factory()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+
+    failing_pref = FakeProvider("pref", ok=False)
+    failing_fb = FakeProvider("builtin", ok=False)
+    reg = ProviderRegistry(
+        {"pref": failing_pref, "builtin": failing_fb},
+        preferred="pref",
+        fallback="builtin",
+    )
+    manager = MapManager(registry=reg, dirs=dirs, session_factory=session_factory)
+
+    # Verify resolve() itself raises ExecError when both preferred and fallback fail probe
+    with pytest.raises(ExecError):
+        reg.resolve()
+
+    res = await manager.build_trusted(PID, checkout, SHA2)
+    assert res.ok is False
+    assert res.degraded is True
+    assert res.provider == "unknown"
+    assert res.summary is None
+    assert res.message
+
+    with session_factory() as session:
+        row = session.scalars(
+            select(CodeMapState).where(CodeMapState.commit_sha == SHA2)
+        ).first()
+        assert row is not None
+        assert row.status == "FAILED"
+        assert row.provider == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_ensure_fresh_timeout_does_not_cancel_concurrent_waiter_or_poison_cache(
+    tmp_path: Path,
+) -> None:
+    """When one ensure_fresh caller times out, concurrent waiters finish cleanly without CancelledError."""
+    dirs = ensure_data_dirs(tmp_path / "data")
+    session_factory = _make_db_session_factory()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+
+    slow_p = FakeProvider("slow_shared", ok=True, sleep_s=0.18)
+    reg = ProviderRegistry(
+        {"slow_shared": slow_p, "builtin": slow_p},
+        preferred="slow_shared",
+        fallback="builtin",
+    )
+    fake_clock = FakeClock(500.0)
+    manager = MapManager(registry=reg, dirs=dirs, session_factory=session_factory, clock=fake_clock)
+
+    caller1 = asyncio.create_task(manager.ensure_fresh(PID, repo, checkout, SHA5, wait_s=0.05))
+    await asyncio.sleep(0.01)
+    caller2 = asyncio.create_task(manager.ensure_fresh(PID, repo, checkout, SHA5, wait_s=2.0))
+
+    res1, res2 = await asyncio.gather(caller1, caller2)
+    assert res1.ok is False
+    assert "timed out" in res1.message
+    assert res2.ok is True
+    assert res2.provider == "slow_shared"
+    assert slow_p.build_calls == 1
+
+    # Immediate follow-up call within 2s debounce window succeeds (not poisoned by res1 timeout)
+    res3 = await manager.ensure_fresh(PID, repo, checkout, SHA5, wait_s=2.0)
+    assert res3.ok is True

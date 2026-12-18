@@ -103,14 +103,15 @@ class WarmSessionPool:
         project_id: str,
         *,
         model_id: str,
-        mode: str = "auto",
+        mode: str = "accept-edits",
         repo_root: Path | None = None,
         binary: str = "agy",
         now: datetime | None = None,
     ) -> tuple[WarmSessionRecord, bool]:
         """Acquire or spawn a warm persistent stream-json session with TTL & LRU pool cap."""
         ref = now if now is not None else datetime.now(UTC)
-        scope_key = f"{model_id}:{mode}"
+        eff_mode = "accept-edits" if mode in ("accept-edits", "auto") else "plan"
+        scope_key = f"{model_id}:{eff_mode}"
         cmd: list[str] = [
             binary,
             "--input-format",
@@ -118,7 +119,7 @@ class WarmSessionPool:
             "--output-format",
             "stream-json",
             "--mode",
-            mode,
+            eff_mode,
         ]
         if model_id.strip():
             cmd.extend(["--model", model_id.strip()])
@@ -153,7 +154,7 @@ class WarmSessionPool:
                 scope_key=scope_key,
                 tool_id="antigravity_cli",
                 model_id=model_id,
-                mode=mode,
+                mode=eff_mode,
                 repo_root=str(repo_root) if repo_root is not None else "",
                 command=tuple(cmd),
                 turns_used=0,

@@ -13,21 +13,17 @@ if ($Force) {
     $ConfirmPreference = 'None'
 }
 
-# Validate path safety
 $trimmedDataDir = $DataDir.TrimEnd('\', '/')
 $resolvedDataDir = [System.IO.Path]::GetFullPath($trimmedDataDir)
 
-# 1. Must end with Gladron
 if ($resolvedDataDir -notmatch '(?i)[\\/]Gladron$') {
     throw "Safety check failed: DataDir must end with 'Gladron' (got: $resolvedDataDir)"
 }
 
-# 2. Must not be a drive root
 if ($resolvedDataDir -match '^[A-Za-z]:[\\/]?$') {
     throw "Safety check failed: DataDir cannot be a drive root (got: $resolvedDataDir)"
 }
 
-# 3. Must not be the user profile
 if ($env:USERPROFILE) {
     $userProf = [System.IO.Path]::GetFullPath($env:USERPROFILE.TrimEnd('\', '/'))
     if ($resolvedDataDir -ieq $userProf) {
@@ -35,7 +31,6 @@ if ($env:USERPROFILE) {
     }
 }
 
-# 4. Must not be Program Files
 if ($env:ProgramFiles) {
     $pf = [System.IO.Path]::GetFullPath($env:ProgramFiles.TrimEnd('\', '/'))
     if ($resolvedDataDir -ilike "$pf*") {
@@ -43,7 +38,6 @@ if ($env:ProgramFiles) {
     }
 }
 
-# Step (1): python -m app.hygiene uninstall-hooks through venv
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pythonExe = Join-Path $repoRoot "backend\.venv\Scripts\python.exe"
 if (Test-Path $pythonExe) {
@@ -59,7 +53,6 @@ if (Test-Path $pythonExe) {
     }
 }
 
-# Step (2): remove managed tool environments under <DataDir>\tools
 $toolsDir = Join-Path $resolvedDataDir "tools"
 if (Test-Path $toolsDir) {
     if ($PSCmdlet.ShouldProcess($toolsDir, "Remove managed tool environments")) {
@@ -67,7 +60,6 @@ if (Test-Path $toolsDir) {
     }
 }
 
-# Step (3): unregister scheduled tasks whose name starts with 'Gladron'
 if ($PSCmdlet.ShouldProcess("Scheduled Tasks", "Unregister scheduled tasks matching 'Gladron*'")) {
     try {
         $tasks = Get-ScheduledTask -TaskName "Gladron*" -ErrorAction SilentlyContinue
@@ -79,7 +71,6 @@ if ($PSCmdlet.ShouldProcess("Scheduled Tasks", "Unregister scheduled tasks match
     }
 }
 
-# Step (4): delete <DataDir> only when confirmed with DELETE
 $confirmed = ($ConfirmText -eq "DELETE")
 if (-not $confirmed -and -not $Force) {
     $inputConfirm = Read-Host "Type DELETE to confirm complete removal of $resolvedDataDir"
@@ -96,7 +87,6 @@ if ($confirmed) {
     Write-Warning "Skipped deletion of ${resolvedDataDir}: confirmation text 'DELETE' was not provided."
 }
 
-# Step (5): remove credentials if requested
 if ($RemoveCredentials) {
     $credConfirmed = ($ConfirmText -eq "DELETE")
     if (-not $credConfirmed -and -not $Force) {

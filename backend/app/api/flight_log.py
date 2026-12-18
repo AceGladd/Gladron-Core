@@ -14,6 +14,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.auth import TokenAuth
 from app.core.errors import ConfigError
 from app.core.flight_log import (
+    ErrorEventLevel,
+    ErrorEventRecord,
     FlightLevel,
     FlightLogEntry,
     FlightRecorder,
@@ -85,6 +87,59 @@ class FlightLogClearResponse(FrozenModel):
     """Response returned by DELETE /api/logs/flight."""
 
     cleared: int
+
+
+class ErrorEventCreateRequest(FrozenModel):
+    """Payload accepted by POST /api/logs/error-event."""
+
+    source: str = Field(default="ui", min_length=1, max_length=64)
+    level: ErrorEventLevel = "ERROR"
+    category: str = Field(default="ui.error", min_length=1, max_length=120)
+    component: str = Field(default="ui", min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=8000)
+    error_code: str | None = Field(default=None, max_length=120)
+    http_status: int | None = Field(default=None, ge=100, le=599)
+    detail: dict[str, object] = Field(default_factory=dict)
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def _normalize_error_level(cls, value: object) -> object:
+        if isinstance(value, str):
+            upper = value.strip().upper()
+            if upper in ("WARN", "WARNING"):
+                return "WARN"
+            if upper in ("CRITICAL", "FATAL"):
+                return "CRITICAL"
+            return "ERROR"
+        return value
+
+    @field_validator("detail", mode="before")
+    @classmethod
+    def _default_error_detail(cls, value: object) -> object:
+        if value is None:
+            return {}
+        return value
+
+
+class ErrorEventListResponse(FrozenModel):
+    """Response returned by GET /api/logs/error-events."""
+
+    events: list[ErrorEventRecord]
+    unresolved_count: int
+    total_count: int
+
+
+class ErrorEventClearRequest(FrozenModel):
+    """Optional request body for POST /api/logs/error-events/clear."""
+
+    ids: list[str] | None = None
+
+
+class ErrorEventClearResponse(FrozenModel):
+    """Response returned by POST /api/logs/error-events/clear."""
+
+    cleared: int
+    unresolved_count: int
 
 
 def _resolve_recorder(request: Request, explicit: FlightRecorder | None) -> FlightRecorder:
@@ -259,5 +314,53 @@ def build_flight_log_router(
         active_recorder = _resolve_recorder(request, recorder)
         cleared = active_recorder.clear()
         return FlightLogClearResponse(cleared=cleared)
+
+    @router.post("/error-event", response_model=ErrorEventRecord)
+    async def post_error_event(
+        request: Request,
+        payload: ErrorEventCreateRequest,
+    ) -> ErrorEventRecord:
+        active_recorder = _resolve_recorder(request, recorder)
+        return active_recorder.record_error_event(
+            source=payload.source,
+            level=payload.level,
+            category=payload.category,
+            component=payload.component,
+            message=payload.message,
+            detail=payload.detail,
+            error_code=payload.error_code,
+            http_status=payload.http_status,
+        )
+
+    @router.get("/error-events", response_model=ErrorEventListResponse)
+    async def list_error_events(
+        request: Request,
+        limit: int = Query(default=200, ge=0, le=2000),
+        include_resolved: bool = Query(default=False),
+    ) -> ErrorEventListResponse:
+        active_recorder = _resolve_recorder(request, recorder)
+        events, unresolved_count, total_count = active_recorder.list_error_events(
+            limit=limit,
+            include_resolved=include_resolved,
+        )
+        return ErrorEventListResponse(
+            events=events,
+            unresolved_count=unresolved_count,
+            total_count=total_count,
+        )
+
+    @router.post("/error-events/clear", response_model=ErrorEventClearResponse)
+    async def clear_error_events(
+        request: Request,
+        body: ErrorEventClearRequest | None = None,
+    ) -> ErrorEventClearResponse:
+        active_recorder = _resolve_recorder(request, recorder)
+        cleared, unresolved_count = active_recorder.clear_error_events(
+            ids=body.ids if body is not None else None
+        )
+        return ErrorEventClearResponse(
+            cleared=cleared,
+            unresolved_count=unresolved_count,
+        )
 
     return router

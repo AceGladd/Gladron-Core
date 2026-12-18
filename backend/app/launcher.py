@@ -13,12 +13,15 @@ is accepted and documented in docs/SECURITY.md (by milestone M12.7).
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
 import shutil
 import signal
+import socket
 import subprocess  # nosec B404
 import sys
 import threading
@@ -27,11 +30,13 @@ import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 import uvicorn
+from PIL import Image
 
 from app.__main__ import assert_loopback
+from app.api.chats import cancel_chat_jobs
 from app.bootstrap import create_production_app
 from app.core.config import default_data_dir, ensure_data_dirs, load_settings
 from app.core.enums import RunState
@@ -171,13 +176,48 @@ def open_panel(
     return "app-window"
 
 
+def _find_logo_png() -> Path | None:
+    """Locate the custom Gladron Core PNG logo if present on disk."""
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates = (
+        repo_root / "gladron_core_logo.png",
+        repo_root / "frontend" / "public" / "gladron_core_logo.png",
+        repo_root / "frontend" / "public" / "assets" / "gladron_core_logo.png",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _build_logo_icon_image(logo_path: Path) -> Image.Image:
+    """Load the Gladron PNG logo centered on a transparent square RGBA canvas."""
+    with Image.open(logo_path) as raw:
+        rgba = raw.convert("RGBA")
+        side = max(rgba.width, rgba.height, 256)
+        canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        resampling = getattr(Image, "Resampling", Image).LANCZOS
+        fitted = rgba.copy()
+        fitted.thumbnail((side, side), resampling)
+        offset = ((side - fitted.width) // 2, (side - fitted.height) // 2)
+        canvas.paste(fitted, offset, fitted)
+        return canvas
+
+
 def ensure_app_icon(data_dir: Path) -> Path:
     """Generate the multi-size application icon once inside the data directory."""
     target = data_dir / APP_ICON_NAME
+    logo_path = _find_logo_png()
     if target.is_file():
-        return target
+        if logo_path is None:
+            return target
+        try:
+            if target.stat().st_mtime >= logo_path.stat().st_mtime:
+                return target
+        except OSError:
+            return target
     data_dir.mkdir(parents=True, exist_ok=True)
-    image = make_icon_image("green", size=256)
+    image = _build_logo_icon_image(logo_path) if logo_path is not None else make_icon_image("green", size=256)
     temp = target.with_name(target.name + ".tmp")
     image.save(temp, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
     temp.replace(target)
@@ -297,6 +337,19 @@ def _check_health(port: int) -> bool:
         return False
 
 
+def resolve_mutex_name(env: Mapping[str, str] | None = None) -> str:
+    """Resolve the single-instance mutex name, honoring isolated env overrides."""
+    source_env = env if env is not None else os.environ
+    explicit = source_env.get("GLADRON_SINGLE_INSTANCE_MUTEX", "").strip()
+    if explicit:
+        return explicit
+    data_dir = source_env.get("GLADRON_DATA_DIR", "").strip()
+    if data_dir:
+        digest = hashlib.sha256(str(Path(data_dir)).casefold().encode("utf-8")).hexdigest()[:12]
+        return f"{MUTEX_NAME}_{digest}"
+    return MUTEX_NAME
+
+
 def _run_impl(
     argv: Sequence[str] | None = None,
     *,
@@ -315,11 +368,13 @@ def _run_impl(
     parser.add_argument("--no-browser", action="store_true", default=False)
     parser.add_argument("--no-tray", action="store_true", default=False)
     parser.add_argument("--emit-ready-json", action="store_true", default=False)
+    parser.add_argument("--exit-on-stdin-eof", action="store_true", default=False)
+    parser.add_argument("--stdin-control", action="store_true", default=False)
     parser.add_argument("--port", type=int, default=None)
     args = parser.parse_args(args=list(argv) if argv is not None else None)
 
     # 1. Single instance mutex check
-    mutex = _make_mutex(mutex_factory, MUTEX_NAME)
+    mutex = _make_mutex(mutex_factory, resolve_mutex_name())
     if not mutex.acquire():
         focused = _focus_existing_window()
         logger.info(
@@ -333,6 +388,13 @@ def _run_impl(
     configure_logging(dirs.logs, console=sys.stderr is not None)
     assert_loopback(settings.api_host)
     port = args.port if args.port is not None else settings.api_port
+    if port == 0:
+        # Resolve ephemeral loopback port before constructing HostGuardMiddleware.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+            probe_sock.bind(("127.0.0.1", 0))
+            port = int(probe_sock.getsockname()[1])
+    if port > 0 and port != settings.api_port:
+        settings = settings.model_copy(update={"api_port": port})
 
     # 3. Create production app & runtime
     app_factory = runtime_factory or create_production_app
@@ -346,6 +408,7 @@ def _run_impl(
         port=port,
         log_level="warning",
         log_config=None,
+        timeout_graceful_shutdown=3,
     )
     server = uvicorn.Server(config)
     server_thread = threading.Thread(
@@ -363,29 +426,70 @@ def _run_impl(
             tray_instance.stop()
 
     def _server_exit() -> None:
+        ws_shutdown = getattr(getattr(app, "state", None), "ws_shutdown", None)
+        if ws_shutdown is not None and hasattr(ws_shutdown, "trigger") and callable(
+            ws_shutdown.trigger
+        ):
+            with contextlib.suppress(Exception):
+                ws_shutdown.trigger()
+        tech_radar = getattr(getattr(app, "state", None), "tech_radar", None)
+        if tech_radar is not None and hasattr(tech_radar, "request_cancel") and callable(
+            tech_radar.request_cancel
+        ):
+            with contextlib.suppress(Exception):
+                tech_radar.request_cancel()
+        with contextlib.suppress(Exception):
+            cancel_chat_jobs()
         server.should_exit = True
+        if server_thread.is_alive():
+            server_thread.join(timeout=8.0)
+
+    @runtime_checkable
+    class _StoppableOrchestrator(Protocol):
+        async def stop_all(self) -> None: ...
+
+    def _stop_orchestrator_safe(orchestrator: _StoppableOrchestrator) -> None:
+        running_loops: list[asyncio.AbstractEventLoop] = []
+        runners_dict = getattr(orchestrator, "_runners", None)
+        if isinstance(runners_dict, dict):
+            for runner in list(runners_dict.values()):
+                task = getattr(runner, "_task", None)
+                if task is not None and hasattr(task, "get_loop"):
+                    task_loop = task.get_loop()
+                    if (
+                        isinstance(task_loop, asyncio.AbstractEventLoop)
+                        and task_loop.is_running()
+                        and task_loop not in running_loops
+                    ):
+                        running_loops.append(task_loop)
+
+        if len(running_loops) == 1:
+            fut = asyncio.run_coroutine_threadsafe(orchestrator.stop_all(), running_loops[0])
+            fut.result(timeout=5.0)
+            return
+
+        try:
+            current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+
+        if current_loop is not None and current_loop.is_running():
+            fut = asyncio.run_coroutine_threadsafe(orchestrator.stop_all(), current_loop)
+            fut.result(timeout=5.0)
+        else:
+            asyncio.run(orchestrator.stop_all())
 
     def _runtime_shutdown() -> None:
+        lifespan_done = bool(getattr(getattr(app, "state", None), "_lifespan_shutdown_done", False))
         try:
             if hasattr(runtime, "shutdown") and callable(runtime.shutdown):
                 runtime.shutdown()
-            else:
-                if hasattr(runtime, "orchestrator") and hasattr(runtime.orchestrator, "stop_all"):
+            elif not lifespan_done:
+                orch = getattr(runtime, "orchestrator", None)
+                if isinstance(orch, _StoppableOrchestrator):
                     try:
-                        import asyncio
-
-                        try:
-                            loop = asyncio.get_running_loop()
-                        except RuntimeError:
-                            loop = None
-                        if loop and loop.is_running():
-                            fut = asyncio.run_coroutine_threadsafe(
-                                runtime.orchestrator.stop_all(), loop
-                            )
-                            fut.result(timeout=5.0)
-                        else:
-                            asyncio.run(runtime.orchestrator.stop_all())
-                    except (GladronError, OSError, RuntimeError) as exc:
+                        _stop_orchestrator_safe(orch)
+                    except (GladronError, OSError, RuntimeError, TimeoutError) as exc:
                         logger.warning(
                             "Shutdown error in orchestrator stop (%s): %s",
                             exc.__class__.__name__,
@@ -403,10 +507,11 @@ def _run_impl(
                                 exc,
                             )
         finally:
-            flight_recorder = getattr(app.state, "flight_recorder", None)
-            if flight_recorder is not None:
-                with contextlib.suppress(Exception):
-                    flight_recorder.write_shutdown_report(reason="launcher_shutdown")
+            if not lifespan_done:
+                flight_recorder = getattr(app.state, "flight_recorder", None)
+                if flight_recorder is not None:
+                    with contextlib.suppress(Exception):
+                        flight_recorder.write_shutdown_report(reason="launcher_shutdown")
 
     def _mutex_release() -> None:
         mutex.release()
@@ -420,11 +525,48 @@ def _run_impl(
         ]
     )
 
+    # 5b. Start stdin shutdown watcher before health polling so early shutdown signals
+    # during boot are handled promptly instead of stalling until health timeout.
+    sig_event = exit_event if exit_event is not None else threading.Event()
+    exit_on_eof = bool(args.exit_on_stdin_eof)
+    watch_stdin = exit_on_eof or bool(getattr(args, "stdin_control", False))
+    if watch_stdin:
+
+        def _watch_stdin() -> None:
+            try:
+                stream = sys.stdin
+                if stream is None:
+                    return
+                while not sig_event.is_set():
+                    line = stream.readline()
+                    if not line:
+                        if exit_on_eof:
+                            sig_event.set()
+                        return
+                    if line.strip().lower() == "shutdown":
+                        sig_event.set()
+                        return
+            except (OSError, ValueError) as exc:
+                logger.debug("Stdin watcher stopped: %s", exc)
+                if exit_on_eof:
+                    sig_event.set()
+
+        threading.Thread(
+            target=_watch_stdin,
+            name="StdinShutdownWatcher",
+            daemon=True,
+        ).start()
+
     # 6. Wait until /api/health responds (poll <= 15s)
     actual_port = port
     start_poll = time.monotonic()
     healthy = False
     while (time.monotonic() - start_poll) <= 15.0:
+        if sig_event.is_set():
+            logger.info("Shutdown requested during startup; aborting health wait")
+            coordinator.run()
+            server_thread.join(timeout=10.0)
+            return 0
         actual_port = _get_server_port(server, actual_port)
         if _check_health(actual_port):
             healthy = True
@@ -475,6 +617,7 @@ def _run_impl(
             if hasattr(runtime, "session_factory") and hasattr(runtime, "services"):
                 with runtime.session_factory() as session:
                     for p in session.query(Project).all():
+                        cancel_chat_jobs(p.id)
                         if not is_terminal(p.run_state) and p.run_state != RunState.PAUSED:
                             try:
                                 runtime.services.fsm.transition(
@@ -494,6 +637,7 @@ def _run_impl(
             if hasattr(runtime, "session_factory") and hasattr(runtime, "services"):
                 with runtime.session_factory() as session:
                     for p in session.query(Project).all():
+                        cancel_chat_jobs(p.id)
                         if not is_terminal(p.run_state):
                             try:
                                 runtime.services.fsm.transition(
@@ -532,7 +676,6 @@ def _run_impl(
         )
         tray_instance.run()
     else:
-        sig_event = exit_event if exit_event is not None else threading.Event()
 
         def _sig_handler(signum: int, frame: object) -> None:
             sig_event.set()

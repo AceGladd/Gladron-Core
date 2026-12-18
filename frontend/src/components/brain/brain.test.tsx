@@ -616,6 +616,15 @@ describe("Brain Explorer, ADR Browser, and Proposals Inbox", () => {
       fireEvent.click(screen.getByRole("tab", { name: "Proposals Inbox" }));
       expect(screen.getByRole("region", { name: "Proposals Inbox" })).toBeInTheDocument();
     });
+
+    it("stacks explorer panels vertically with break-words markdown wrapping", async () => {
+      render(<BrainView projectId="p1" defaultTab="explorer" />);
+      const heading = await screen.findByText("Brain Files");
+      const explorer = screen.getByRole("region", { name: "Brain Explorer" });
+      expect(heading).toBeInTheDocument();
+      expect(explorer.className).toContain("flex-col");
+      expect(explorer.className).not.toContain("grid-cols-12");
+    });
   });
 
   // ==========================================================================

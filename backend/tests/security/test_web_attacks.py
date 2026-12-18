@@ -27,6 +27,9 @@ PUBLIC_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         ("GET", "/"),
         ("GET", "/mini"),
         ("GET", "/assets/{path:path}"),
+        ("GET", "/gladron_core_logo.png"),
+        ("GET", "/favicon.ico"),
+        ("GET", "/gladron.ico"),
     }
 )
 

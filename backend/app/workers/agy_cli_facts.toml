@@ -1,25 +1,41 @@
-# agy CLI configuration facts derived from spikes/out/s01
+# agy CLI configuration facts verified against local agy.exe v1.5.9
 
 [meta]
-source = "spikes/out/s01"
+source = "agy.exe 1.5.9 --help and headless stream-json verification"
 reviewed = true
 
 [cli]
-executable = [] # UNVERIFIED: agy was not on PATH during spike
-print_flag = "" # UNVERIFIED: print flag unverified in spike
-json_flag = "" # UNVERIFIED: json flag unverified in spike
-stream_flag = "" # UNVERIFIED: stream flag unverified in spike
-prompt_via = "" # UNVERIFIED: "arg" | "stdin" | "file"
-model_flag = "" # UNVERIFIED: model flag unverified in spike
-cwd_mode = "" # UNVERIFIED: "process_cwd" | "flag"
-needs_tty = "" # UNVERIFIED: true | false | ""
+executable = ["agy"]
+print_flag = "-p"
+json_flag = "--output-format"
+stream_flag = "stream-json"
+prompt_via = "arg"
+model_flag = "--model"
+cwd_mode = "process_cwd"
+needs_tty = false
+mode_flags = ["--mode", "accept-edits"]
+permission_flag = "--dangerously-skip-permissions"
 
 [patterns]
-quota = [] # UNVERIFIED: no quota error shapes recorded in spike
-auth = [] # UNVERIFIED: no auth error shapes recorded in spike
+quota = [
+    "quota\\s+exceeded",
+    "resource[_\\s]+exhausted",
+    "usage\\s+limit",
+    "limit\\s+reached",
+    "insufficient\\s+quota",
+    "\\b429\\b",
+]
+auth = [
+    "authentication\\s+required",
+    "please\\s+log\\s*in",
+    "not\\s+logged\\s*in",
+    "unauthenticated",
+    "unauthorized",
+    "\\b401\\b",
+]
 
 [stream]
-type_key = "" # UNVERIFIED: stream json format unverified in spike
-final_types = [] # UNVERIFIED: stream json format unverified in spike
-error_types = [] # UNVERIFIED: stream json format unverified in spike
-text_key = "" # UNVERIFIED: stream json format unverified in spike
+type_key = "event"
+final_types = ["result"]
+error_types = ["error"]
+text_key = "response"

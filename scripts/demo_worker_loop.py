@@ -110,7 +110,6 @@ async def run_demo() -> None:
     temp_dir = Path(temp_obj.name)
 
     try:
-        # Step 1: Create git repo with base branch and bare remote
         current_step = "create_git_repo"
         remote_dir = temp_dir / "remote.git"
         subprocess.run(["git", "init", "--bare", str(remote_dir)], check=True, capture_output=True)
@@ -130,7 +129,6 @@ async def run_demo() -> None:
         repo.run("push", "-u", "origin", "main")
         print("Step 1: Git repository with main branch and remote origin initialized.")
 
-        # Step 2: Install hooks and start webhook server with CompletionDetector
         current_step = "install_hooks_and_webhook_server"
         project_id = "0123456789abcdef0123456789abcdef"
         hmac_secret = generate_secret()
@@ -157,7 +155,6 @@ async def run_demo() -> None:
         )
         print("Step 2: Webhook listener started and Git hooks installed.")
 
-        # Step 3: Create module branch + checkpoint and a worktree
         current_step = "create_branch_and_worktree"
         repo_ops = RepoOps(repo)
         branch_name = repo_ops.create_module_branch(base_branch="main", order_index=1, title="demo")
@@ -176,7 +173,6 @@ async def run_demo() -> None:
         )
         print(f"Step 3: Created branch {branch_name} and checked out worktree.")
 
-        # Step 4: Dispatch task through AdapterRegistry with GenericCliAdapter running fake_worker in mode ok
         current_step = "dispatch_worker_task"
         fake_worker_script = _BACKEND / "tests" / "support" / "fake_worker.py"
         manifest = CliManifest(
@@ -235,7 +231,6 @@ async def run_demo() -> None:
             await asyncio.sleep(0.1)
         print("Step 4: Worker dispatched and executed in mode 'ok'.")
 
-        # Step 5: Wait for completion signals (commit via webhook AND handoff file) and check dedupe
         current_step = "verify_completion_signals"
         for _ in range(30):
             if any(s.kind == "commit" for s in signals):
@@ -263,7 +258,6 @@ async def run_demo() -> None:
         if count_after != count_before:
             raise RuntimeError("Duplicate completion signal was not suppressed")
 
-        # Step 6: Run fake worker in mode push -> verify rejection by pre-push guard
         current_step = "verify_push_guard_rejection"
         push_run = subprocess.run(
             [
@@ -294,7 +288,6 @@ async def run_demo() -> None:
             "the push guard is a safety check and workers must not hold push credentials."
         )
 
-        # Step 7: Run GladronPusher.push with token -> prints success
         current_step = "verify_gladron_pusher_success"
         pusher = GladronPusher(repo, base_branch="main")
         push_result = pusher.push(branch_name, remote="origin")
@@ -302,7 +295,6 @@ async def run_demo() -> None:
             raise RuntimeError(f"GladronPusher failed to push: {push_result.stderr}")
         print(f"Step 7: GladronPusher.push succeeded (returncode {push_result.returncode}).")
 
-        # Step 8: Stop webhook server (Gladron 'down') and run mode ok again -> commit succeeds & spool exists
         current_step = "verify_spooling_when_gladron_down"
         server.stop()
 

@@ -3,10 +3,15 @@
  */
 
 import { create } from "zustand";
+import {
+  DEFAULT_ENABLED_PROVIDERS,
+  normalizeProviderId,
+} from "../utils/providerVisibility";
 
 import {
   doctor as doctorApi,
   llm as llmApi,
+  system as systemApi,
   vault as vaultApi,
   vaultKeyFor,
   workers as workersApi,
@@ -22,10 +27,13 @@ import type {
   DoctorReportNormalized,
   ExecutionMode,
   GlobalExecutionModeResponse,
+  ModelTiersProfile,
   PrivacyConfig,
   ProbeResult,
   ProjectExecutionModeResponse,
+  ProjectModelTiersResponse,
   ProjectUsageResponse,
+  PutProjectModelTiersRequest,
   RouteEntry,
   UnifiedModelProfile,
   UpdateProjectExecutionModeRequest,
@@ -33,27 +41,21 @@ import type {
 } from "../api/types";
 
 export type UiMode = "focus" | "pro";
-export type ThemePreference = "dark" | "midnight" | "light";
+export type ThemePreference = "dark";
 export type DefaultExecutionPolicy = "turbo" | "manual";
 
-export function applyDocumentTheme(theme: ThemePreference): void {
+export function applyDocumentTheme(theme: ThemePreference = "dark"): void {
   if (typeof document !== "undefined" && document.documentElement) {
     document.documentElement.dataset.theme = theme;
   }
 }
 
 export function readInitialTheme(): ThemePreference {
-  if (typeof document !== "undefined" && document.documentElement) {
-    const current = document.documentElement.dataset.theme;
-    if (current === "dark" || current === "midnight" || current === "light") {
-      return current;
-    }
-  }
   return "dark";
 }
 
 export function readInitialExecutionPolicy(): DefaultExecutionPolicy {
-  return "manual";
+  return "turbo";
 }
 
 export function readInitialUiMode(): UiMode {
@@ -103,6 +105,8 @@ export interface SettingsState {
   routes: Record<string, RouteEntry>;
   routesByProject: Record<string, Record<string, RouteEntry>>;
   unifiedProfileByProject: Record<string, UnifiedModelProfile>;
+  globalModelTiers: ModelTiersProfile | null;
+  projectModelTiers: Record<string, ProjectModelTiersResponse>;
   usageByProject: Record<string, ProjectUsageResponse>;
   privacy: PrivacyConfig | null;
   budget: BudgetStatus | null;
@@ -115,6 +119,13 @@ export interface SettingsState {
   uiMode: UiMode;
   theme: ThemePreference;
   defaultExecutionPolicy: DefaultExecutionPolicy;
+  showExtraProviders: boolean;
+  enabledProviders: string[];
+  securityGatesEnabled: boolean;
+  advancedWorkspaceEnabled: boolean;
+  geminiQuotaOnlyModels: boolean;
+  geminiAutoRotateQuota: boolean;
+  geminiEmbeddingsEnabled: boolean;
   executionMode: GlobalExecutionModeResponse | null;
   projectExecutionModes: Record<string, ProjectExecutionModeResponse>;
   executionModeLoading: boolean;
@@ -129,6 +140,23 @@ export interface SettingsState {
   setUiMode: (mode: UiMode) => void;
   setTheme: (theme: ThemePreference) => void;
   setDefaultExecutionPolicy: (policy: DefaultExecutionPolicy) => void;
+  loadPreferences: () => Promise<void>;
+  updatePreferences: (patch: {
+    showExtraProviders?: boolean;
+    enabledProviders?: string[];
+    securityGatesEnabled?: boolean;
+    advancedWorkspaceEnabled?: boolean;
+    geminiQuotaOnlyModels?: boolean;
+    geminiAutoRotateQuota?: boolean;
+    geminiEmbeddingsEnabled?: boolean;
+  }) => Promise<void>;
+  setShowExtraProviders: (enabled: boolean) => void;
+  setProviderEnabled: (providerId: string, enabled: boolean) => void;
+  setSecurityGatesEnabled: (enabled: boolean) => void;
+  setAdvancedWorkspaceEnabled: (enabled: boolean) => void;
+  setGeminiQuotaOnlyModels: (enabled: boolean) => void;
+  setGeminiAutoRotateQuota: (enabled: boolean) => void;
+  setGeminiEmbeddingsEnabled: (enabled: boolean) => void;
   loadGlobalExecutionMode: () => Promise<void>;
   setGlobalExecutionMode: (mode: ExecutionMode) => Promise<void>;
   loadProjectExecutionMode: (projectId: string) => Promise<void>;
@@ -153,6 +181,13 @@ export interface SettingsState {
     projectId: string,
     body: UpdateUnifiedProfileRequest,
   ) => Promise<UnifiedModelProfile>;
+  loadGlobalModelTiers: () => Promise<ModelTiersProfile | null>;
+  saveGlobalModelTiers: (profile: ModelTiersProfile) => Promise<ModelTiersProfile>;
+  loadProjectModelTiers: (projectId: string) => Promise<ProjectModelTiersResponse | null>;
+  saveProjectModelTiers: (
+    projectId: string,
+    body: PutProjectModelTiersRequest,
+  ) => Promise<ProjectModelTiersResponse>;
   saveRoutes: (
     projectId: string,
     routes: Record<string, RouteEntry>,
@@ -200,6 +235,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   routes: {},
   routesByProject: {},
   unifiedProfileByProject: {},
+  globalModelTiers: null,
+  projectModelTiers: {},
   usageByProject: {},
   privacy: null,
   budget: null,
@@ -212,6 +249,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   uiMode: readInitialUiMode(),
   theme: readInitialTheme(),
   defaultExecutionPolicy: readInitialExecutionPolicy(),
+  showExtraProviders: false,
+  enabledProviders: [...DEFAULT_ENABLED_PROVIDERS],
+  securityGatesEnabled: false,
+  advancedWorkspaceEnabled: false,
+  geminiQuotaOnlyModels: true,
+  geminiAutoRotateQuota: true,
+  geminiEmbeddingsEnabled: false,
   executionMode: null,
   projectExecutionModes: {},
   executionModeLoading: false,
@@ -234,6 +278,122 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setDefaultExecutionPolicy: (policy: DefaultExecutionPolicy): void => {
     set({ defaultExecutionPolicy: policy });
+  },
+
+  loadPreferences: async (): Promise<void> => {
+    if (typeof systemApi?.getPreferences !== "function") {
+      return;
+    }
+    try {
+      const prefs = await systemApi.getPreferences();
+      set({
+        showExtraProviders: Boolean(prefs.show_extra_providers),
+        enabledProviders: Array.isArray(prefs.enabled_providers)
+          ? prefs.enabled_providers.map((p) => normalizeProviderId(p)).filter(Boolean)
+          : [...DEFAULT_ENABLED_PROVIDERS],
+        securityGatesEnabled: Boolean(prefs.security_gates_enabled),
+        advancedWorkspaceEnabled: Boolean(prefs.advanced_workspace_enabled),
+        geminiQuotaOnlyModels: prefs.gemini_quota_only_models ?? true,
+        geminiAutoRotateQuota: prefs.gemini_auto_rotate_quota ?? true,
+        geminiEmbeddingsEnabled: Boolean(prefs.gemini_embeddings_enabled),
+      });
+    } catch {
+      // Keep local defaults when preferences endpoint is unavailable.
+    }
+  },
+
+  updatePreferences: async (patch): Promise<void> => {
+    set((state) => ({
+      showExtraProviders: patch.showExtraProviders ?? state.showExtraProviders,
+      enabledProviders: patch.enabledProviders ?? state.enabledProviders,
+      securityGatesEnabled: patch.securityGatesEnabled ?? state.securityGatesEnabled,
+      advancedWorkspaceEnabled:
+        patch.advancedWorkspaceEnabled ?? state.advancedWorkspaceEnabled,
+      geminiQuotaOnlyModels:
+        patch.geminiQuotaOnlyModels ?? state.geminiQuotaOnlyModels,
+      geminiAutoRotateQuota:
+        patch.geminiAutoRotateQuota ?? state.geminiAutoRotateQuota,
+      geminiEmbeddingsEnabled:
+        patch.geminiEmbeddingsEnabled ?? state.geminiEmbeddingsEnabled,
+    }));
+    if (typeof systemApi?.updatePreferences !== "function") {
+      return;
+    }
+    try {
+      const payload = {
+        ...(patch.showExtraProviders !== undefined
+          ? { show_extra_providers: patch.showExtraProviders }
+          : {}),
+        ...(patch.enabledProviders !== undefined
+          ? { enabled_providers: patch.enabledProviders }
+          : {}),
+        ...(patch.securityGatesEnabled !== undefined
+          ? { security_gates_enabled: patch.securityGatesEnabled }
+          : {}),
+        ...(patch.advancedWorkspaceEnabled !== undefined
+          ? { advanced_workspace_enabled: patch.advancedWorkspaceEnabled }
+          : {}),
+        ...(patch.geminiQuotaOnlyModels !== undefined
+          ? { gemini_quota_only_models: patch.geminiQuotaOnlyModels }
+          : {}),
+        ...(patch.geminiAutoRotateQuota !== undefined
+          ? { gemini_auto_rotate_quota: patch.geminiAutoRotateQuota }
+          : {}),
+        ...(patch.geminiEmbeddingsEnabled !== undefined
+          ? { gemini_embeddings_enabled: patch.geminiEmbeddingsEnabled }
+          : {}),
+      };
+      const saved = await systemApi.updatePreferences(payload);
+      set({
+        showExtraProviders: Boolean(saved.show_extra_providers),
+        enabledProviders: Array.isArray(saved.enabled_providers)
+          ? saved.enabled_providers.map((p) => normalizeProviderId(p)).filter(Boolean)
+          : get().enabledProviders,
+        securityGatesEnabled: Boolean(saved.security_gates_enabled),
+        advancedWorkspaceEnabled: Boolean(saved.advanced_workspace_enabled),
+        geminiQuotaOnlyModels: saved.gemini_quota_only_models ?? true,
+        geminiAutoRotateQuota: saved.gemini_auto_rotate_quota ?? true,
+        geminiEmbeddingsEnabled: Boolean(saved.gemini_embeddings_enabled),
+      });
+    } catch {
+      // Keep optimistic state if backend persistence fails.
+    }
+  },
+
+  setShowExtraProviders: (enabled: boolean): void => {
+    void get().updatePreferences({ showExtraProviders: enabled });
+  },
+
+  setProviderEnabled: (providerId: string, enabled: boolean): void => {
+    const norm = normalizeProviderId(providerId);
+    if (!norm) return;
+    const current = get().enabledProviders;
+    const next = enabled
+      ? current.includes(norm)
+        ? current
+        : [...current, norm]
+      : current.filter((p) => normalizeProviderId(p) !== norm);
+    void get().updatePreferences({ enabledProviders: next });
+  },
+
+  setGeminiQuotaOnlyModels: (enabled: boolean): void => {
+    void get().updatePreferences({ geminiQuotaOnlyModels: enabled });
+  },
+
+  setGeminiAutoRotateQuota: (enabled: boolean): void => {
+    void get().updatePreferences({ geminiAutoRotateQuota: enabled });
+  },
+
+  setGeminiEmbeddingsEnabled: (enabled: boolean): void => {
+    void get().updatePreferences({ geminiEmbeddingsEnabled: enabled });
+  },
+
+  setSecurityGatesEnabled: (enabled: boolean): void => {
+    void get().updatePreferences({ securityGatesEnabled: enabled });
+  },
+
+  setAdvancedWorkspaceEnabled: (enabled: boolean): void => {
+    void get().updatePreferences({ advancedWorkspaceEnabled: enabled });
   },
 
   loadVault: async (): Promise<void> => {
@@ -912,6 +1072,88 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       // Non-fatal if routes endpoint is mocked out in isolated tests
     }
     return profile;
+  },
+
+  loadGlobalModelTiers: async (): Promise<ModelTiersProfile | null> => {
+    try {
+      const profile = await llmApi.getGlobalTiers();
+      set({ globalModelTiers: profile });
+      return profile;
+    } catch {
+      return null;
+    }
+  },
+
+  saveGlobalModelTiers: async (
+    profile: ModelTiersProfile,
+  ): Promise<ModelTiersProfile> => {
+    set((state) => ({
+      globalModelTiers: profile,
+      loading: { ...state.loading, routes: true },
+      error: { ...state.error, routes: null },
+    }));
+    try {
+      const saved = await llmApi.putGlobalTiers(profile);
+      set((state) => ({
+        globalModelTiers: saved,
+        loading: { ...state.loading, routes: false },
+      }));
+      return saved;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to save global 4-tier profile";
+      set((state) => ({
+        loading: { ...state.loading, routes: false },
+        error: { ...state.error, routes: msg },
+      }));
+      throw err;
+    }
+  },
+
+  loadProjectModelTiers: async (
+    projectId: string,
+  ): Promise<ProjectModelTiersResponse | null> => {
+    try {
+      const res = await llmApi.getProjectTiers(projectId);
+      set((state) => ({
+        globalModelTiers: res.global_profile,
+        projectModelTiers: {
+          ...state.projectModelTiers,
+          [projectId]: res,
+        },
+      }));
+      return res;
+    } catch {
+      return null;
+    }
+  },
+
+  saveProjectModelTiers: async (
+    projectId: string,
+    body: PutProjectModelTiersRequest,
+  ): Promise<ProjectModelTiersResponse> => {
+    set((state) => ({
+      loading: { ...state.loading, routes: true },
+      error: { ...state.error, routes: null },
+    }));
+    try {
+      const saved = await llmApi.putProjectTiers(projectId, body);
+      set((state) => ({
+        globalModelTiers: saved.global_profile,
+        projectModelTiers: {
+          ...state.projectModelTiers,
+          [projectId]: saved,
+        },
+        loading: { ...state.loading, routes: false },
+      }));
+      return saved;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to save project 4-tier profile";
+      set((state) => ({
+        loading: { ...state.loading, routes: false },
+        error: { ...state.error, routes: msg },
+      }));
+      throw err;
+    }
   },
 }));
 

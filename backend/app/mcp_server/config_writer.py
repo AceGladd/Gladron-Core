@@ -82,29 +82,42 @@ def write_workspace_mcp_config(
     repo_root: Path,
     *,
     brain_root: Path,
+    runtime_root: Path | None = None,
     python_executable: Path | None = None,
+    pythonpath: Path | None = None,
     project_id: str = "",
+    enable_brain_tools: bool = False,
 ) -> Path:
     """Write shared Gladron MCP server config to `<repo_root>/.agents/mcp_config.json`."""
     py_path = (python_executable if python_executable is not None else Path(sys.executable)).resolve()
     config_path = resolve_within(repo_root / ".agents" / "mcp_config.json", [repo_root], must_exist=False)
     config_path.parent.mkdir(parents=True, exist_ok=True)
+    args_list: list[str] = [
+        "-m",
+        "app.mcp_server.server",
+        "--repo-root",
+        repo_root.resolve().as_posix(),
+        "--brain-root",
+        brain_root.resolve().as_posix(),
+    ]
+    env_map: dict[str, str] = {
+        "GLADRON_REPO_ROOT": repo_root.resolve().as_posix(),
+        "GLADRON_BRAIN_ROOT": brain_root.resolve().as_posix(),
+        "GLADRON_PROJECT_ID": project_id,
+    }
+    if runtime_root is not None:
+        args_list.extend(["--runtime-root", runtime_root.resolve().as_posix()])
+        env_map["GLADRON_RUNTIME_ROOT"] = runtime_root.resolve().as_posix()
+    if enable_brain_tools:
+        args_list.append("--enable-brain-tools")
+    if pythonpath is not None:
+        env_map["PYTHONPATH"] = pythonpath.resolve().as_posix()
+
     entry = McpEntry(
         name="gladron",
         command=py_path.as_posix(),
-        args=(
-            "-m",
-            "app.mcp_server.server",
-            "--repo-root",
-            repo_root.resolve().as_posix(),
-            "--brain-root",
-            brain_root.resolve().as_posix(),
-        ),
-        env={
-            "GLADRON_REPO_ROOT": repo_root.resolve().as_posix(),
-            "GLADRON_BRAIN_ROOT": brain_root.resolve().as_posix(),
-            "GLADRON_PROJECT_ID": project_id,
-        },
+        args=tuple(args_list),
+        env=env_map,
     )
     schema = load_mcp_config_schema()
     return write_entry(config_path, entry, schema=schema)

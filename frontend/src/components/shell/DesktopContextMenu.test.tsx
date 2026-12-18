@@ -74,16 +74,16 @@ describe("DesktopContextMenu", () => {
       </div>,
     );
 
-    const input = screen.getByTestId("demo-input") as HTMLInputElement;
+    const input = screen.getByTestId<HTMLInputElement>("demo-input");
     input.focus();
     input.setSelectionRange(6, 11);
 
     fireEvent.contextMenu(input, { clientX: 64, clientY: 64 });
 
     expect(screen.getByTestId("desktop-context-menu")).toBeTruthy();
-    const cutBtn = screen.getByTestId("desktop-ctx-cut") as HTMLButtonElement;
-    const copyBtn = screen.getByTestId("desktop-ctx-copy") as HTMLButtonElement;
-    const pasteBtn = screen.getByTestId("desktop-ctx-paste") as HTMLButtonElement;
+    const cutBtn = screen.getByTestId<HTMLButtonElement>("desktop-ctx-cut");
+    const copyBtn = screen.getByTestId<HTMLButtonElement>("desktop-ctx-copy");
+    const pasteBtn = screen.getByTestId<HTMLButtonElement>("desktop-ctx-paste");
 
     expect(cutBtn.disabled).toBe(false);
     expect(copyBtn.disabled).toBe(false);
@@ -98,9 +98,9 @@ describe("DesktopContextMenu", () => {
     // Right-click again with empty selection -> Cut & Copy disabled, Paste enabled
     input.setSelectionRange(6, 6);
     fireEvent.contextMenu(input, { clientX: 64, clientY: 64 });
-    expect((screen.getByTestId("desktop-ctx-cut") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("desktop-ctx-copy") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("desktop-ctx-paste") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId<HTMLButtonElement>("desktop-ctx-cut").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("desktop-ctx-copy").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("desktop-ctx-paste").disabled).toBe(false);
 
     // Paste "WORLD"
     fireEvent.click(screen.getByTestId("desktop-ctx-paste"));

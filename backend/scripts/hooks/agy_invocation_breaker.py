@@ -80,7 +80,22 @@ def _handle_pre_invocation(event: dict[str, object]) -> dict[str, object]:
             "reason": f"Invocation ceiling ({max_inv}) reached; halting to prevent runaway quota burn.",
         }
 
-    if inv_num != 0:
+    # V3.18/V3.19: Reset dedup state on compaction/checkpoint; inject once per conversationId
+    conv_id = str(event.get("conversationId") or event.get("conversation_id") or "").strip()
+    is_compacted = bool(
+        event.get("compacted") is True or str(event.get("event") or "").lower() == "checkpoint"
+    )
+    if conv_id:
+        sdir = _state_dir()
+        conv_key = hashlib.sha256(conv_id.encode("utf-8")).hexdigest()[:16]
+        conv_state = sdir / f"conv_start_{conv_key}.json"
+        if is_compacted:
+            with contextlib.suppress(OSError):
+                conv_state.unlink(missing_ok=True)
+        elif inv_num != 0 or conv_state.is_file():
+            return {}
+        _atomic_write_json(conv_state, {"conversation_id": conv_id, "inv": inv_num})
+    elif inv_num != 0:
         return {}
 
     reminder = os.environ.get(

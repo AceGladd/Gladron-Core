@@ -81,6 +81,7 @@ class ProjectDeps:
     radar_last_refresh: Callable[[], datetime | None] | None = None
     active_worktrees: Callable[[], Collection[Path]] | None = None
     running_projects: Callable[[], Collection[str]] | None = None
+    build_codemap: Callable[[str], str] | None = None
 
 
 def check_brain_health(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
@@ -99,12 +100,16 @@ def check_brain_health(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
         )
 
     missing_core: list[str] = []
+    missing_project_ids: list[str] = []
     malformed_rules: list[str] = []
     pending_proposals_count = 0
 
     for pid in ctx.project_ids():
         brain = deps.brain_for(pid)
-        missing_core.extend(f"{pid[:8]}/{rel}" for rel in SCAFFOLD_FILES if not (brain.root / rel).is_file())
+        proj_missing = [f"{pid[:8]}/{rel}" for rel in SCAFFOLD_FILES if not (brain.root / rel).is_file()]
+        if proj_missing:
+            missing_core.extend(proj_missing)
+            missing_project_ids.append(pid)
 
         rules_path = brain.root / "Rules.md"
         if rules_path.is_file():
@@ -117,6 +122,8 @@ def check_brain_health(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
             except OSError as exc:
                 logger.debug("Failed reading Rules.md for project %s: %s", pid, exc)
                 missing_core.append(f"{pid[:8]}/Rules.md")
+                if pid not in missing_project_ids:
+                    missing_project_ids.append(pid)
 
         props_dir = brain.root / "proposals"
         if props_dir.is_dir():
@@ -129,12 +136,31 @@ def check_brain_health(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
                     logger.debug("Failed reading proposal mirror %s: %s", p_file, exc)
 
     if missing_core:
+        scaffold_targets = tuple(dict.fromkeys(missing_project_ids))
+
+        def _apply_brain_scaffold() -> str:
+            created_total = 0
+            for target_pid in scaffold_targets:
+                created = deps.brain_for(target_pid).scaffold()
+                created_total += len(created)
+            return (
+                f"scaffolded {created_total} brain file(s) "
+                f"across {len(scaffold_targets)} project(s)"
+            )
+
+        fix = FixAction(
+            description="Scaffold missing core Brain files",
+            command="POST /api/doctor/fix",
+            reversible=True,
+            apply=_apply_brain_scaffold,
+        )
         return CheckResult(
             id="brain.health",
             title="Brain health",
             group="brain",
             status=CheckStatus.FAIL,
             cause=f"missing core brain files: {', '.join(missing_core[:5])}",
+            fix=fix,
             data={"missing": missing_core, "pending_proposals": pending_proposals_count},
         )
     if malformed_rules:
@@ -449,6 +475,7 @@ def check_hooks_push_guard(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult
 def check_leak_protection(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
     """Verify repository exclude file ignores codemap output and .gladron directories."""
     repos = deps.registered_repos()
+    incomplete: list[tuple[str, Path]] = []
     for pid, repo_path in repos.items():
         exclude_file = repo_path / ".git" / "info" / "exclude"
         exclude_text = ""
@@ -457,42 +484,60 @@ def check_leak_protection(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
                 exclude_text = exclude_file.read_text(encoding="utf-8")
 
         has_gladron = ".gladron/" in exclude_text
-        has_graphify = "graphify-out/" in exclude_text or ".gladron_brain/" in exclude_text
+        has_graphify = "graphify-out/" in exclude_text
 
         status_out = ctx.run_tool(["git", "-C", str(repo_path), "status", "--porcelain"], 10.0)
         leaking = ".gladron/" in status_out.stdout or "graphify-out/" in status_out.stdout
 
         if not (has_gladron and has_graphify) or leaking:
+            incomplete.append((pid, repo_path))
 
-            def _apply_leak_fix(rp: Path = repo_path) -> str:
+    if incomplete:
+        targets = list(incomplete)
+
+        def _apply_leak_fix() -> str:
+            repaired = 0
+            for _pid, rp in targets:
                 ef = rp / ".git" / "info" / "exclude"
                 ef.parent.mkdir(parents=True, exist_ok=True)
                 existing = ef.read_text(encoding="utf-8") if ef.is_file() else ""
-                lines_to_add = [line for line in (".gladron/", "graphify-out/") if line not in existing]
+                lines_to_add = [
+                    line for line in (".gladron/", "graphify-out/") if line not in existing
+                ]
                 if lines_to_add:
                     addition = "\n".join(lines_to_add) + "\n"
                     ef.write_text(
-                        existing + ("\n" if existing and not existing.endswith("\n") else "") + addition,
+                        existing
+                        + ("\n" if existing and not existing.endswith("\n") else "")
+                        + addition,
                         encoding="utf-8",
+                        newline="\n",
                     )
-                return "exclude updated"
+                    repaired += 1
+            return f"exclude updated for {repaired} repo(s)"
 
-            fix = FixAction(
-                description=f"Add leak protection lines to {pid[:8]} exclude",
-                command=(
-                    f"Add-Content -Path '{repo_path}/.git/info/exclude' -Value '.gladron/`ngraphify-out/'"
-                ),
-                reversible=True,
-                apply=_apply_leak_fix,
-            )
-            return CheckResult(
-                id="leak.protection",
-                title="Repository leak protection",
-                group="git",
-                status=CheckStatus.WARN,
-                cause=f"leak protection incomplete in {pid[:8]}",
-                fix=fix,
-            )
+        first_pid, first_repo = targets[0]
+        pids_label = ", ".join(p[:8] for p, _ in targets[:3])
+        fix = FixAction(
+            description=f"Add leak protection lines to {len(targets)} repo exclude file(s)",
+            command=(
+                f"Add-Content -Path '{first_repo}/.git/info/exclude' -Value '.gladron/`ngraphify-out/'"
+            ),
+            reversible=True,
+            apply=_apply_leak_fix,
+        )
+        return CheckResult(
+            id="leak.protection",
+            title="Repository leak protection",
+            group="git",
+            status=CheckStatus.WARN,
+            cause=(
+                f"leak protection incomplete in {first_pid[:8]}"
+                if len(targets) == 1
+                else f"leak protection incomplete in {len(targets)} repos ({pids_label})"
+            ),
+            fix=fix,
+        )
 
     return CheckResult(
         id="leak.protection",
@@ -568,16 +613,47 @@ def check_codemap_engine(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
 def check_codemap_freshness(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
     """Verify code map commit matches repository HEAD."""
     repos = deps.registered_repos()
+    missing_pids: list[str] = []
+    for pid in repos:
+        summary = deps.codemap_status(pid)
+        if summary is None or not summary.commit:
+            missing_pids.append(pid)
+
+    if missing_pids:
+        targets = tuple(missing_pids)
+        first_pid = targets[0]
+        fix: FixAction | None = None
+        if deps.build_codemap is not None:
+            builder = deps.build_codemap
+
+            def _apply_build_codemap() -> str:
+                details = [builder(target_pid) for target_pid in targets]
+                return "; ".join(d for d in details if d) or f"built codemap for {len(targets)} project(s)"
+
+            fix = FixAction(
+                description=f"Build missing initial code map for {len(targets)} project(s)",
+                command=f"POST /api/projects/{first_pid}/codemap/build",
+                reversible=True,
+                apply=_apply_build_codemap,
+            )
+        pids_preview = ", ".join(p[:8] for p in targets[:3])
+        return CheckResult(
+            id="codemap.freshness",
+            title="Code map freshness",
+            group="codemap",
+            status=CheckStatus.WARN,
+            cause=(
+                f"no code map built for project {first_pid[:8]}"
+                if len(targets) == 1
+                else f"no code map built for {len(targets)} projects ({pids_preview})"
+            ),
+            fix=fix,
+        )
+
     for pid, repo_path in repos.items():
         summary = deps.codemap_status(pid)
         if summary is None or not summary.commit:
-            return CheckResult(
-                id="codemap.freshness",
-                title="Code map freshness",
-                group="codemap",
-                status=CheckStatus.WARN,
-                cause=f"no code map built for project {pid[:8]}",
-            )
+            continue
         out = ctx.run_tool(["git", "-C", str(repo_path), "rev-parse", "HEAD"], 10.0)
         head_sha = out.stdout.strip()
         if head_sha != summary.commit:

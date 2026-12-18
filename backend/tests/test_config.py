@@ -58,6 +58,9 @@ def test_settings_and_policy_defaults() -> None:
     assert settings.protected_paths == list(DEFAULT_PROTECTED_PATHS)
     assert settings.api_host == "127.0.0.1"
     assert settings.api_port == 8420
+    assert settings.show_extra_providers is False
+    assert settings.security_gates_enabled is False
+    assert settings.advanced_workspace_enabled is False
 
     policy = PolicyConfig()
     assert policy.supply_chain.min_release_age_days == 14
@@ -69,7 +72,7 @@ def test_settings_and_policy_defaults() -> None:
     assert policy.licenses.allowed == list(DEFAULT_ALLOWED_LICENSES)
     assert policy.licenses.review == list(DEFAULT_REVIEW_LICENSES)
     assert policy.research.allowlist == list(DEFAULT_RESEARCH_ALLOWLIST)
-    assert policy.gates.mutation_mode == "warn"
+    assert policy.gates.mutation_mode == "off"
     assert policy.gates.red_team_mode == "advisory"
     assert policy.gates.ui_visual == "auto"
     assert policy.gates.strict_mode is False

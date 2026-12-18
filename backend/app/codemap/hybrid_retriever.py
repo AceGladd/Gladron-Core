@@ -49,11 +49,41 @@ _SKIP_DIRS: Final[frozenset[str]] = frozenset(
         "build",
         "out",
         "target",
+        ".devbrain",
+        "archive_refs",
+        "bin",
+        "obj",
+        ".output",
+        ".wxt",
+        "playwright-report",
+        "test-results",
+        "coverage",
     }
 )
 
 _SOURCE_SUFFIXES: Final[frozenset[str]] = frozenset(
-    {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".go", ".java", ".cs", ".rb"}
+    {
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".rs",
+        ".go",
+        ".java",
+        ".cs",
+        ".rb",
+        ".axaml",
+        ".proto",
+        ".toml",
+        ".csproj",
+        ".props",
+        ".ps1",
+        ".sql",
+        ".css",
+    }
 )
 _MAX_INDEX_FILE_BYTES: Final[int] = 250_000
 _CAMEL_RE: Final[re.Pattern[str]] = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
@@ -64,6 +94,24 @@ _TS_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
 )
 _TS_IMPORT_RE: Final[re.Pattern[str]] = re.compile(
     r"""(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?from\s+)?['"]([^'"]+)['"]"""
+)
+_RS_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?"
+    r"(?:fn|struct|enum|trait|type|mod|const)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_RS_IMPORT_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*(?:pub\s+)?use\s+([A-Za-z0-9_:]+)")
+_CS_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)^\s*(?:public|internal|private|protected)?\s*(?:sealed|abstract|static|partial)?\s*"
+    r"(?:class|struct|interface|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_CS_IMPORT_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*using\s+([A-Za-z0-9_.]+)\s*;")
+_PROTO_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)^\s*(?:message|enum|service|rpc)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_SQL_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^\s*create\s+(?:or\s+replace\s+)?(?:unique\s+)?"
+    r"(?:table|view|index|function|procedure|trigger|policy|type|extension)\s+"
+    r"(?:if\s+not\s+exists\s+)?([A-Za-z_][A-Za-z0-9_.]*)"
 )
 
 
@@ -131,6 +179,16 @@ def _extract_symbols_and_imports(rel_path: str, content: str) -> tuple[list[str]
                     imports.append(node.module)
         except SyntaxError as exc:
             _ = exc
+    elif rel_path.endswith(".rs"):
+        symbols.extend(_RS_SYMBOL_RE.findall(content)[:100])
+        imports.extend(_RS_IMPORT_RE.findall(content)[:50])
+    elif rel_path.endswith(".cs"):
+        symbols.extend(_CS_SYMBOL_RE.findall(content)[:100])
+        imports.extend(_CS_IMPORT_RE.findall(content)[:50])
+    elif rel_path.endswith(".proto"):
+        symbols.extend(_PROTO_SYMBOL_RE.findall(content)[:100])
+    elif rel_path.endswith(".sql"):
+        symbols.extend(_SQL_SYMBOL_RE.findall(content)[:100])
     else:
         symbols.extend(_TS_SYMBOL_RE.findall(content)[:80])
         imports.extend(_TS_IMPORT_RE.findall(content)[:40])

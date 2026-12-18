@@ -138,12 +138,24 @@ class BrainLessonCountsView(FrozenModel):
     dormant: int = 0
 
 
+class BrainUsageSummaryView(FrozenModel):
+    injected: int = 0
+    cited: int = 0
+    ok: int = 0
+    wrong: int = 0
+    stale: int = 0
+    dead_weight: int = 0
+
+
 class BrainAuditSummaryView(FrozenModel):
     checked_files: int = 0
     contradictions: int = 0
     duplicates: int = 0
     broken_links: int = 0
     findings_count: int = 0
+    linked_pairs_skipped: int = 0
+    stale_anchors: int = 0
+    dead_weight: int = 0
 
 
 class BrainSelfTestSummaryView(FrozenModel):
@@ -154,10 +166,28 @@ class BrainSelfTestSummaryView(FrozenModel):
 
 
 class BrainHealthResponse(FrozenModel):
+    brain_version: str = "3.22.0"
     profile: BrainOperatingProfile = "normal"
     lessons: BrainLessonCountsView = Field(default_factory=BrainLessonCountsView)
+    usage: BrainUsageSummaryView = Field(default_factory=BrainUsageSummaryView)
+    hygiene_notices: list[str] = Field(default_factory=list)
+    indexed_passages: int = 0
     last_audit: BrainAuditSummaryView | None = None
     last_selftest: BrainSelfTestSummaryView | None = None
+
+
+class BrainSearchRequest(FrozenModel):
+    query: str = Field(min_length=1, max_length=2_000)
+    also_queries: list[str] = Field(default_factory=list)
+    share: Literal["top", "balanced"] = "balanced"
+    strip_fillers: bool = True
+    abstain_coverage: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_passages: int = Field(default=5, ge=1, le=20)
+    token_budget: int = Field(default=1_200, ge=100, le=16_000)
+
+
+class BrainRejectLessonRequest(FrozenModel):
+    reason: str = Field(default="", max_length=300)
 
 
 class CorrectionHitModel(FrozenModel):
@@ -601,21 +631,42 @@ def build_memory_router(
 
     @router.get("/brain/health", response_model=BrainHealthResponse)
     async def get_brain_health(project_id: str) -> BrainHealthResponse:
-        """Return V8 Brain operating profile, LessonStore counts, and latest audit/self-test."""
+        """Return V3.22 Brain operating profile, LessonStore counts, usage, hygiene & audit/self-test."""
         validate_project_id(project_id)
         brain = brain_for(project_id)
         repo_root = _project_repo_root(project_id, brain)
+        from app.memory.brain_hygiene import check_brain_hygiene_notices
         from app.memory.brain_selftest import SELFTEST_LAST_FILE
         from app.memory.lesson_store import LessonStore, load_brain_profile
+        from app.memory.passage_retriever import PASSAGE_INDEX_DB, PassageRetriever
 
         cfg = load_brain_profile(brain)
-        store = LessonStore(brain.root / "lessons.sqlite3", repo_root=repo_root)
+        store = LessonStore(brain.root, repo_root=repo_root)
         all_lessons = store.list_lessons()
         counts = BrainLessonCountsView(
             confirmed=sum(1 for r in all_lessons if r.status == "confirmed"),
             candidates=sum(1 for r in all_lessons if r.status == "candidate"),
             dormant=sum(1 for r in all_lessons if r.status == "dormant"),
         )
+        u_sum = store.usage_summary(window_days=30)
+        usage_view = BrainUsageSummaryView(
+            injected=u_sum.injected,
+            cited=u_sum.cited,
+            ok=u_sum.ok,
+            wrong=u_sum.wrong,
+            stale=u_sum.stale,
+            dead_weight=u_sum.dead_weight,
+        )
+        hygiene_notices = check_brain_hygiene_notices(brain)
+        indexed_passages = 0
+        if (brain.root / PASSAGE_INDEX_DB).is_file():
+            try:
+                indexed_passages = PassageRetriever(
+                    brain.root / PASSAGE_INDEX_DB, [brain.root]
+                ).passage_count()
+            except Exception as exc:
+                logger.debug("Ignoring passage count error: %s", exc)
+
         last_audit: BrainAuditSummaryView | None = None
         if brain.exists("audit-last.json"):
             try:
@@ -640,8 +691,12 @@ def build_memory_router(
                 logger.debug("Ignoring corrupt selftest-last.json: %s", exc)
 
         return BrainHealthResponse(
+            brain_version="3.22.0",
             profile=cfg.profile,
             lessons=counts,
+            usage=usage_view,
+            hygiene_notices=hygiene_notices,
+            indexed_passages=indexed_passages,
             last_audit=last_audit,
             last_selftest=last_st,
         )
@@ -661,13 +716,15 @@ def build_memory_router(
 
     @router.post("/brain/audit", response_model=BrainAuditSummaryView)
     async def post_brain_audit(project_id: str) -> BrainAuditSummaryView:
-        """Run deterministic 0-token Memory Audit (contradictions, duplicates, broken links)."""
+        """Run deterministic 0-token V3.22 Memory Audit including LessonStore anchors & dead-weight."""
         validate_project_id(project_id)
         brain = brain_for(project_id)
         repo_root = _project_repo_root(project_id, brain)
+        from app.memory.lesson_store import LessonStore
         from app.memory.memory_audit import audit_brain_memory
 
-        report = audit_brain_memory(repo_root, brain)
+        store = LessonStore(brain.root, repo_root=repo_root)
+        report = audit_brain_memory(repo_root, brain, lesson_store=store)
         summary = BrainAuditSummaryView(
             checked_files=report.files_scanned,
             contradictions=sum(
@@ -676,6 +733,9 @@ def build_memory_router(
             duplicates=sum(1 for f in report.findings if f.kind == "near_duplicate"),
             broken_links=sum(1 for f in report.findings if f.kind == "broken_reference"),
             findings_count=len(report.findings),
+            linked_pairs_skipped=report.linked_pairs_skipped,
+            stale_anchors=sum(1 for f in report.findings if f.kind == "stale_anchor"),
+            dead_weight=sum(1 for f in report.findings if f.kind == "dead_weight"),
         )
         brain.write_text(
             "audit-last.json",
@@ -698,5 +758,118 @@ def build_memory_router(
             passed_cases=rep.passed_cases,
             controls_missed=rep.controls_missed,
         )
+
+    @router.get("/brain/lessons")
+    async def list_brain_lessons(
+        project_id: str,
+        status: Literal["candidate", "confirmed", "dormant", "discarded"] | None = None,
+    ) -> list[dict[str, object]]:
+        """List stored LessonStore records with content-bound confirmation codes (V3.21/V3.22)."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.lesson_store import LessonStore, confirmation_code
+
+        store = LessonStore(brain.root, repo_root=repo_root)
+        records = store.list_lessons(status=status)
+        out: list[dict[str, object]] = []
+        for rec in records:
+            dumped = rec.model_dump(mode="json")
+            dumped["confirmation_code"] = confirmation_code(rec)
+            out.append(dumped)
+        return out
+
+    @router.post("/brain/lessons/{lesson_id}/approve")
+    async def approve_brain_lesson(project_id: str, lesson_id: str) -> dict[str, object]:
+        """Confirm a candidate lesson in LessonStore."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.lesson_store import LessonStore, confirmation_code
+
+        store = LessonStore(brain.root, repo_root=repo_root)
+        rec = store.approve_lesson(lesson_id)
+        if rec is None:
+            raise NotFoundError(f"lesson {lesson_id} not found")
+        dumped = rec.model_dump(mode="json")
+        dumped["confirmation_code"] = confirmation_code(rec)
+        return dumped
+
+    @router.post("/brain/lessons/{lesson_id}/reject")
+    async def reject_brain_lesson(
+        project_id: str,
+        lesson_id: str,
+        body: BrainRejectLessonRequest,
+    ) -> dict[str, object]:
+        """Discard a candidate lesson in LessonStore."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.lesson_store import LessonStore, confirmation_code
+
+        store = LessonStore(brain.root, repo_root=repo_root)
+        rec = store.reject_lesson(lesson_id, reason=body.reason)
+        if rec is None:
+            raise NotFoundError(f"lesson {lesson_id} not found")
+        dumped = rec.model_dump(mode="json")
+        dumped["confirmation_code"] = confirmation_code(rec)
+        return dumped
+
+    @router.post("/brain/search")
+    async def search_brain_passages(
+        project_id: str,
+        body: BrainSearchRequest,
+    ) -> dict[str, object]:
+        """Run live V3.22 PassageRetriever search with balanced share & bilingual also_queries."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.passage_retriever import PASSAGE_INDEX_DB, PassageRetriever
+
+        roots = [brain.root]
+        repo_brain = repo_root / ".gladron_brain"
+        if repo_brain.is_dir() and repo_brain.resolve() != brain.root.resolve():
+            roots.append(repo_brain)
+        retriever = PassageRetriever(brain.root / PASSAGE_INDEX_DB, roots)
+        retriever.ensure_fresh_index()
+        res = retriever.retrieve(
+            body.query,
+            max_passages=body.max_passages,
+            token_budget=body.token_budget,
+            auto_reindex_stale=True,
+            strip_fillers=body.strip_fillers,
+            share=body.share,
+            also_queries=body.also_queries,
+            abstain_coverage=body.abstain_coverage,
+        )
+        return dict(res.model_dump(mode="json"))
+
+    @router.get("/brain/recap")
+    async def get_brain_recap(
+        project_id: str,
+        days: int = Query(default=1, ge=1, le=30),
+    ) -> dict[str, object]:
+        """Return deterministic 0-LLM V3.22 Brain recap over the last `days`."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        repo_root = _project_repo_root(project_id, brain)
+        from app.memory.recap import generate_brain_recap
+
+        rep = generate_brain_recap(brain, repo_root, days=days)
+        return dict(rep.model_dump(mode="json"))
+
+    @router.get("/brain/session-writes")
+    async def get_brain_session_writes(
+        project_id: str,
+        session_id: str | None = None,
+        days: int = Query(default=30, ge=1, le=30),
+    ) -> list[dict[str, object]]:
+        """List non-private Brain writes recorded in `session_writes.jsonl` (V3.20)."""
+        validate_project_id(project_id)
+        brain = brain_for(project_id)
+        from app.memory.checkpoint import list_session_writes
+
+        writes = list_session_writes(brain, session_id=session_id, days=days)
+        return [dict(w.model_dump(mode="json")) for w in writes]
 
     return router

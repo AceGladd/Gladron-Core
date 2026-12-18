@@ -407,7 +407,7 @@ export function TelemetryDock({
                         isFinding ? "cursor-pointer hover:bg-muted-bg" : ""
                       }`}
                     >
-                      <span className="mr-2 text-[10px] text-muted select-none">
+                      <span className="mr-2 text-[0.625rem] text-muted select-none">
                         {line.ts ? line.ts.slice(11, 19) : ""}
                       </span>
                       <span className={`mr-2 font-bold select-none ${cfg.colorClass}`}>
@@ -424,7 +424,7 @@ export function TelemetryDock({
           </div>
 
           {/* Status Footer: Connection state, counts, dropped stats & toast */}
-          <footer className="flex items-center justify-between border-t border-border bg-card px-3 py-1 text-[11px] text-muted">
+          <footer className="flex items-center justify-between border-t border-border bg-card px-3 py-1 text-[0.6875rem] text-muted">
             <div className="flex items-center gap-3">
               <span>
                 Connection: <strong className="text-foreground capitalize">{wsStatus}</strong>
@@ -710,7 +710,7 @@ function FlightRecorderPanel(): ReactElement {
             <span
               data-testid="flight-report-path"
               role="status"
-              className="rounded border border-success/40 bg-success/10 px-2 py-0.5 font-mono text-[11px] text-success"
+              className="rounded border border-success/40 bg-success/10 px-2 py-0.5 font-mono text-[0.6875rem] text-success"
             >
               Report saved: {reportPath}
             </span>
@@ -725,7 +725,7 @@ function FlightRecorderPanel(): ReactElement {
 
       <div className="min-h-0 flex-1 overflow-auto font-mono text-xs">
         <table className="w-full border-collapse text-left">
-          <thead className="sticky top-0 border-b border-border bg-raised text-[11px] uppercase tracking-wider text-muted">
+          <thead className="sticky top-0 border-b border-border bg-raised text-[0.6875rem] uppercase tracking-wider text-muted">
             <tr>
               <th className="px-2 py-1.5 font-medium">Timestamp</th>
               <th className="px-2 py-1.5 font-medium">Level</th>
@@ -749,12 +749,12 @@ function FlightRecorderPanel(): ReactElement {
                   data-testid="flight-entry-row"
                   className="border-b border-border/60 hover:bg-raised/60"
                 >
-                  <td title={row.ts} className="whitespace-nowrap px-2 py-1 text-[11px] text-muted">
+                  <td title={row.ts} className="whitespace-nowrap px-2 py-1 text-[0.6875rem] text-muted">
                     {row.ts ? row.ts.slice(11, 23) : ""}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1">
                     <span
-                      className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${getFlightLevelBadgeClass(
+                      className={`inline-block rounded px-1.5 py-0.5 text-[0.625rem] font-semibold ${getFlightLevelBadgeClass(
                         row.level,
                       )}`}
                     >
@@ -762,16 +762,16 @@ function FlightRecorderPanel(): ReactElement {
                     </span>
                   </td>
                   <td
-                    className={`whitespace-nowrap px-2 py-1 text-[11px] font-medium ${getFlightSourceBadgeClass(
+                    className={`whitespace-nowrap px-2 py-1 text-[0.6875rem] font-medium ${getFlightSourceBadgeClass(
                       row.source,
                     )}`}
                   >
                     {row.source}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-1 text-[11px] text-foreground">
+                  <td className="whitespace-nowrap px-2 py-1 text-[0.6875rem] text-foreground">
                     {row.component}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-1 text-[11px] text-muted">
+                  <td className="whitespace-nowrap px-2 py-1 text-[0.6875rem] text-muted">
                     {row.category}
                   </td>
                   <td className="px-2 py-1 text-xs text-foreground break-words">

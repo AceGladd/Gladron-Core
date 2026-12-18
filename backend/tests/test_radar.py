@@ -562,3 +562,32 @@ def test_create_maint_module_lifecycle(
     # 3. Second call on already approved proposal raises ValidationFailure
     with pytest.raises(ValidationFailure, match="is not PENDING"):
         radar.create_maint_module(TEST_PID, up_id, actor=actor)
+
+
+def test_refresh_aborts_promptly_on_request_cancel(
+    radar_env: tuple[TechRadar, FakeMetadataSource, Path, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    radar, metadata, lock_path, refresh_calls = radar_env
+
+    metadata.pypi_projects["pkg-patch"] = make_pypi_pkg("pkg-patch", [("1.0.0", 60), ("1.0.1", 30)])
+    metadata.pypi_projects["pkg-minor"] = make_pypi_pkg("pkg-minor", [("1.0.0", 60), ("1.1.0", 30)])
+    metadata.npm_packages["pkg-major"] = make_npm_pkg("pkg-major", [("1.0.0", 60), ("2.0.0", 30)])
+
+    orig_osv = metadata.osv
+    osv_calls = 0
+
+    def _cancelling_osv(ecosystem: Literal["PyPI", "npm"], name: str, version: str) -> list[OsvVuln]:
+        nonlocal osv_calls
+        osv_calls += 1
+        radar.request_cancel()
+        return orig_osv(ecosystem, name, version)
+
+    monkeypatch.setattr(metadata, "osv", _cancelling_osv)
+    report = radar.refresh(TEST_PID, force=True)
+
+    assert osv_calls == 1
+    assert report.checked == 1
+    assert any("cancelled during shutdown" in err for err in report.errors)
+    assert not lock_path.with_name("radar_state.json").exists()
+    assert refresh_calls == []

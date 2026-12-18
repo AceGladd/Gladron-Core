@@ -281,7 +281,7 @@ export function PlanReview({ projectId, className }: PlanReviewProps): ReactElem
                   )}
 
                   {/* Paths & Dependencies & Risk Tags */}
-                  <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+                  <div className="flex flex-wrap gap-2 pt-1 text-[0.6875rem]">
                     {mod.allowed_paths?.map((p) => (
                       <span key={p} className="rounded bg-muted-bg px-2 py-0.5 font-mono text-muted">
                         📁 {p}
@@ -644,10 +644,10 @@ export function PlanReview({ projectId, className }: PlanReviewProps): ReactElem
                     <div className="space-y-2">
                       {contracts.files.map((file, fIdx) => (
                         <div key={fIdx} className="rounded bg-card border border-border p-2">
-                          <span className="font-mono text-muted text-[11px] block pb-1">
+                          <span className="font-mono text-muted text-[0.6875rem] block pb-1">
                             {file.path}
                           </span>
-                          <pre className="font-mono text-[11px] text-foreground bg-background p-2 rounded overflow-x-auto">
+                          <pre className="font-mono text-[0.6875rem] text-foreground bg-background p-2 rounded overflow-x-auto">
                             {file.content}
                           </pre>
                         </div>

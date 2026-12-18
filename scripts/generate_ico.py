@@ -23,6 +23,22 @@ CRIMSON_PRIMARY = (225, 29, 72, 255)
 CRIMSON_HIGHLIGHT = (251, 113, 133, 255)
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "src-tauri" / "icons" / "icon.ico"
+DEFAULT_LOGO = Path(__file__).resolve().parents[1] / "gladron_core_logo.png"
+
+
+def load_logo_image(logo_path: Path = DEFAULT_LOGO, size: int = 256) -> Image.Image | None:
+    """Load gladron_core_logo.png centered onto a transparent square RGBA canvas."""
+    if not logo_path.is_file():
+        return None
+    with Image.open(logo_path) as raw:
+        rgba = raw.convert("RGBA")
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        resampling = getattr(Image, "Resampling", Image).LANCZOS
+        fitted = rgba.copy()
+        fitted.thumbnail((size, size), resampling)
+        offset = ((size - fitted.width) // 2, (size - fitted.height) // 2)
+        canvas.paste(fitted, offset, fitted)
+        return canvas
 
 
 def render_emblem_image(size: int = 256) -> Image.Image:
@@ -80,12 +96,15 @@ def render_emblem_image(size: int = 256) -> Image.Image:
     return canvas
 
 
-def generate_icon(output_path: Path | None = None) -> Path:
-    """Generate and write multi-resolution icon.ico into the target path."""
+def generate_icon(output_path: Path | None = None, logo_path: Path | None = None) -> Path:
+    """Generate and write multi-resolution icon.ico sourced from gladron_core_logo.png."""
     target = output_path if output_path is not None else DEFAULT_OUTPUT
     target.parent.mkdir(parents=True, exist_ok=True)
-    emblem = render_emblem_image(256)
-    emblem.save(target, format="ICO", sizes=list(ICON_SIZES))
+    resolved_logo = logo_path if logo_path is not None else DEFAULT_LOGO
+    emblem = load_logo_image(resolved_logo, 256) or render_emblem_image(256)
+    temp = target.with_name(target.name + ".tmp")
+    emblem.save(temp, format="ICO", sizes=list(ICON_SIZES))
+    temp.replace(target)
     return target
 
 

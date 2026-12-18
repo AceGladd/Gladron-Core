@@ -48,7 +48,6 @@ def main() -> None:
     step = "init"
     temp_dir = Path(tempfile.mkdtemp(prefix="gladron_demo_"))
     try:
-        # Step 1: Create temp data dir and sample git repo
         step = "create_sample_repo"
         data_root = temp_dir / "data"
         dirs = ensure_data_dirs(data_root)
@@ -114,7 +113,6 @@ def main() -> None:
             "src/types.ts": "M3",
         }
 
-        # Step 2: Build Trusted Map via ProviderRegistry
         step = "build_trusted_map"
         engine = make_engine(dirs.db_path)
         Base.metadata.create_all(engine)
@@ -163,7 +161,6 @@ def main() -> None:
             raise RuntimeError(f"trusted map build failed: {map_res.message}")
         trusted_dir = map_res.out_dir
 
-        # Step 3: Publish Worker Map & verify git status is empty
         step = "publish_worker_map"
         publish_worker_map(trusted_dir, repo_dir)
         git_stat = safe_run(["git", "status", "--short"], cwd=repo_dir, timeout_s=5.0)
@@ -172,7 +169,6 @@ def main() -> None:
         if status_text != "":
             raise RuntimeError(f"expected clean git status, got: {status_text}")
 
-        # Step 4: Print skeleton of sample repo with token counts
         step = "skeleton_and_tokens"
         for rel_path in ("app/mod1.py", "app/mod2.py", "app/mod3.py"):
             code_text = (repo_dir / rel_path).read_text(encoding="utf-8")
@@ -182,7 +178,6 @@ def main() -> None:
             print(f"--- Skeleton for {rel_path} (orig={orig_t} tokens, skel={skel_t} tokens) ---")
             print(skel_text.strip())
 
-        # Step 5: Simulate change in Module 1 and compute blast radius
         step = "blast_radius_regression"
         graph = map_mgr.load_graph(project_id, head_sha)
         if graph is None:
@@ -213,7 +208,6 @@ def main() -> None:
         if "M3" in plan.modules_to_run:
             raise RuntimeError("M3 must NOT be in plan.modules_to_run")
 
-        # Step 6: Architecture fitness function violation
         step = "architecture_fitness"
         # Layer rule: 'web' layer (mod2) is forbidden to import 'kernel' (mod1)
         rules = ArchitectureRules(
@@ -256,7 +250,6 @@ def main() -> None:
         if len(findings) != 1 or findings[0].rule_id != "ARCH_LAYER":
             raise RuntimeError(f"expected 1 ARCH_LAYER finding, got: {findings}")
 
-        # Step 7: Service queries (query, path, explain)
         step = "service_queries"
         limiter = RateLimiter(rate_per_s=50.0, burst=100)
         service = CodeMapService(map_manager=map_mgr, registry=registry, limiter=limiter, max_output_chars=80)

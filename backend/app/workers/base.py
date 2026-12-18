@@ -31,6 +31,8 @@ class TaskPackage:
     handoff_path: Path
     context_sha256: str
     branch: str
+    tool_id: str | None = None
+    model: str | None = None
 
 
 class WorkerState(StrEnum):
@@ -104,3 +106,19 @@ def classify_text(
             return FailureClass.INFRA
 
     return None
+
+
+def extract_cli_worker_from_settings(
+    settings_json: object,
+) -> tuple[str | None, str | None]:
+    """Extract configured (active_tool_id, active_model_id) from Project.settings_json."""
+    if not isinstance(settings_json, Mapping):
+        return None, None
+    cli_cfg = settings_json.get("cli_worker")
+    if not isinstance(cli_cfg, Mapping):
+        return None, None
+    raw_tool = cli_cfg.get("active_tool_id")
+    raw_model = cli_cfg.get("active_model_id")
+    tool_id = raw_tool.strip() if isinstance(raw_tool, str) and raw_tool.strip() else None
+    model_id = raw_model.strip() if isinstance(raw_model, str) and raw_model.strip() else None
+    return tool_id, model_id

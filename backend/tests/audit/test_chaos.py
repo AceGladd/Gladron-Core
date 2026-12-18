@@ -695,6 +695,7 @@ def test_real_process_kill_and_restart(tmp_path: Path) -> None:
 
     env = os.environ.copy()
     env["GLADRON_DATA_DIR"] = str(data_dir)
+    env["GLADRON_SINGLE_INSTANCE_MUTEX"] = rf"Local\GladronChaos_{port}"
 
     launcher_cmd = [
         sys.executable,

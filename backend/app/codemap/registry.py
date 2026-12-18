@@ -41,6 +41,10 @@ class ProviderRegistry:
         """Return read-only mapping of all registered providers."""
         return dict(self._providers)
 
+    def is_primary_engine(self, provider: CodeGraphProvider) -> bool:
+        """Return True when provider delivers primary full-capability indexing."""
+        return provider.name == self._preferred or provider.name == "builtin"
+
     def resolve(self) -> tuple[CodeGraphProvider, bool]:
         """Resolve active provider based on probe health; fallback if preferred fails."""
         pref = self._providers[self._preferred]

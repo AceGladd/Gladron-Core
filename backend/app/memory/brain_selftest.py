@@ -67,8 +67,8 @@ class BrainSelfTestReport(FrozenModel):
     outcomes: list[BrainSelfTestOutcome] = Field(default_factory=list)
 
 
-def _default_cases() -> list[BrainSelfTestCase]:
-    return [
+def _default_cases(brain: BrainStore | None = None) -> list[BrainSelfTestCase]:
+    cases: list[BrainSelfTestCase] = [
         BrainSelfTestCase(
             case_id="neg_ack_tr",
             query="tamam",
@@ -88,13 +88,39 @@ def _default_cases() -> list[BrainSelfTestCase]:
             is_negative_control=True,
         ),
     ]
+    if brain is not None:
+        from app.memory.passage_retriever import is_private_or_untrusted_note, tokenize_bilingual
+
+        for fname in ("Core.md", "Rules.md", "PROJECT_ANALYSIS.md", "DECISIONS.md"):
+            fpath = brain.root / fname
+            if not fpath.is_file():
+                continue
+            try:
+                raw = fpath.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            if is_private_or_untrusted_note(raw):
+                continue
+            toks = [t for t in dict.fromkeys(tokenize_bilingual(raw)) if len(t) >= 5]
+            if len(toks) >= 2:
+                cases.append(
+                    BrainSelfTestCase(
+                        case_id=f"pos_{fpath.stem.lower()}",
+                        query=" ".join(toks[:3]),
+                        expect_hit=True,
+                        expected_substring="",
+                    )
+                )
+                if len(cases) >= 5:
+                    break
+    return cases
 
 
 def _load_previous_passed_ids(path: Path) -> set[str]:
     if not path.is_file():
         return set()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             return set()
         outcomes = raw.get("outcomes", [])
@@ -124,9 +150,9 @@ def run_brain_selftest(
         roots.append(repo_brain)
 
     retriever = PassageRetriever(brain.root / PASSAGE_INDEX_DB, roots)
-    retriever.index_all()
+    retriever.ensure_fresh_index()
 
-    active_cases = list(cases) if cases is not None else _default_cases()
+    active_cases = list(cases) if cases is not None else _default_cases(brain)
     last_path = brain.root / SELFTEST_LAST_FILE
     prev_passed = _load_previous_passed_ids(last_path)
 

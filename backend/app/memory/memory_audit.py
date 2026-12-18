@@ -1,24 +1,32 @@
-"""Strictly read-only 0-LLM TR/EN Brain Memory Contradiction & Duplicate Auditor (V8-P2)."""
+"""Strictly read-only 0-LLM TR/EN Brain Memory Contradiction, Link & Duplicate Auditor (V3.22)."""
 
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
 from pydantic import ConfigDict, Field
 
 from app.core.types import FrozenModel
+from app.memory.brain_hygiene import count_omitted_pinned_rules
 from app.memory.brain_store import BrainStore
-from app.memory.context_builder import lint_zone_a_prefix
+from app.memory.context_builder import ROOT_RULES_MAX_TOKENS, lint_zone_a_prefix
 from app.memory.lesson_store import LessonStore
-from app.memory.passage_retriever import is_sensitive_path, tokenize_bilingual
+from app.memory.passage_retriever import (
+    is_private_or_untrusted_note,
+    is_sensitive_path,
+    normalize_bilingual_text,
+    tokenize_bilingual,
+)
 
 __all__ = [
     "AuditFinding",
     "AuditFindingKind",
     "MemoryAuditReport",
     "audit_brain_memory",
+    "parse_iso_datetime_safe",
 ]
 
 AuditFindingKind = Literal[
@@ -61,9 +69,100 @@ _NEGATIVE_STATUS: Final[frozenset[str]] = frozenset(
     }
 )
 
+_ARCHIVE_TEMPLATE_DIRS: Final[frozenset[str]] = frozenset(
+    {"archive", "archives", "arsiv", "arsivler", "templates", "template", "sablon", "sablonlar"}
+)
+_LEADING_NON_LETTERS_RE: Final[re.Pattern[str]] = re.compile(r"^[\W\d_]+")
 _WIKILINK_RE: Final[re.Pattern[str]] = re.compile(r"\[\[([^\]|#]+?)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
 _MD_LINK_RE: Final[re.Pattern[str]] = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
-_FENCED_CODE_RE: Final[re.Pattern[str]] = re.compile(r"```.*?```", re.DOTALL)
+_FENCE_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
+_HTML_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r"<!--.*?-->", re.DOTALL)
+_OBSIDIAN_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r"%%.*?%%", re.DOTALL)
+_TZ_OFFSET_RE: Final[re.Pattern[str]] = re.compile(r"([+-])(\d{2}):?(\d{2})$")
+
+
+def parse_iso_datetime_safe(raw: str) -> datetime | None:
+    """Parse ISO-8601 timestamps including `+0300` / `+03:00` / `Z`, rejecting invalid offsets (V3.22)."""
+    s = raw.strip()
+    if not s:
+        return None
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    else:
+        m = _TZ_OFFSET_RE.search(s)
+        if m is not None:
+            hh, mm = int(m.group(2)), int(m.group(3))
+            if hh > 23 or mm > 59:
+                return None
+            if ":" not in m.group(0):
+                s = s[: m.start()] + f"{m.group(1)}{m.group(2)}:{m.group(3)}"
+    try:
+        return datetime.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _is_archive_or_template_path(path: Path) -> bool:
+    for part in path.parts:
+        stripped = _LEADING_NON_LETTERS_RE.sub("", normalize_bilingual_text(part))
+        if stripped in _ARCHIVE_TEMPLATE_DIRS:
+            return True
+    return False
+
+
+def _blank_inline_backticks(line: str) -> str:
+    """Blank balanced inline backtick spans while respecting backslash-escaped ticks (V3.22)."""
+    if "`" not in line:
+        return line
+    runs: list[tuple[int, int]] = [m.span() for m in re.finditer(r"`+", line)]
+    n_runs = len(runs)
+    openers = [0] * n_runs
+    closer: list[int | None] = [None] * n_runs
+    later: dict[int, int] = {}
+    for idx in range(n_runs - 1, -1, -1):
+        start, stop = runs[idx]
+        before = start
+        while before > 0 and line[before - 1] == "\\":
+            before -= 1
+        opener = start + (start - before) % 2
+        openers[idx] = opener
+        closer[idx] = later.get(stop - opener)
+        later[stop - start] = idx
+    parts: list[str] = []
+    kept = 0
+    for idx, opener in enumerate(openers):
+        end_idx = closer[idx]
+        if end_idx is not None and opener >= kept:
+            stop = runs[end_idx][1]
+            parts.append(line[kept:opener])
+            parts.append(" " * (stop - opener))
+            kept = stop
+    parts.append(line[kept:])
+    return "".join(parts)
+
+
+def _strip_code_and_comments(text: str) -> str:
+    """Strip fenced code blocks, inline backticks, HTML comments & Obsidian comments (V3.22)."""
+    out_lines: list[str] = []
+    fence: str | None = None
+    for ln in text.splitlines():
+        m = _FENCE_LINE_RE.match(ln)
+        if fence is not None:
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not ln[m.end() :].strip()
+            ):
+                fence = None
+            continue
+        if m:
+            fence = m.group(1)
+            continue
+        out_lines.append(_blank_inline_backticks(ln))
+    joined = "\n".join(out_lines)
+    joined = _HTML_COMMENT_RE.sub("", joined)
+    return _OBSIDIAN_COMMENT_RE.sub("", joined)
 
 
 class AuditFinding(FrozenModel):
@@ -85,24 +184,22 @@ class MemoryAuditReport(FrozenModel):
     healthy: bool
     files_scanned: int = Field(default=0, ge=0)
     findings: list[AuditFinding] = Field(default_factory=list)
+    linked_pairs_skipped: int = Field(default=0, ge=0)
+    hidden_targets_skipped: int = Field(default=0, ge=0)
 
 
-def _strip_fenced_code(text: str) -> str:
-    return _FENCED_CODE_RE.sub("", text)
-
-
-def _extract_statements(text: str, source_label: str) -> list[tuple[str, str, set[str]]]:
-    """Extract non-heading bullet/sentence statements with their bilingual token sets."""
-    cleaned = _strip_fenced_code(text)
-    stmts: list[tuple[str, str, set[str]]] = []
+def _extract_statements(text: str, source_label: str) -> list[tuple[str, str, str, set[str]]]:
+    """Extract non-heading bullet/sentence statements with `(source_label, loc, line, tokens)`."""
+    cleaned = _strip_code_and_comments(text)
+    stmts: list[tuple[str, str, str, set[str]]] = []
     for idx, raw in enumerate(cleaned.splitlines(), start=1):
         line = raw.strip()
-        if not line or line.startswith("#") or line.startswith("<!--"):
+        if not line or line.startswith("#"):
             continue
         toks = set(tokenize_bilingual(line))
         if len(toks) < 2:
             continue
-        stmts.append((f"{source_label}:{idx}", line, toks))
+        stmts.append((source_label, f"{source_label}:{idx}", line, toks))
     return stmts
 
 
@@ -129,14 +226,22 @@ def _check_broken_refs(
     source_label: str,
     repo_root: Path,
     brain_root: Path,
-) -> list[AuditFinding]:
+) -> tuple[list[AuditFinding], set[str], int]:
+    """Return `(broken_findings, resolved_link_targets, hidden_targets_skipped)`."""
     findings: list[AuditFinding] = []
-    cleaned = _strip_fenced_code(text)
+    linked_targets: set[str] = set()
+    hidden_skipped = 0
+    cleaned = _strip_code_and_comments(text)
 
     for m in _WIKILINK_RE.finditer(cleaned):
         target = m.group(1).strip()
         if not target:
             continue
+        target_path = Path(target)
+        if is_sensitive_path(target_path) or _is_archive_or_template_path(target_path):
+            hidden_skipped += 1
+            continue
+        linked_targets.add(normalize_bilingual_text(target_path.stem))
         candidates = [
             brain_root / target,
             brain_root / f"{target}.md",
@@ -159,6 +264,11 @@ def _check_broken_refs(
         href = m.group(1).strip().split("#", 1)[0]
         if not href or href.startswith(("http://", "https://", "mailto:", "file://", "#")):
             continue
+        href_path = Path(href)
+        if is_sensitive_path(href_path) or _is_archive_or_template_path(href_path):
+            hidden_skipped += 1
+            continue
+        linked_targets.add(normalize_bilingual_text(href_path.stem))
         candidates = [
             source_path.parent / href,
             brain_root / href,
@@ -174,7 +284,7 @@ def _check_broken_refs(
                 )
             )
 
-    return findings
+    return findings, linked_targets, hidden_skipped
 
 
 def audit_brain_memory(
@@ -184,10 +294,13 @@ def audit_brain_memory(
     *,
     strict: bool = True,
 ) -> MemoryAuditReport:
-    """Run strictly read-only 0-LLM audit over Brain files, scoped rules, and LessonStore."""
+    """Run strictly read-only 0-LLM audit over Brain files, scoped rules, and LessonStore (V3.22)."""
     findings: list[AuditFinding] = []
-    statements: list[tuple[str, str, set[str]]] = []
+    statements: list[tuple[str, str, str, set[str]]] = []
+    links_by_label: dict[str, set[str]] = {}
+    stem_by_label: dict[str, str] = {}
     files_scanned = 0
+    hidden_targets_skipped = 0
 
     target_files: list[tuple[Path, str]] = []
     for name in ("Rules.md", "Threads.md", "Last-Session.md", "Lessons.md", "Core.md"):
@@ -200,14 +313,14 @@ def audit_brain_memory(
         target_files.extend(
             (md, f".agents/rules/{md.name}")
             for md in sorted(scoped_dir.glob("*.md"))
-            if not is_sensitive_path(md)
+            if not is_sensitive_path(md) and not _is_archive_or_template_path(md)
         )
 
     for fpath, label in target_files:
-        if is_sensitive_path(fpath):
+        if is_sensitive_path(fpath) or _is_archive_or_template_path(fpath):
             continue
         try:
-            raw = fpath.read_text(encoding="utf-8")
+            raw = fpath.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             if strict:
                 findings.append(
@@ -220,7 +333,12 @@ def audit_brain_memory(
                 )
             continue
 
+        if is_private_or_untrusted_note(raw):
+            continue
+
         files_scanned += 1
+        stem_by_label[label] = normalize_bilingual_text(fpath.stem)
+
         if label == "Rules.md":
             lint_rep = lint_zone_a_prefix(raw)
             findings.extend(
@@ -232,30 +350,43 @@ def audit_brain_memory(
                 )
                 for warn in lint_rep.warnings
             )
+            omitted_pins = count_omitted_pinned_rules(raw, ROOT_RULES_MAX_TOKENS)
+            if omitted_pins > 0:
+                findings.append(
+                    AuditFinding(
+                        kind="cache_lint",
+                        severity="warning",
+                        location="Rules.md",
+                        detail=(
+                            f"pinned_rule_overflow: {omitted_pins} pinned rule(s) "
+                            "exceed half of opening budget."
+                        ),
+                    )
+                )
 
-        findings.extend(
-            _check_broken_refs(
-                raw,
-                source_path=fpath,
-                source_label=label,
-                repo_root=repo_root,
-                brain_root=brain.root,
-            )
+        ref_findings, out_links, hidden_cnt = _check_broken_refs(
+            raw,
+            source_path=fpath,
+            source_label=label,
+            repo_root=repo_root,
+            brain_root=brain.root,
         )
+        findings.extend(ref_findings)
+        links_by_label[label] = out_links
+        hidden_targets_skipped += hidden_cnt
         statements.extend(_extract_statements(raw, label))
 
-    # Pairwise contradiction & near-duplicate scan
+    linked_pairs_skipped = 0
     n = len(statements)
     for i in range(n):
-        loc_a, text_a, toks_a = statements[i]
+        lbl_a, loc_a, text_a, toks_a = statements[i]
         pol_a = _status_polarity(toks_a)
         subj_a = _subject_tokens(toks_a)
         for j in range(i + 1, n):
-            loc_b, text_b, toks_b = statements[j]
+            lbl_b, loc_b, text_b, toks_b = statements[j]
             pol_b = _status_polarity(toks_b)
             subj_b = _subject_tokens(toks_b)
 
-            # 1. TR/EN status contradiction on overlapping subjects
             if (pol_a == "pos" and pol_b == "neg") or (pol_a == "neg" and pol_b == "pos"):
                 overlap = subj_a & subj_b
                 if overlap:
@@ -272,7 +403,6 @@ def audit_brain_memory(
                     )
                     continue
 
-            # 2. Near-duplicate (containment >= 0.80 or Jaccard >= 0.65)
             inter = len(toks_a & toks_b)
             if inter == 0:
                 continue
@@ -281,6 +411,13 @@ def audit_brain_memory(
             jaccard = inter / union if union > 0 else 0.0
             containment = inter / min_len if min_len > 0 else 0.0
             if (min_len >= 3 and containment >= 0.80) or jaccard >= 0.65:
+                # V3.18: Linked summary/detail notes are not duplicates!
+                if lbl_a != lbl_b and (
+                    stem_by_label.get(lbl_b, "") in links_by_label.get(lbl_a, set())
+                    or stem_by_label.get(lbl_a, "") in links_by_label.get(lbl_b, set())
+                ):
+                    linked_pairs_skipped += 1
+                    continue
                 findings.append(
                     AuditFinding(
                         kind="near_duplicate",
@@ -293,7 +430,6 @@ def audit_brain_memory(
                     )
                 )
 
-    # LessonStore checks (strictly read-only inspection)
     if lesson_store is not None:
         from app.memory.lesson_store import compute_symbol_sha256
 
@@ -332,4 +468,6 @@ def audit_brain_memory(
         healthy=healthy,
         files_scanned=files_scanned,
         findings=findings,
+        linked_pairs_skipped=linked_pairs_skipped,
+        hidden_targets_skipped=hidden_targets_skipped,
     )

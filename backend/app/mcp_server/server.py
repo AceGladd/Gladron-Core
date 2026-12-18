@@ -42,6 +42,7 @@ from app.harness.diff_reviewer import (
     ReviewCandidateModel,
 )
 from app.harness.verify_loop import StageCommand, StageRunnerFn
+from app.mcp_server.brain_tools import register_brain_tools
 from app.mcp_server.config_writer import write_workspace_mcp_config
 from app.mcp_server.harness_tools import register_harness_tools, render_mcp_client_config
 from app.mcp_server.state import ActiveTask, McpState
@@ -274,35 +275,62 @@ def build_server(
     return server
 
 
+_RS_OUTLINE_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?"
+    r"(?:fn|struct|enum|trait|impl(?:<[^>]*>)?|mod|type|const)\s+[A-Za-z_][A-Za-z0-9_<>:,\s]*"
+)
+_CS_OUTLINE_RE = re.compile(
+    r"^\s*(?:public|internal|private|protected)?\s*(?:sealed|abstract|static|partial|async|override|virtual)?\s*"
+    r"(?:namespace|class|struct|interface|record|enum)\s+[A-Za-z_][A-Za-z0-9_.<>]*"
+)
+_TS_OUTLINE_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?"
+    r"(?:function|class|interface|type|enum|const)\s+[A-Za-z_][A-Za-z0-9_]*"
+)
+_SQL_OUTLINE_RE = re.compile(
+    r"^\s*(?:create\s+(?:or\s+replace\s+)?(?:unique\s+)?"
+    r"(?:table|view|index|function|procedure|trigger|policy|type)|alter\s+table)\b",
+    re.IGNORECASE,
+)
+
+
 def build_v8_core_server(
     *,
     repo_root: Path,
     brain_root: Path,
+    runtime_root: Path | None = None,
     project_id: str = "default",
     lsp_bridge: LspBridge | None = None,
     enable_extended_tools: bool = False,
+    enable_brain_tools: bool = False,
 ) -> tuple[FastMCP, LspBridge]:
-    """Build the V8 5-tool eager MCP server (<=2,200 schema tokens) with wired LspBridge."""
+    """Build the V8 5-tool eager MCP server (<=2,200 schema tokens) with optional Brain V3.28 tools."""
     resolved_repo = repo_root.resolve()
     resolved_brain = brain_root.resolve()
+    resolved_runtime = runtime_root.resolve() if runtime_root is not None else resolved_brain
     resolved_brain.mkdir(parents=True, exist_ok=True)
+    resolved_runtime.mkdir(parents=True, exist_ok=True)
     bridge = lsp_bridge if lsp_bridge is not None else LspBridge(repo_root=resolved_repo)
-    externalizer = OutputExternalizer(resolved_brain / TOOL_OUTPUTS_DB)
+    externalizer = OutputExternalizer(resolved_runtime / TOOL_OUTPUTS_DB)
     server = FastMCP(f"gladron-v8-{project_id}")
 
     @server.tool()
     def gladron_search_code(query: str, path_prefix: str = "", top_k: int = 8) -> str:
         """Search repo code via HybridRetriever."""
-        retriever = HybridRetriever(resolved_brain / RETRIEVAL_INDEX_DB, resolved_repo)
+        retriever = HybridRetriever(resolved_runtime / RETRIEVAL_INDEX_DB, resolved_repo)
         retriever.sync_delta()
         hits = retriever.retrieve(query, top_k=max(1, min(top_k, 20)))
         norm_prefix = path_prefix.strip().replace("\\", "/").lstrip("./")
         filtered = [h for h in hits if not norm_prefix or h.path.startswith(norm_prefix)]
         items = [
-            {"path": h.path, "score": round(float(getattr(h, "rrf_score", 0.0)), 4)}
+            {
+                "path": h.path,
+                "score": round(float(getattr(h, "rrf_score", 0.0)), 4),
+                "symbols": list(getattr(h, "matched_symbols", ()))[:8],
+            }
             for h in filtered[:top_k]
         ]
-        return json.dumps(items, ensure_ascii=False)
+        return json.dumps(items, ensure_ascii=False, separators=(",", ":"))
 
     @server.tool()
     def gladron_read_outline(
@@ -311,19 +339,20 @@ def build_v8_core_server(
         end_line: int = 0,
         with_hashes: bool = False,
     ) -> str:
-        """Read AST outline or bounded slice with optional Hashline anchors."""
+        """Read AST/symbol outline (Python, TS/JS, Rust, C#, SQL) or bounded slice with hashes."""
         try:
             target = resolve_within(resolved_repo / path.replace("\\", "/"), [resolved_repo], must_exist=True)
         except Exception as exc:
             return f"error: {exc}"
-        text = target.read_text(encoding="utf-8", errors="replace")
+        text = target.read_text(encoding="utf-8-sig", errors="replace")
         lines = text.splitlines()
         if start_line > 0 and end_line >= start_line:
             s = max(1, start_line)
             e = min(len(lines), min(end_line, s + 149))
             sliced = "\n".join(lines[s - 1 : e])
             return render_hashlines(sliced, start_line=s) if with_hashes else sliced
-        if target.suffix.lower() == ".py":
+        suffix = target.suffix.lower()
+        if suffix == ".py":
             try:
                 tree = ast.parse(text)
                 syms = [
@@ -334,6 +363,38 @@ def build_v8_core_server(
                 return "\n".join(syms[:120]) or "(no Python symbols)"
             except SyntaxError as exc:
                 return f"syntax_error: {exc}"
+        if suffix == ".rs":
+            rs_syms = [
+                f"L{idx}: {ln.strip()[:120]}"
+                for idx, ln in enumerate(lines, start=1)
+                if _RS_OUTLINE_RE.match(ln)
+            ]
+            if rs_syms:
+                return "\n".join(rs_syms[:120])
+        if suffix == ".cs":
+            cs_syms = [
+                f"L{idx}: {ln.strip()[:120]}"
+                for idx, ln in enumerate(lines, start=1)
+                if _CS_OUTLINE_RE.match(ln)
+            ]
+            if cs_syms:
+                return "\n".join(cs_syms[:120])
+        if suffix in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+            ts_syms = [
+                f"L{idx}: {ln.strip()[:120]}"
+                for idx, ln in enumerate(lines, start=1)
+                if _TS_OUTLINE_RE.match(ln)
+            ]
+            if ts_syms:
+                return "\n".join(ts_syms[:120])
+        if suffix == ".sql":
+            sql_syms = [
+                f"L{idx}: {ln.strip()[:120]}"
+                for idx, ln in enumerate(lines, start=1)
+                if _SQL_OUTLINE_RE.match(ln)
+            ]
+            if sql_syms:
+                return "\n".join(sql_syms[:120])
         preview = "\n".join(lines[:80])
         return render_hashlines(preview, start_line=1) if with_hashes else preview
 
@@ -346,28 +407,48 @@ def build_v8_core_server(
     ) -> str:
         """Apply syntax-guarded hashline, AST symbol, str_replace, or whole_file edit."""
         res = apply_edit(resolved_repo, path, mode, payload, expected_model=expected_model)
-        return json.dumps(res.model_dump(mode="json"), ensure_ascii=False)
+        return json.dumps(res.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
 
     @server.tool()
-    def gladron_diagnostics(path: str = "", severity: str = "all") -> str:
-        """Return workspace diagnostics via wired LspBridge or graceful fallback."""
-        _ = severity
+    async def gladron_diagnostics(path: str = "", severity: str = "all") -> str:
+        """Return workspace diagnostics via wired LspBridge (rust-analyzer, pyright, tsserver) or fallback."""
         status = getattr(bridge, "status", None)
         info = status() if callable(status) else {"repo_root": str(resolved_repo), "enabled": True}
-        return json.dumps(
-            {
-                "path": path,
-                "lsp_status": info if isinstance(info, dict) else str(info),
-                "diagnostics": [],
-            },
-            ensure_ascii=False,
-        )
+        diags_out: list[dict[str, object]] = []
+        error_note: str | None = None
+        clean_path = path.strip().replace("\\", "/").lstrip("./")
+        sev_filter = severity.strip().lower()
+        if clean_path:
+            try:
+                raw_diags = await bridge.file_diagnostics(clean_path)
+                for item in raw_diags:
+                    if sev_filter not in ("", "all") and item.severity != sev_filter:
+                        continue
+                    diags_out.append(item.model_dump(mode="json"))
+            except Exception as exc:
+                error_note = str(exc)
+        payload: dict[str, object] = {
+            "path": clean_path,
+            "lsp_status": info if isinstance(info, dict) else str(info),
+            "diagnostics": diags_out,
+        }
+        if error_note:
+            payload["error"] = error_note
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
     @server.tool()
     def gladron_query_output(output_id: str, query: str, limit: int = 8) -> str:
         """Search externalized >4KB tool output chunks via SQLite FTS5."""
         res = externalizer.query(output_id, query, limit=max(1, min(limit, 20)))
-        return json.dumps(res.model_dump(mode="json"), ensure_ascii=False)
+        return json.dumps(res.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+
+    if enable_brain_tools:
+        register_brain_tools(
+            server,
+            repo_root=resolved_repo,
+            brain_root=resolved_brain,
+            runtime_root=resolved_runtime,
+        )
 
     if enable_extended_tools:
 
@@ -380,7 +461,7 @@ def build_v8_core_server(
                 "str_replace",
                 {"target": old_name, "replacement": new_name},
             )
-            return json.dumps(res.model_dump(mode="json"), ensure_ascii=False)
+            return json.dumps(res.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
 
     return server, bridge
 
@@ -416,7 +497,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--brain-root",
         default="",
-        help="Brain data directory for V8 MCP tools",
+        help="Portable Markdown brain data directory for V8 MCP tools",
+    )
+    parser.add_argument(
+        "--runtime-root",
+        default="",
+        help="Gitignored local SQLite/index runtime directory (defaults to --brain-root)",
+    )
+    parser.add_argument(
+        "--enable-brain-tools",
+        action="store_true",
+        help="Register Brain V3.28 MCP tools (recall, learn, checkpoint, status)",
     )
     parser.add_argument(
         "--enable-extended-tools",
@@ -438,15 +529,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     repo_root_raw = args.repo_root or os.environ.get("GLADRON_REPO_ROOT", "")
     brain_root_raw = args.brain_root or os.environ.get("GLADRON_BRAIN_ROOT", "")
+    runtime_root_raw = args.runtime_root or os.environ.get("GLADRON_RUNTIME_ROOT", "")
     project_id_val = args.project_id or os.environ.get("GLADRON_PROJECT_ID", "")
 
     if args.write_workspace_config:
         target_root = Path(repo_root_raw) if repo_root_raw else Path.cwd()
         target_brain = Path(brain_root_raw) if brain_root_raw else (target_root / ".gladron_brain")
+        target_runtime = Path(runtime_root_raw) if runtime_root_raw else None
         written = write_workspace_mcp_config(
             target_root,
             brain_root=target_brain,
+            runtime_root=target_runtime,
             project_id=project_id_val,
+            enable_brain_tools=bool(args.enable_brain_tools),
         )
         sys.stdout.write(str(written) + "\n")
         return 0
@@ -465,6 +560,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     resolved_brain_root = (
         Path(brain_root_raw) if brain_root_raw else (resolved_repo_root / ".gladron_brain")
     )
+    resolved_runtime_root = Path(runtime_root_raw) if runtime_root_raw else resolved_brain_root
     lsp = LspBridge(repo_root=resolved_repo_root)
 
     if args.enable_harness:
@@ -484,9 +580,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         srv, _bridge = build_v8_core_server(
             repo_root=resolved_repo_root,
             brain_root=resolved_brain_root,
+            runtime_root=resolved_runtime_root,
             project_id=project_id_val or "default",
             lsp_bridge=lsp,
             enable_extended_tools=bool(args.enable_extended_tools),
+            enable_brain_tools=bool(args.enable_brain_tools),
         )
     try:
         run_stdio(srv)
@@ -494,7 +592,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         close_fn = getattr(lsp, "close", None)
         if callable(close_fn):
             with contextlib.suppress(Exception):
-                close_fn()
+                maybe_coro = close_fn()
+                if asyncio.iscoroutine(maybe_coro):
+                    asyncio.run(maybe_coro)
     return 0
 
 

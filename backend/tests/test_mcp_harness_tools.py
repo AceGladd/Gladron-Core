@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from mcp.types import CallToolResult
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer as FastMCP
@@ -39,10 +41,10 @@ from app.memory.context_builder import estimate_tokens
 async def _call_tool(
     server: FastMCP,
     name: str,
-    args: dict[str, object] | None = None,
+    args: Mapping[str, object] | None = None,
 ) -> str:
     """Invoke a registered FastMCP tool in-process and return its text payload."""
-    res = await server.call_tool(name, args or {})
+    res = await server.call_tool(name, dict(args or {}))
     assert isinstance(res, CallToolResult)
     assert len(res.content) > 0
     item = res.content[0]
@@ -112,7 +114,9 @@ def _init_sample_repo(repo_root: Path) -> None:
     )
 
 
-def _setup_ledger_db(tmp_path: Path, project_id: str, repo_root: Path):
+def _setup_ledger_db(
+    tmp_path: Path, project_id: str, repo_root: Path,
+) -> tuple[Engine, sessionmaker[Session]]:
     engine = make_engine(tmp_path / "mcp_harness.db")
     Base.metadata.create_all(engine)
     sf = make_session_factory(engine)

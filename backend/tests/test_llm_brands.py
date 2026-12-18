@@ -21,6 +21,8 @@ from app.llm.factory import (
     build_providers,
 )
 from app.llm.providers.anthropic import AnthropicProvider
+from app.llm.providers.antigravity_cli import AntigravityCliProvider
+from app.llm.providers.codex_cli import CodexCliProvider
 from app.llm.providers.gemini import GeminiProvider
 from app.llm.providers.openai_compat import PRESETS, OpenAICompatProvider
 from app.llm.types import CompletionRequest, LLMMessage
@@ -126,9 +128,23 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
             keyless=True,
             local=True,
         ),
+        ProviderBrand(
+            id="antigravity_cli",
+            label="Antigravity · Session Quota",
+            vault_key=None,
+            keyless=True,
+            local=False,
+        ),
+        ProviderBrand(
+            id="codex_cli",
+            label="ChatGPT Pro · Codex CLI",
+            vault_key=None,
+            keyless=True,
+            local=False,
+        ),
     )
 
-    assert len(PROVIDER_BRANDS) == 10
+    assert len(PROVIDER_BRANDS) == 12
     assert expected_brands == PROVIDER_BRANDS
 
     # Derived constants
@@ -138,6 +154,8 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
     }
     assert expected_vault_keys == VAULT_KEY_NAMES
     assert "ollama" not in VAULT_KEY_NAMES
+    assert "antigravity_cli" not in VAULT_KEY_NAMES
+    assert "codex_cli" not in VAULT_KEY_NAMES
 
     # Presets registered for the new OpenAI-compatible cloud providers
     for brand_id in ("deepseek", "xai", "mistral", "qwen", "openrouter"):
@@ -156,13 +174,28 @@ def test_every_keyed_brand_reads_llm_dot_id(tmp_path: Path) -> None:
     for brand in PROVIDER_BRANDS:
         provider = providers[brand.id]
         assert isinstance(
-            provider, (AnthropicProvider, GeminiProvider, OpenAICompatProvider)
+            provider,
+            (
+                AnthropicProvider,
+                GeminiProvider,
+                OpenAICompatProvider,
+                AntigravityCliProvider,
+                CodexCliProvider,
+            ),
         )
         if brand.keyless:
-            assert brand.id == "ollama"
-            assert provider.key_getter() is None
+            assert brand.id in {"ollama", "antigravity_cli", "codex_cli"}
+            if isinstance(provider, OpenAICompatProvider):
+                assert provider.key_getter() is None
+            elif isinstance(provider, AntigravityCliProvider):
+                assert provider.name == "antigravity_cli"
+                assert provider.keyless is True
         else:
             assert brand.vault_key == f"llm.{brand.id}"
+            assert isinstance(
+                provider,
+                (AnthropicProvider, GeminiProvider, OpenAICompatProvider),
+            )
             assert provider.key_getter() is None
             secret_val = f"secret-for-{brand.id}"
             vault.set(f"llm.{brand.id}", secret_val)
@@ -383,6 +416,8 @@ def test_staged_zed_assets_manifest_integrity() -> None:
         "xai": "ai_x_ai.svg",
         "mistral": "ai_mistral.svg",
         "ollama": "ai_ollama.svg",
+        "antigravity_cli": "zed_agent.svg",
+        "codex_cli": "ai_open_ai.svg",
         "openrouter": "ai_open_router.svg",
         "qwen": "ai.svg",
         "groq": "ai.svg",

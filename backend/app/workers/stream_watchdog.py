@@ -67,7 +67,7 @@ class WatchdogConfig(FrozenModel):
 
     enforce: bool = True
     stall_timeout_s: float = Field(default=180.0, gt=0.0)
-    max_output_chars: int = Field(default=240_000, ge=1_000)
+    max_output_chars: int = Field(default=1_000_000, ge=1_000)
     max_identical_consecutive: int = Field(default=3, ge=2)
     max_identical_in_window: int = Field(default=5, ge=3)
     window_size: int = Field(default=10, ge=4)
@@ -188,7 +188,13 @@ class StreamJsonWatchdog:
         if isinstance(stats, Mapping):
             t_in = _int_val(stats, "input_tokens", "prompt_tokens", "tokens_in")
             t_out = _int_val(stats, "output_tokens", "completion_tokens", "tokens_out")
-            t_cr = _int_val(stats, "cached_tokens", "cache_read_input_tokens", "tokens_cache_read")
+            t_cr = _int_val(
+                stats,
+                "cache_read_tokens",
+                "cached_tokens",
+                "cache_read_input_tokens",
+                "tokens_cache_read",
+            )
             t_cw = _int_val(stats, "cache_creation_input_tokens", "tokens_cache_write")
             if t_in:
                 self._tokens_in = max(self._tokens_in, t_in)
@@ -218,14 +224,29 @@ class StreamJsonWatchdog:
         if not stripped or not stripped.startswith("{"):
             return None
         try:
-            obj = json.loads(stripped)
+            raw_obj = json.loads(stripped)
         except json.JSONDecodeError:
             return None
-        if not isinstance(obj, dict):
+        if not isinstance(raw_obj, dict):
             return None
 
+        # Unwrap `agy --output-format stream-json` event envelopes:
+        #   {"event": "result", "result": {"status": "SUCCESS", "response": "...", ...}}
+        #   {"event": "step_update", "step_update": {"step_type": "tool", "tool_name": ..., ...}}
+        obj: dict[str, object] = raw_obj
+        event_kind = raw_obj.get("event")
+        if event_kind == "result" and isinstance(raw_obj.get("result"), dict):
+            obj = dict(raw_obj["result"])
+        elif event_kind == "step_update" and isinstance(raw_obj.get("step_update"), dict):
+            obj = dict(raw_obj["step_update"])
+
         self._ingest_usage(obj)
-        conv_id = obj.get("conversation_id") or obj.get("session_id")
+        conv_id = (
+            obj.get("conversation_id")
+            or obj.get("session_id")
+            or raw_obj.get("conversation_id")
+            or raw_obj.get("session_id")
+        )
         if isinstance(conv_id, str) and conv_id.strip():
             self._conversation_id = conv_id.strip()
 
@@ -235,12 +256,18 @@ class StreamJsonWatchdog:
             self._raw_final_payload = dict(obj)
 
         # Collect response text deltas or final response
-        if isinstance(obj.get("response"), str) and obj["response"].strip():
-            self._final_response_text = str(obj["response"]).strip()
-        elif isinstance(obj.get("delta"), str):
-            self._text_parts.append(str(obj["delta"]))
-        elif obj.get("type") in ("text", "message", "assistant") and isinstance(obj.get("text"), str):
-            self._text_parts.append(str(obj["text"]))
+        resp_val = obj.get("response")
+        text_delta_val = obj.get("text_delta")
+        delta_val = obj.get("delta")
+        text_val = obj.get("text")
+        if isinstance(resp_val, str) and resp_val.strip():
+            self._final_response_text = resp_val.strip()
+        elif isinstance(text_delta_val, str) and text_delta_val:
+            self._text_parts.append(text_delta_val)
+        elif isinstance(delta_val, str):
+            self._text_parts.append(delta_val)
+        elif obj.get("type") in ("text", "message", "assistant") and isinstance(text_val, str):
+            self._text_parts.append(text_val)
 
         # Collect denied_actions
         denied_raw = obj.get("denied_actions")

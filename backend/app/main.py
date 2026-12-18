@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
@@ -13,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Lifespan
 
 from app.api.health import build_health_router
-from app.api.ws import build_ws_router
+from app.api.ws import WsShutdownController, build_ws_router
 from app.core.auth import RateLimiter, TicketStore, TokenAuth
 from app.core.config import Settings
 from app.core.errors import GladronError
@@ -37,7 +38,19 @@ logger = logging.getLogger("gladron.main")
 @asynccontextmanager
 async def _default_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Default lifespan context manager when none is provided."""
-    yield
+    try:
+        yield
+    finally:
+        ws_shutdown = getattr(app.state, "ws_shutdown", None)
+        if isinstance(ws_shutdown, WsShutdownController):
+            ws_shutdown.trigger()
+        pending = getattr(app.state, "active_tasks", None)
+        if isinstance(pending, set) and pending:
+            snapshot = list(pending)
+            for task in snapshot:
+                task.cancel()
+            with suppress(Exception):
+                await asyncio.gather(*snapshot, return_exceptions=True)
 
 
 def create_app(
@@ -47,6 +60,7 @@ def create_app(
     event_bus: EventBus | None = None,
     routers: Sequence[APIRouter] = (),
     lifespan: Lifespan[FastAPI] | None = None,
+    ws_heartbeat_interval_s: float = 20.0,
 ) -> FastAPI:
     """Create and configure the gladron_core FastAPI application."""
     auth = token_auth if token_auth is not None else TokenAuth()
@@ -63,11 +77,14 @@ def create_app(
     )
 
     # State
+    ws_shutdown = WsShutdownController()
     app.state.settings = settings
     app.state.token_auth = auth
     app.state.ticket_store = ticket_store
     app.state.event_bus = bus
     app.state.rate_limiter = rate_limiter
+    app.state.active_tasks = set()
+    app.state.ws_shutdown = ws_shutdown
 
     # OpenAPI route guarded by auth
     @app.get(
@@ -121,7 +138,14 @@ def create_app(
 
     # Include routers
     app.include_router(build_health_router(auth, ticket_store))
-    app.include_router(build_ws_router(ticket_store, bus))
+    app.include_router(
+        build_ws_router(
+            ticket_store,
+            bus,
+            heartbeat_interval_s=ws_heartbeat_interval_s,
+            shutdown_controller=ws_shutdown,
+        )
+    )
     for router in routers:
         app.include_router(router)
 

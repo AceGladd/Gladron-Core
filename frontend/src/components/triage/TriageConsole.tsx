@@ -830,7 +830,7 @@ export function TriageConsole({
                 className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-xs text-[var(--color-fg)] placeholder:text-[var(--color-fg-muted)] focus:outline-none focus:border-[var(--color-accent)]"
               />
               <div className="flex items-center justify-between text-xs text-[var(--color-fg-muted)]">
-                <span className="text-[11px]">{whisperHelperText}</span>
+                <span className="text-[0.6875rem]">{whisperHelperText}</span>
                 <span aria-live="polite">{whisperText.length}/500</span>
               </div>
               <Button
@@ -902,7 +902,7 @@ export function TriageConsole({
                 Gladron will still run all gates on your commit.
               </p>
               <div className="relative rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2">
-                <pre className="overflow-x-auto font-mono text-[11px] text-[var(--color-fg)]">
+                <pre className="overflow-x-auto font-mono text-[0.6875rem] text-[var(--color-fg)]">
                   <code>{inspectCommands.join("\n")}</code>
                 </pre>
                 <button
@@ -910,7 +910,7 @@ export function TriageConsole({
                   onClick={() => {
                     void handleCopyCommands();
                   }}
-                  className="absolute right-2 top-2 rounded bg-[var(--color-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-fg)] shadow hover:bg-[var(--color-surface-hover)]"
+                  className="absolute right-2 top-2 rounded bg-[var(--color-surface)] px-2 py-0.5 text-[0.625rem] font-medium text-[var(--color-fg)] shadow hover:bg-[var(--color-surface-hover)]"
                 >
                   {copiedCommands ? "Copied!" : "Copy commands"}
                 </button>
@@ -1007,7 +1007,7 @@ export function TriageConsole({
                 className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-xs text-[var(--color-fg)] placeholder:text-[var(--color-fg-muted)] focus:outline-none focus:border-[var(--color-accent)]"
               />
               {skipReason.trim().length > 0 && skipReason.trim().length < 10 && (
-                <p className="text-[11px] text-amber-400">
+                <p className="text-[0.6875rem] text-amber-400">
                   Reason must be at least 10 characters ({skipReason.trim().length}/10).
                 </p>
               )}
@@ -1053,7 +1053,7 @@ export function TriageConsole({
               />
               {forcePassReason.trim().length > 0 &&
                 forcePassReason.trim().length < 20 && (
-                  <p className="text-[11px] text-amber-400">
+                  <p className="text-[0.6875rem] text-amber-400">
                     Reason must be at least 20 characters ({forcePassReason.trim().length}/20).
                   </p>
                 )}

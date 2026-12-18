@@ -147,6 +147,123 @@ def _compress_js_test(lines: list[str]) -> list[str]:
     return kept
 
 
+def _compress_cargo(lines: list[str]) -> list[str]:
+    """Strip Cargo compilation/passing noise while preserving 100% of errors, warnings & failures."""
+    kept: list[str] = []
+    in_failure_block = False
+    for ln in lines:
+        s = ln.strip()
+        if not s or _SPINNER_RE.match(s):
+            if in_failure_block and kept and kept[-1] != "":
+                kept.append("")
+            continue
+        if s.startswith(("failures:", "thread '", "error[", "error:", "warning:", "panicked at")):
+            in_failure_block = True
+            kept.append(ln.rstrip())
+            continue
+        if s.startswith(
+            (
+                "Compiling ",
+                "Downloading ",
+                "Downloaded ",
+                "Updating ",
+                "Fresh ",
+                "Checking ",
+                "Blocking ",
+            )
+        ):
+            continue
+        if s.startswith("test ") and s.endswith(" ... ok"):
+            continue
+        if s.startswith(("running ", "test result:", "Finished ", "Doc-tests ")):
+            in_failure_block = False
+            kept.append(ln.rstrip())
+            continue
+        if in_failure_block or "FAILED" in s or s.startswith(("-->", "|", "=", "help:", "note:")):
+            kept.append(ln.rstrip())
+    return kept
+
+
+def _compress_dotnet(lines: list[str]) -> list[str]:
+    """Strip MSBuild/dotnet restore boilerplate while preserving 100% of errors, warnings & test summary."""
+    kept: list[str] = []
+    for ln in lines:
+        s = ln.strip()
+        if not s or _SPINNER_RE.match(s):
+            continue
+        if s.startswith(
+            (
+                "Determining projects to restore",
+                "All projects are up-to-date for restore",
+                "Restored ",
+                "MSBuild version ",
+                "  Passed ",
+            )
+        ):
+            continue
+        low = s.lower()
+        if (
+            "error " in low
+            or ": error" in low
+            or "warning " in low
+            or ": warning" in low
+            or "failed" in low
+            or s.startswith(("Build ", "Passed!", "Failed!", "Total tests:", "Generating native code"))
+        ):
+            kept.append(ln.rstrip())
+    return kept
+
+
+def _compress_supabase_pgtap(lines: list[str]) -> list[str]:
+    """Strip passing pgTAP/Supabase boilerplate while preserving all SQL/assertion failures."""
+    kept: list[str] = []
+    in_failure = False
+    for ln in lines:
+        s = ln.strip()
+        if not s or _SPINNER_RE.match(s):
+            continue
+        if s.startswith(("ok ", "Applying migration", "Pulling ", "Downloading ", "Starting ")):
+            in_failure = False
+            continue
+        low = s.lower()
+        if s.startswith(("not ok ", "ERROR", "DETAIL", "HINT", "WARNING", "# Failed")) or any(
+            tok in low for tok in ("error:", "failed", "exception", "denied", "violation")
+        ):
+            in_failure = True
+            kept.append(ln.rstrip())
+            continue
+        if in_failure or s.startswith(("Files=", "Result:", "All tests successful", "Test Summary")):
+            kept.append(ln.rstrip())
+    return kept
+
+
+def _compress_playwright(lines: list[str]) -> list[str]:
+    """Strip passing Playwright specs while preserving failures, traces, and final counts."""
+    kept: list[str] = []
+    in_failure = False
+    for ln in lines:
+        s = ln.strip()
+        if not s or _SPINNER_RE.match(s):
+            if in_failure and kept and kept[-1] != "":
+                kept.append("")
+            continue
+        if s.startswith(("ok ", "✓ ", "✔ ", "Running ", "Slow test file:")):
+            continue
+        low = s.lower()
+        if (
+            s.startswith(("Error:", "Timeout", "Expected", "Received", "Locator:", "Call log:", "at "))
+            or ") " in s[:6]
+            or "failed" in low
+            or "flaky" in low
+        ):
+            in_failure = True
+            kept.append(ln.rstrip())
+            continue
+        if in_failure or any(tok in low for tok in (" passed", " skipped", "did not run")):
+            kept.append(ln.rstrip())
+    return kept
+
+
 def compress_command_output(
     cmd_name: str,
     stdout: str,
@@ -171,11 +288,19 @@ def compress_command_output(
 
     if "pytest" in low_cmd:
         out_lines = _compress_pytest(lines)
+    elif "cargo" in low_cmd or "rustc" in low_cmd:
+        out_lines = _compress_cargo(lines)
+    elif "dotnet" in low_cmd or "msbuild" in low_cmd:
+        out_lines = _compress_dotnet(lines)
+    elif "supabase" in low_cmd or "pgtap" in low_cmd:
+        out_lines = _compress_supabase_pgtap(lines)
+    elif "playwright" in low_cmd:
+        out_lines = _compress_playwright(lines)
     elif "git" in low_cmd and ("diff" in low_cmd or "status" in low_cmd):
         out_lines = _compress_git_diff(lines)
     elif any(k in low_cmd for k in ("ruff", "mypy", "tsc", "eslint")):
         out_lines = _compress_diagnostics(lines)
-    elif any(k in low_cmd for k in ("vitest", "jest", "npm")):
+    elif any(k in low_cmd for k in ("vitest", "jest", "npm", "pnpm")):
         out_lines = _compress_js_test(lines)
     else:
         out_lines = _compress_diagnostics(lines)

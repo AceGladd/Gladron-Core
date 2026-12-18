@@ -217,15 +217,23 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
         with tempfile.TemporaryDirectory(prefix="gs_p1_") as td:
             root = Path(td)
             note = root / "DECISIONS.md"
-            note.write_text("# Decisions\n## ADR-0042\nSistem ADR-0042 aktif.\n", encoding="utf-8")
+            note.write_text("\ufeff# Decisions\n## ADR-0042\nSistem ADR-0042 aktif.\n", encoding="utf-8")
+            priv = root / "SECRET_NOTE.md"
+            priv.write_text("---\ngizli: evet\n---\n# Secret\nADR-0042 gizli.\n", encoding="utf-8")
             pr = PassageRetriever(root / PASSAGE_INDEX_DB, [root])
-            pr.index_all()
+            pr.ensure_fresh_index()
             h1 = pr.retrieve("ADR-0042")
             h_ack = pr.retrieve("tamam")
             note.write_text("# Decisions\n## ADR-0042\nMutated on disk.\n", encoding="utf-8")
             h_stale = pr.retrieve("ADR-0042")
-            if len(h1.passages) >= 1 and len(h_ack.passages) == 0 and h_stale.stale_excluded_count >= 1:
-                return "PASS", "hit=1, ack=0, stale_excluded>=1", None
+            no_priv = all("SECRET_NOTE" not in p.source_path for p in h1.passages)
+            if (
+                len(h1.passages) >= 1
+                and no_priv
+                and len(h_ack.passages) == 0
+                and h_stale.stale_excluded_count >= 1
+            ):
+                return "PASS", "v3.22 hit=1, priv_blocked=True, ack=0, stale_excluded>=1", None
             return "FAIL", f"hit={len(h1.passages)}, ack={len(h_ack.passages)}", "Passage invariants failed"
 
     results.append(
@@ -789,6 +797,69 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
     return results
 
 
+_OPTIONAL_BINARY_FALLBACKS: Final[dict[str, str]] = {
+    "graphify": "built-in AST codemap provider active",
+    "rtk": "built-in output_proxy stdout filter active",
+    "pyright-langserver": "built-in CodeGraph/tree-sitter LSP fallback active",
+    "typescript-language-server": "built-in CodeGraph/tree-sitter LSP fallback active",
+}
+
+
+def _resolve_binary_version_cmd(bin_name: str, repo_root: Path) -> list[str] | None:
+    """Resolve an executable command prefix for a T3 binary check across PATH and Gladron managed dirs."""
+    if bin_name == "graphify":
+        from app.codemap.graphify_provider import (
+            _is_graphify_candidate_runnable,
+            resolve_graphify_command_prefix,
+        )
+
+        tools_dir = repo_root / ".gladron" / "tools"
+        prefix = resolve_graphify_command_prefix(
+            tools_dir=tools_dir if tools_dir.is_dir() else None,
+            repo_root=repo_root,
+            verify=True,
+        )
+        if _is_graphify_candidate_runnable(prefix, cwd=repo_root):
+            return [*prefix, "--version"]
+        return None
+
+    if bin_name == "rtk":
+        from app.workers.output_proxy import detect_rtk_binary
+
+        tools_dir = repo_root / ".gladron" / "tools"
+        rtk_path = detect_rtk_binary(tools_dir if tools_dir.is_dir() else None)
+        if rtk_path is not None:
+            return [str(rtk_path), "--version"]
+
+    if bin_name == "pyright-langserver":
+        from app.codemap.lsp_bridge import discover_language_server
+
+        lsp_cmd = discover_language_server("python")
+        if lsp_cmd is not None:
+            return [lsp_cmd[0], "--version"]
+        for cand_name in ("basedpyright-langserver.exe", "pyright-langserver.exe"):
+            venv_cand = repo_root / "backend" / ".venv" / "Scripts" / cand_name
+            if venv_cand.is_file():
+                return [str(venv_cand), "--version"]
+        return None
+
+    if bin_name == "typescript-language-server":
+        from app.codemap.lsp_bridge import discover_language_server
+
+        lsp_cmd = discover_language_server("typescript")
+        if lsp_cmd is not None:
+            return [lsp_cmd[0], "--version"]
+
+    found = shutil.which(bin_name)
+    if not found:
+        venv_cand = repo_root / "backend" / ".venv" / "Scripts" / f"{bin_name}.exe"
+        if venv_cand.is_file():
+            found = str(venv_cand)
+    if found:
+        return [found, "--version"]
+    return None
+
+
 def _build_t3_probes(
     repo_root: Path,
 ) -> list[tuple[str, Callable[[], DeepScanItemResult]]]:
@@ -852,17 +923,19 @@ def _build_t3_probes(
             t: str = title,
         ) -> DeepScanItemResult:
             def _bin_probe() -> tuple[DeepScanStatus, str, str | None]:
-                found = shutil.which(b)
-                if not found:
-                    venv_cand = repo_root / "backend" / ".venv" / "Scripts" / f"{b}.exe"
-                    if venv_cand.is_file():
-                        found = str(venv_cand)
-                if not found:
+                cmd = _resolve_binary_version_cmd(b, repo_root)
+                if cmd is None:
                     if req:
                         return "FAIL", "not found on PATH", f"Required binary {b!r} not found"
-                    return "WARN", "not installed (optional)", None
+                    fallback = _OPTIONAL_BINARY_FALLBACKS.get(b)
+                    note = (
+                        f"not installed (optional; {fallback})"
+                        if fallback
+                        else "not installed (optional)"
+                    )
+                    return "SKIPPED", note, None
                 proc = subprocess.run(  # noqa: S603  # nosec B603
-                    [found, "--version"],
+                    cmd,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -878,7 +951,7 @@ def _build_t3_probes(
                     else ""
                 )
                 if proc.returncode == 0:
-                    return "PASS", first_line[:120] or f"resolved: {found}", None
+                    return "PASS", first_line[:120] or f"resolved: {cmd[0]}", None
                 return (
                     ("FAIL" if req else "WARN"),
                     first_line[:120],
@@ -890,7 +963,7 @@ def _build_t3_probes(
                 tier="T3_LIBRARIES_TOOLS",
                 category="binary",
                 title=t,
-                source_file="backend/app/doctor/checks_tools.py",
+                source_file="backend/app/doctor/deep_scan.py",
                 input_summary=f"{b} --version",
                 fix_hint=f"Install {b} and ensure it is on PATH.",
                 fn=_bin_probe,
@@ -1032,6 +1105,44 @@ class DeepScanManager:
     def _latest_path(self) -> Path:
         return self._data_dir / DEEP_SCAN_LATEST_FILE
 
+    def _format_issues_log(self, view: DeepScanRunView) -> str:
+        """Render a compact, issues-only diagnostic log (FAIL/WARN only, zero passing noise)."""
+        issues = [r for r in view.results if r.status in ("FAIL", "WARN")]
+        lines: list[str] = [
+            (
+                f"[DEEP_SCAN] id={view.scan_id} status={view.status} "
+                f"finished={view.finished_at or '-'} fail={view.counts.get('fail', 0)} "
+                f"warn={view.counts.get('warn', 0)} elapsed_ms={view.elapsed_ms}"
+            )
+        ]
+        if not issues:
+            lines.append("OK: No issues detected.")
+            return "\n".join(lines) + "\n"
+        for item in issues:
+            src = f" ({item.source_file})" if item.source_file else ""
+            lines.append(f"[{item.status}] {item.id} | {item.title}{src}")
+            if item.error_detail:
+                lines.append(f"  error: {item.error_detail}")
+            if item.output_summary:
+                lines.append(f"  output: {item.output_summary}")
+            if item.fix_hint:
+                lines.append(f"  hint: {item.fix_hint}")
+        return "\n".join(lines) + "\n"
+
+    def _write_issues_log(self, view: DeepScanRunView) -> None:
+        """Persist issues-only log to both data_dir/logs and repo_root/logs."""
+        content = self._format_issues_log(view)
+        targets = [
+            self._data_dir / "logs" / "deep_scan_issues.log",
+            self._repo_root / "logs" / "deep_scan_issues.log",
+        ]
+        for target in targets:
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8", newline="\n")
+            except OSError:
+                continue
+
     def _persist_snapshot(self, view: DeepScanRunView) -> None:
         path = self._latest_path()
         payload = json.dumps(view.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
@@ -1042,17 +1153,21 @@ class DeepScanManager:
                 for attempt in range(5):
                     try:
                         tmp.replace(path)
-                        return
+                        break
                     except PermissionError:
                         if attempt == 4:
-                            return
+                            break
                         time.sleep(0.02 * (attempt + 1))
-            except OSError:
-                return
+            except OSError as exc:
+                import logging
+
+                logging.getLogger(__name__).debug("Failed to persist deep scan snapshot: %s", exc)
             finally:
                 if tmp.exists():
                     with contextlib.suppress(OSError):
                         tmp.unlink()
+            if view.status != "running":
+                self._write_issues_log(view)
 
     def get_scan(self, scan_id: str) -> DeepScanRunView | None:
         with self._lock:
@@ -1203,27 +1318,32 @@ class DeepScanManager:
                 binary = resolve_agy_binary()
                 if binary is None:
                     return "FAIL", "agy.EXE missing", "MODEL_UNAVAILABLE: agy.EXE not found"
-                cmd = build_agy_command(
-                    binary=binary,
-                    model=model_id,
-                    mode="plan",
-                    repo_root=self._repo_root,
-                    output_format="json",
-                    timeout_s=60.0,
-                    prompt_arg="Reply with exactly: GLADRON_OK",
-                )
-                proc = subprocess.run(  # noqa: S603  # nosec B603
-                    cmd,
-                    cwd=str(self._repo_root),
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=90,
-                    check=False,
-                    creationflags=_NO_WINDOW_FLAGS,
-                )
+                with tempfile.TemporaryDirectory(
+                    prefix="gladron_probe_",
+                    ignore_cleanup_errors=True,
+                ) as probe_tmp:
+                    cmd = build_agy_command(
+                        binary=binary,
+                        model=model_id,
+                        mode="plan",
+                        repo_root=None,
+                        output_format="json",
+                        timeout_s=45.0,
+                        disable_slash_commands=True,
+                        prompt_arg="Reply with exactly: GLADRON_OK",
+                    )
+                    proc = subprocess.run(  # noqa: S603  # nosec B603
+                        cmd,
+                        cwd=probe_tmp,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=60,
+                        check=False,
+                        creationflags=_NO_WINDOW_FLAGS,
+                    )
                 rc = proc.returncode
                 text = f"{proc.stdout}\n{proc.stderr}".strip()
                 denied = []

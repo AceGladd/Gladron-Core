@@ -85,7 +85,7 @@ function AxisCell({ axis, axisName }: { axis: AxisAssessment; axisName: string }
           </p>
 
           {axis.evidence && axis.evidence.length > 0 && (
-            <ul className="space-y-1 pl-2 border-l border-border text-[11px] text-muted">
+            <ul className="space-y-1 pl-2 border-l border-border text-[0.6875rem] text-muted">
               {axis.evidence.map((ev, i) => (
                 <li key={i} className="space-y-0.5">
                   <div className="text-foreground/90">{ev.detail}</div>
@@ -131,7 +131,7 @@ function RecommendationCell({
       <div>{renderBadge()}</div>
 
       {alternatives && alternatives.length > 0 && (
-        <div className="text-[11px] space-y-1 pt-1 border-t border-border">
+        <div className="text-[0.6875rem] space-y-1 pt-1 border-t border-border">
           <span className="font-semibold text-muted block">Alternatives:</span>
           <ul className="space-y-1 pl-1">
             {alternatives.map((alt, idx) => {
@@ -140,7 +140,7 @@ function RecommendationCell({
               return (
                 <li key={idx} className="flex flex-col">
                   <span className="font-medium text-foreground">{name}</span>
-                  <span className="text-[10px] text-muted">
+                  <span className="text-[0.625rem] text-muted">
                     {isVerified
                       ? "Verified against the same checks"
                       : "Not verified"}
@@ -199,7 +199,7 @@ export function StackChallenge({ assessments, className }: StackChallengeProps):
               <td className="p-3 font-semibold text-foreground whitespace-nowrap">
                 <div>{tech.name}</div>
                 {tech.kind && (
-                  <span className="text-[10px] font-normal text-muted capitalize">
+                  <span className="text-[0.625rem] font-normal text-muted capitalize">
                     {tech.kind}
                   </span>
                 )}

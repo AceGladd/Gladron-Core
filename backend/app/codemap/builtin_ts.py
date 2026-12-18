@@ -219,7 +219,6 @@ def index_ts_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGraph:
     parsed_trees: dict[str, tree_sitter.Tree] = {}
     file_languages: dict[str, str] = {}
 
-    # Phase 1: Parse AST and extract FILE, CLASS, INTERFACE, TYPE, FUNCTION, METHOD symbols
     for full_path, rel_path in candidate_files:
         ext = full_path.suffix.lower()
         if ext in (".tsx", ".jsx"):
@@ -394,7 +393,6 @@ def index_ts_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGraph:
     symbols_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     edges: list[Edge] = []
 
-    # Phase 2: Structural CONTAINS edges
     for s in symbols:
         if s.kind in (SymbolKind.CLASS, SymbolKind.INTERFACE, SymbolKind.TYPE, SymbolKind.FUNCTION):
             mod_name = module_name_for_ts(s.file)
@@ -435,7 +433,6 @@ def index_ts_repo(repo: Path, files: Sequence[str] | None = None) -> CodeGraph:
         elif s.kind == SymbolKind.METHOD:
             methods_by_name.setdefault(s.name, []).append(s)
 
-    # Phase 3: IMPORTS, INHERITS, IMPLEMENTS, and CALLS
     for rel_path, tree in parsed_trees.items():
         file_mod = module_name_for_ts(rel_path)
         file_id = f"{rel_path}::{file_mod}"

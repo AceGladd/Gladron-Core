@@ -65,7 +65,6 @@ def test_enforce_log_budget(tmp_path: Path) -> None:
     logs_dir = tmp_path / "logs"
     logs_dir.mkdir()
 
-    # Create 8 log files of 100 bytes each with distinct mtimes
     files: list[Path] = []
     base_time = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC).timestamp()
     for i in range(8):

@@ -47,16 +47,24 @@ USER_ORIGIN: Final[str] = "user_chat"
 TR_NEVER_RE: Final[re.Pattern[str]] = re.compile(r"\b(asla|sak\u0131n|bir daha)\b")
 EN_NEVER_RE: Final[re.Pattern[str]] = re.compile(r"\b(never|do not ever)\b")
 
-TR_ALWAYS_RE: Final[re.Pattern[str]] = re.compile(r"\b(her zaman|daima|art\u0131k hep)\b")
-EN_ALWAYS_RE: Final[re.Pattern[str]] = re.compile(r"\b(always|from now on|every time you)\b")
+TR_ALWAYS_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(her zaman|daima|art\u0131k hep|bundan sonra|tercih ediyorum|tercihim)\b"
+)
+EN_ALWAYS_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(always|from now on|every time you|i prefer)\b"
+)
 
 TR_AVOID_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(b\u00f6yle yapma|olmas\u0131n)\b|"
+    r"\b(b\u00f6yle yapma|olmas\u0131n|\u00f6yle de\u011fil|"
+    r"istemiyorum|demi\u015ftim|s\u00f6ylemi\u015ftim)\b|"
+    r"\byanl\u0131\u015f\s+(?:anlad\u0131n|yapt\u0131n|oldu|olmu\u015f|yazd\u0131n|s\u00f6yledin)\b|"
     r"\b(yapma|etme|kullanma|ekleme|silme|yazma|koyma)(?:y\u0131n|yin|yiniz)?\b"
 )
 EN_AVOID_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(don['\u2019]?t|do not|please avoid)\b|\bstop\s+(?:using|doing|adding|writing)\b"
+    r"\b(don['\u2019]?t|do not|please avoid|that['\u2019]?s wrong|you got it wrong|i told you)\b|"
+    r"\bstop\s+(?:using|doing|adding|writing)\b"
 )
+_OPT_OUT_RE: Final[re.Pattern[str]] = re.compile(r"\[(?:kaydetme|nosave)\]", re.IGNORECASE)
 
 
 def normalize_tr(text: str) -> str:
@@ -86,8 +94,8 @@ class CorrectionHit:
 
 
 def detect_correction(text: str) -> CorrectionHit | None:
-    """Scan first 2000 characters for actionable user corrections in English or Turkish."""
-    if not text:
+    """Scan first 2000 characters for actionable user corrections in English or Turkish (V3.22)."""
+    if not text or _OPT_OUT_RE.search(text):
         return None
 
     raw_chunk = text[:2000]
@@ -253,7 +261,7 @@ class HookEngine:
         save_as_rule: bool = False,
     ) -> CorrectionOutcome:
         """Process potential user correction; guard against untrusted origins and prompt injections."""
-        if origin != USER_ORIGIN:
+        if origin != USER_ORIGIN or _OPT_OUT_RE.search(text):
             return CorrectionOutcome(
                 status="ignored",
                 proposal_id=None,

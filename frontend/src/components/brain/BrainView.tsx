@@ -22,7 +22,11 @@ import type {
   AdrDoc,
   BrainFileResponse,
   BrainHealthResponse,
+  BrainLessonRecord,
   BrainOperatingProfile,
+  BrainRecapReport,
+  BrainSearchResponse,
+  BrainSessionWriteRecord,
   ProposalKind,
   ProposalView,
 } from "../../api/types";
@@ -1467,9 +1471,260 @@ export function ProposalsInbox({
   );
 }
 
-// ============================================================================
-// BrainView Component
-// ============================================================================
+function BrainMemoryV322Panel({
+  projectId,
+  onLessonsChanged,
+}: {
+  projectId: string;
+  onLessonsChanged: () => void;
+}): ReactElement {
+  const [lessons, setLessons] = useState<BrainLessonRecord[]>([]);
+  const [query, setQuery] = useState("");
+  const [alsoQuery, setAlsoQuery] = useState("");
+  const [shareMode, setShareMode] = useState<"balanced" | "top">("balanced");
+  const [searchRes, setSearchRes] = useState<BrainSearchResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [recap, setRecap] = useState<BrainRecapReport | null>(null);
+  const [writes, setWrites] = useState<BrainSessionWriteRecord[]>([]);
+  const [loadingRecap, setLoadingRecap] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    void memoryApi.brainLessons(projectId).then(
+      (list) => {
+        if (current) setLessons(list);
+      },
+      () => {
+        if (current) setLessons([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [projectId]);
+
+  const handleApprove = async (lessonId: string): Promise<void> => {
+    const updated = await memoryApi.approveBrainLesson(projectId, lessonId);
+    setLessons((prev) => prev.map((l) => (l.id === lessonId ? updated : l)));
+    onLessonsChanged();
+  };
+
+  const handleReject = async (lessonId: string): Promise<void> => {
+    const updated = await memoryApi.rejectBrainLesson(projectId, lessonId, "Rejected in Brain Hub");
+    setLessons((prev) => prev.map((l) => (l.id === lessonId ? updated : l)));
+    onLessonsChanged();
+  };
+
+  const handleSearch = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    setSearching(true);
+    try {
+      const res = await memoryApi.searchBrain(projectId, {
+        query: query.trim(),
+        also_queries: alsoQuery.trim() ? [alsoQuery.trim()] : [],
+        share: shareMode,
+        strip_fillers: true,
+      });
+      setSearchRes(res);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleLoadRecap = async (): Promise<void> => {
+    setLoadingRecap(true);
+    try {
+      const [rep, wr] = await Promise.all([
+        memoryApi.brainRecap(projectId, 7),
+        memoryApi.brainSessionWrites(projectId, 30),
+      ]);
+      setRecap(rep);
+      setWrites(wr);
+    } finally {
+      setLoadingRecap(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4" data-testid="brain-v322-panel">
+      {/* Live V3.22 Passage Search */}
+      <form
+        onSubmit={(e) => void handleSearch(e)}
+        className="space-y-2 rounded-lg border border-border bg-card/60 p-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-foreground">
+            Brain Passage Search (V3.22)
+          </span>
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {(["balanced", "top"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setShareMode(m)}
+                className={`cursor-pointer rounded border px-2 py-0.5 capitalize ${
+                  shareMode === m
+                    ? "border-primary bg-primary/20 text-foreground"
+                    : "border-border text-muted"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search Brain memory (TR/EN, ADR-0007, rules...)"
+            data-testid="brain-search-input"
+            className="min-w-[200px] flex-1 rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+          />
+          <input
+            type="text"
+            value={alsoQuery}
+            onChange={(e) => setAlsoQuery(e.target.value)}
+            placeholder="Optional bilingual --also query"
+            data-testid="brain-search-also-input"
+            className="min-w-[160px] rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            loading={searching}
+            data-testid="brain-search-submit"
+          >
+            Search
+          </Button>
+        </div>
+        {searchRes && (
+          <div className="space-y-2 pt-2 text-xs" data-testid="brain-search-results">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+              <span>{searchRes.passages.length} hit(s)</span>
+              <span>· Coverage: {Math.round(searchRes.coverage_ratio * 100)}%</span>
+              {searchRes.unmatched_terms.length > 0 && (
+                <span>· Unmatched: {searchRes.unmatched_terms.join(", ")}</span>
+              )}
+              {searchRes.skipped_reason && <span>· Skipped: {searchRes.skipped_reason}</span>}
+            </div>
+            {searchRes.passages.map((hit, idx) => (
+              <div
+                key={`${hit.source_path}-${hit.start_line}-${idx}`}
+                className="rounded border border-border/70 bg-background/60 p-2"
+              >
+                <div className="font-mono text-[11px] text-primary">
+                  {hit.source_path} § {hit.heading} (L{hit.start_line}-L{hit.end_line})
+                </div>
+                <pre className="mt-1 whitespace-pre-wrap text-[11px] text-foreground/90">
+                  {hit.text}
+                </pre>
+              </div>
+            ))}
+          </div>
+        )}
+      </form>
+
+      {/* LessonStore Management */}
+      <div className="space-y-2 rounded-lg border border-border bg-card/60 p-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-foreground">
+            LessonStore ({lessons.length})
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={loadingRecap}
+            onClick={() => void handleLoadRecap()}
+            data-testid="brain-load-recap-btn"
+          >
+            Load 7d Recap &amp; Writes
+          </Button>
+        </div>
+        {lessons.length === 0 ? (
+          <p className="text-xs text-muted">No lessons recorded yet.</p>
+        ) : (
+          <div className="space-y-1.5" data-testid="brain-lessons-list">
+            {lessons.map((les) => (
+              <div
+                key={les.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 bg-background/60 px-2.5 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <Badge
+                      tone={
+                        les.status === "confirmed"
+                          ? "success"
+                          : les.status === "candidate"
+                            ? "info"
+                            : "warning"
+                      }
+                    >
+                      {les.status}
+                    </Badge>
+                    <span className="font-mono text-[11px] text-foreground">{les.slug}</span>
+                    {les.anchor_stale && <Badge tone="danger">stale AST</Badge>}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-foreground/90">{les.text}</p>
+                </div>
+                {les.status === "candidate" && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid={`brain-lesson-approve-${les.id}`}
+                      onClick={() => void handleApprove(les.id)}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid={`brain-lesson-reject-${les.id}`}
+                      onClick={() => void handleReject(les.id)}
+                    >
+                      Reject
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Deterministic Recap & Session Writes */}
+      {recap && (
+        <div
+          className="space-y-2 rounded-lg border border-border bg-card/60 p-3 text-xs"
+          data-testid="brain-recap-card"
+        >
+          <div className="font-semibold text-foreground">
+            Brain Recap ({recap.days}d) · {writes.length} recorded write(s)
+          </div>
+          {recap.open_threads.length > 0 && (
+            <div>
+              <div className="text-[11px] font-medium text-muted">Open Threads:</div>
+              <ul className="list-disc pl-4 text-[11px]">
+                {recap.open_threads.slice(0, 6).map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {recap.hygiene_notices.length > 0 && (
+            <div className="text-[11px] text-amber-300">
+              Hygiene: {recap.hygiene_notices.join(" · ")}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function BrainView({
   projectId,
@@ -1556,6 +1811,7 @@ export function BrainView({
     { id: "explorer", label: "File Explorer" },
     { id: "adrs", label: "ADR Browser" },
     { id: "proposals", label: "Proposals Inbox" },
+    { id: "memory", label: "Lessons & Search" },
   ];
 
   const activeProfile: BrainOperatingProfile = health?.profile ?? "normal";
@@ -1573,6 +1829,9 @@ export function BrainView({
       >
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
+            <Badge tone="info" data-testid="brain-version-badge">
+              Brain v{health?.brain_version ?? "3.22.0"}
+            </Badge>
             <span className="font-semibold text-foreground">Profile:</span>
             {(["normal", "economical", "manual"] as const).map((p) => (
               <button
@@ -1599,6 +1858,12 @@ export function BrainView({
               <strong className="text-sky-400">{health?.lessons.candidates ?? 0}</strong> Candidates ·{" "}
               <strong className="text-amber-300">{health?.lessons.dormant ?? 0}</strong> Dormant
             </span>
+            {health?.usage && (
+              <span data-testid="brain-usage-stats">
+                · Usage: <strong>{health.usage.injected}</strong> inj /{" "}
+                <strong>{health.usage.cited}</strong> cited
+              </span>
+            )}
           </div>
 
           {health?.last_audit && (
@@ -1652,6 +1917,17 @@ export function BrainView({
           {activeTab === "adrs" && <AdrBrowser projectId={projectId} />}
           {activeTab === "proposals" && (
             <ProposalsInbox projectId={projectId} />
+          )}
+          {activeTab === "memory" && (
+            <BrainMemoryV322Panel
+              projectId={projectId}
+              onLessonsChanged={() => {
+                void memoryApi
+                  .brainHealth(projectId)
+                  .then((res) => setHealth(res))
+                  .catch(() => undefined);
+              }}
+            />
           )}
         </div>
       </Tabs>

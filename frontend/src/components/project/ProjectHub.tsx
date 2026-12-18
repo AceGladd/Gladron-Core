@@ -3,7 +3,7 @@
  * brownfield analysis approval when the folder already contains code.
  */
 
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
 import { ApiError } from "../../api/client";
 import type { FolderInspection, ProjectItem } from "../../api/types";
@@ -15,18 +15,13 @@ export const INSPECTION_DEBOUNCE_MS = 400;
 
 export interface ProjectHubProps {
   onOpenChat?: ((projectId: string) => void) | undefined;
+  onProjectCreated?: ((project: ProjectItem) => void) | undefined;
+  inModal?: boolean | undefined;
 }
 
 function folderBasename(repoPath: string): string {
   const parts = repoPath.split(/[\\/]+/).filter(Boolean);
   return parts.at(-1) ?? repoPath;
-}
-
-function branchFromInspection(inspection: FolderInspection | null): string {
-  const candidate = inspection
-    ? (inspection as unknown as { git_branch?: unknown }).git_branch
-    : undefined;
-  return typeof candidate === "string" && candidate.trim() ? candidate : "main";
 }
 
 function inspectionSummary(inspection: FolderInspection): string {
@@ -46,7 +41,11 @@ function inspectionSummary(inspection: FolderInspection): string {
   );
 }
 
-export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
+export function ProjectHub({
+  onOpenChat,
+  onProjectCreated,
+  inModal = false,
+}: ProjectHubProps): ReactElement {
   const projects = useProjectsStore((s) => s.projects);
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const analysis = useProjectsStore((s) => s.analysis);
@@ -56,69 +55,113 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
   const pickFolder = useProjectsStore((s) => s.pickFolder);
   const addRoot = useProjectsStore((s) => s.addRoot);
   const loadAnalysis = useProjectsStore((s) => s.loadAnalysis);
+  const remove = useProjectsStore((s) => s.remove);
 
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
-  const [branch, setBranch] = useState("main");
   const [inspection, setInspection] = useState<FolderInspection | null>(null);
   const [outsideRoots, setOutsideRoots] = useState(false);
   const [inspectionError, setInspectionError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [approvalProjectId, setApprovalProjectId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const branchTouchedRef = useRef(false);
+  const nameTouchedRef = useRef(false);
+  const inspectedPathRef = useRef<string | null>(null);
 
   const trimmedFolder = folder.trim();
 
+  const runInspect = useCallback(
+    async (targetPath: string, allowAutoRoot: boolean): Promise<void> => {
+      try {
+        const result = await inspect(targetPath);
+        inspectedPathRef.current = targetPath;
+        setInspection(result);
+        setOutsideRoots(false);
+        setInspectionError(null);
+      } catch (err: unknown) {
+        if (err instanceof ApiError && err.code === "PATH_ESCAPE" && allowAutoRoot) {
+          try {
+            await addRoot(targetPath);
+            const retried = await inspect(targetPath);
+            inspectedPathRef.current = targetPath;
+            setInspection(retried);
+            setOutsideRoots(false);
+            setInspectionError(null);
+            return;
+          } catch (retryErr: unknown) {
+            setInspection(null);
+            if (retryErr instanceof ApiError && retryErr.code === "PATH_ESCAPE") {
+              setOutsideRoots(true);
+              setInspectionError(null);
+            } else {
+              setOutsideRoots(false);
+              setInspectionError(
+                retryErr instanceof Error
+                  ? retryErr.message
+                  : "Unable to inspect this folder",
+              );
+            }
+            return;
+          }
+        }
+        setInspection(null);
+        if (err instanceof ApiError && err.code === "PATH_ESCAPE") {
+          setOutsideRoots(true);
+          setInspectionError(null);
+        } else {
+          setOutsideRoots(false);
+          setInspectionError(
+            err instanceof Error ? err.message : "Unable to inspect this folder",
+          );
+        }
+      }
+    },
+    [addRoot, inspect],
+  );
+
   useEffect(() => {
     if (!trimmedFolder) {
+      inspectedPathRef.current = null;
+      return;
+    }
+    if (inspectedPathRef.current === trimmedFolder) {
       return;
     }
 
     const timer = setTimeout(() => {
-      void (async (): Promise<void> => {
-        try {
-          const result = await inspect(trimmedFolder);
-          setInspection(result);
-          setOutsideRoots(false);
-          setInspectionError(null);
-          if (!branchTouchedRef.current) {
-            setBranch(branchFromInspection(result));
-          }
-        } catch (err: unknown) {
-          setInspection(null);
-          if (err instanceof ApiError && err.code === "PATH_ESCAPE") {
-            setOutsideRoots(true);
-            setInspectionError(null);
-          } else {
-            setOutsideRoots(false);
-            setInspectionError(
-              err instanceof Error ? err.message : "Unable to inspect this folder",
-            );
-          }
-        }
-      })();
+      void runInspect(trimmedFolder, false);
     }, INSPECTION_DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [trimmedFolder, inspect]);
+  }, [trimmedFolder, runInspect]);
 
   const activeProject =
     projects.find((project) => project.id === activeProjectId) ?? null;
   const pendingProjectId =
     approvalProjectId ??
-    (activeProject?.onboarding_status === "pending_approval" ? activeProject.id : null);
+    (!inModal && activeProject?.onboarding_status === "pending_approval"
+      ? activeProject.id
+      : null);
   const approvedProjectId =
-    activeProject && analysis[activeProject.id] ? activeProject.id : null;
+    !inModal && activeProject && analysis[activeProject.id]
+      ? activeProject.id
+      : null;
   const approvalTarget = pendingProjectId ?? approvedProjectId;
 
   const handleFolderChange = (value: string): void => {
     setFolder(value);
-    if (!value.trim()) {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      inspectedPathRef.current = null;
       setInspection(null);
       setOutsideRoots(false);
       setInspectionError(null);
+    } else if (!name.trim() || !nameTouchedRef.current) {
+      setName(folderBasename(trimmed));
     }
   };
 
@@ -126,29 +169,21 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
     const picked = await pickFolder();
     if (!picked.cancelled && picked.path) {
       setFolder(picked.path);
+      if (!name.trim() || !nameTouchedRef.current) {
+        setName(folderBasename(picked.path));
+      }
+      await runInspect(picked.path, true);
     }
   };
 
   const handleAllowFolder = async (): Promise<void> => {
     if (!trimmedFolder) return;
     await addRoot(trimmedFolder);
-    try {
-      const result = await inspect(trimmedFolder);
-      setInspection(result);
-      setOutsideRoots(false);
-      setInspectionError(null);
-      if (!branchTouchedRef.current) {
-        setBranch(branchFromInspection(result));
-      }
-    } catch (err: unknown) {
-      setInspectionError(
-        err instanceof Error ? err.message : "Unable to inspect this folder",
-      );
-    }
+    await runInspect(trimmedFolder, false);
   };
 
   const handleCreate = async (): Promise<void> => {
-    if (!name.trim() || !trimmedFolder || inspection === null) {
+    if (!name.trim() || !trimmedFolder || outsideRoots) {
       return;
     }
     setCreating(true);
@@ -157,13 +192,19 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
       const created = await create({
         name: name.trim(),
         repo_path: trimmedFolder,
-        base_branch: branch.trim() || "main",
+        base_branch: "main",
       });
       await select(created.id);
-      if (created.onboarding_status === "pending_approval" || !inspection.is_empty) {
-        setApprovalProjectId(created.id);
-        await loadAnalysis(created.id);
+      if (created.onboarding_status === "pending_approval" || inspection?.is_empty === false) {
+        if (inModal) {
+          onProjectCreated?.(created);
+          void loadAnalysis(created.id).catch(() => undefined);
+        } else {
+          setApprovalProjectId(created.id);
+          await loadAnalysis(created.id);
+        }
       } else {
+        onProjectCreated?.(created);
         onOpenChat?.(created.id);
       }
     } catch (err: unknown) {
@@ -178,10 +219,32 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
   const handleRecentSelect = async (project: ProjectItem): Promise<void> => {
     await select(project.id);
     if (project.onboarding_status === "pending_approval") {
-      setApprovalProjectId(project.id);
-      await loadAnalysis(project.id);
+      if (inModal) {
+        onProjectCreated?.(project);
+        void loadAnalysis(project.id).catch(() => undefined);
+      } else {
+        setApprovalProjectId(project.id);
+        await loadAnalysis(project.id);
+      }
     } else {
+      onProjectCreated?.(project);
       onOpenChat?.(project.id);
+    }
+  };
+
+  const handleConfirmDelete = async (projectId: string): Promise<void> => {
+    setDeletingId(projectId);
+    setDeleteError(null);
+    try {
+      await remove(projectId);
+      setConfirmDeleteId((prev) => (prev === projectId ? null : prev));
+      setApprovalProjectId((prev) => (prev === projectId ? null : prev));
+    } catch (err: unknown) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to remove project",
+      );
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -198,13 +261,18 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
   }
 
   return (
-    <div data-testid="project-hub" className="mx-auto w-full max-w-3xl space-y-5 p-4">
-      <div>
-        <h2 className="text-sm font-bold text-foreground">New project</h2>
-        <p className="mt-1 text-xs text-muted">
-          Point Gladron at an existing folder or start from an empty one.
-        </p>
-      </div>
+    <div
+      data-testid="project-hub"
+      className={inModal ? "w-full space-y-4" : "mx-auto w-full max-w-3xl space-y-5 p-4"}
+    >
+      {!inModal && (
+        <div>
+          <h2 className="text-sm font-bold text-foreground">New project</h2>
+          <p className="mt-1 text-xs text-muted">
+            Point Gladron at an existing folder or start from an empty one.
+          </p>
+        </div>
+      )}
 
       <div className="space-y-3 rounded-lg border border-border bg-card p-4">
         <div>
@@ -215,7 +283,11 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
             id="hub-name"
             type="text"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              const nextName = event.target.value;
+              nameTouchedRef.current = nextName.trim().length > 0;
+              setName(nextName);
+            }}
             placeholder="e.g. Acme Web"
             className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           />
@@ -240,22 +312,6 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
           </div>
         </div>
 
-        <div>
-          <label htmlFor="hub-branch" className="block pb-1 text-xs font-medium text-foreground">
-            Base branch
-          </label>
-          <input
-            id="hub-branch"
-            type="text"
-            value={branch}
-            onChange={(event) => {
-              branchTouchedRef.current = true;
-              setBranch(event.target.value);
-            }}
-            className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-          />
-        </div>
-
         {outsideRoots && (
           <div
             data-testid="outside-root"
@@ -264,7 +320,7 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
             <p className="text-xs text-warning">
               This folder is outside the allowed roots.
             </p>
-            <p className="truncate font-mono text-[11px] text-foreground" title={trimmedFolder}>
+            <p className="truncate font-mono text-[0.6875rem] text-foreground" title={trimmedFolder}>
               {trimmedFolder}
             </p>
             <Button size="sm" variant="secondary" onClick={() => void handleAllowFolder()}>
@@ -300,7 +356,7 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
           <Button
             variant="primary"
             loading={creating}
-            disabled={!name.trim() || !trimmedFolder || inspection === null || outsideRoots}
+            disabled={!name.trim() || !trimmedFolder || outsideRoots}
             onClick={() => void handleCreate()}
           >
             Create project
@@ -310,26 +366,85 @@ export function ProjectHub({ onOpenChat }: ProjectHubProps): ReactElement {
 
       {recentProjects.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+          <h3 className="text-[0.6875rem] font-semibold uppercase tracking-wider text-muted">
             Recent projects
           </h3>
-          <ul className="space-y-1" aria-label="Recent projects">
+          {deleteError && (
+            <div
+              role="alert"
+              data-testid="delete-project-error"
+              className="text-xs text-danger"
+            >
+              {deleteError}
+            </div>
+          )}
+          <ul className="space-y-1.5" aria-label="Recent projects">
             {recentProjects.map((project) => (
-              <li key={project.id}>
-                <button
-                  type="button"
-                  onClick={() => void handleRecentSelect(project)}
-                  aria-current={project.id === activeProjectId ? "true" : undefined}
-                  className="flex w-full items-center justify-between gap-2 rounded border border-border bg-card px-2 py-1.5 text-left text-xs text-foreground hover:bg-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <span className="truncate">{project.name}</span>
-                  <span className="shrink-0 font-mono text-[10px] text-muted">
-                    {folderBasename(project.repo_path)}
-                  </span>
-                  {project.onboarding_status === "pending_approval" && (
-                    <Badge tone="warning">Needs approval</Badge>
-                  )}
-                </button>
+              <li
+                key={project.id}
+                className="space-y-1.5 rounded border border-border bg-card p-1.5"
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleRecentSelect(project)}
+                    aria-current={project.id === activeProjectId ? "true" : undefined}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-xs text-foreground hover:bg-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <span className="truncate">{project.name}</span>
+                    <span className="shrink-0 font-mono text-[0.625rem] text-muted">
+                      {folderBasename(project.repo_path)}
+                    </span>
+                    {project.onboarding_status === "pending_approval" && (
+                      <Badge tone="warning">Needs approval</Badge>
+                    )}
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete ${project.name}`}
+                    data-testid={`delete-project-${project.id}`}
+                    disabled={deletingId === project.id}
+                    onClick={() => {
+                      setDeleteError(null);
+                      setConfirmDeleteId((prev) =>
+                        prev === project.id ? null : project.id,
+                      );
+                    }}
+                  >
+                    Delete
+                  </Button>
+                </div>
+                {confirmDeleteId === project.id && (
+                  <div
+                    data-testid={`confirm-delete-${project.id}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-danger/40 bg-bg/60 px-2 py-1.5 text-xs"
+                  >
+                    <span className="text-foreground">
+                      Remove from Gladron? Folder on disk is kept.
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        loading={deletingId === project.id}
+                        data-testid={`confirm-delete-yes-${project.id}`}
+                        onClick={() => void handleConfirmDelete(project.id)}
+                      >
+                        Remove
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={deletingId === project.id}
+                        data-testid={`confirm-delete-cancel-${project.id}`}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

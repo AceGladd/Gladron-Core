@@ -410,19 +410,22 @@ describe("Security Invariants & Static Analysis", () => {
       vi.restoreAllMocks();
     });
 
-    it("executes session with zero storage calls and zero token leakage", () => {
+    it("executes session with zero storage calls and zero token leakage", async () => {
       window.location.hash = `#token=${AUTH_TOKEN}`;
       useProjectsStore.setState({ projects: [], activeProjectId: null });
       vi.spyOn(useSessionStore.getState(), "connectStream").mockResolvedValue();
 
       render(React.createElement(App));
-      expect(screen.getByTestId("project-hub")).toBeInTheDocument();
+      expect(screen.getByTestId("startup-splash")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("launch-brain-card"));
 
       // Invariant 1: Zero Storage calls
       expect(storageSetItemSpy).not.toHaveBeenCalled();
 
       // Invariant 2: Every fetch request begins with /api/
-      expect(fetchSpy).toHaveBeenCalled();
+      await waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalled();
+      });
       for (const call of fetchSpy.mock.calls) {
         const firstArg: unknown = call[0];
         const urlStr =

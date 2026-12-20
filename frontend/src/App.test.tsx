@@ -1,125 +1,39 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const settingsCrashControl = vi.hoisted(() => ({ shouldThrow: false }));
+import { App } from "./App";
+import { useShellStore } from "./store/useShellStore";
 
-vi.mock("./components/settings/SettingsModal", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("./components/settings/SettingsModal")
-  >();
+vi.mock("./api/brainApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api/brainApi")>();
   return {
     ...actual,
-    SettingsModal: (
-      props: Parameters<typeof actual.SettingsModal>[0],
-    ) => {
-      if (settingsCrashControl.shouldThrow && props.open) {
-        throw new Error("Simulated Settings render failure");
-      }
-      return <actual.SettingsModal {...props} />;
-    },
+    fetchFleet: vi.fn().mockResolvedValue({ projects: [] }),
+    fetchBrainModels: vi.fn().mockResolvedValue({ models: [] }),
+    fetchProjectMemory: vi.fn().mockResolvedValue({ files: {} }),
+    fetchHookLogs: vi.fn().mockResolvedValue({ logs: [] }),
+    fetchMcpInspect: vi.fn().mockResolvedValue({ discover: {}, tools: [], skills: [] }),
   };
 });
 
-import {
-  doctor as doctorApi,
-  llm as llmApi,
-  memory as memoryApi,
-  projects as projectsApi,
-  vault as vaultApi,
-} from "./api/endpoints";
-import { App } from "./App";
-import { useProjectsStore } from "./store/projects";
-import { useSessionStore } from "./store/session";
-import { useSettingsStore } from "./store/settings";
-
-const PROJECT = {
-  id: "p1",
-  name: "Alpha",
-  repo_path: "C:/work/alpha",
-  base_branch: "main",
-  created_at: "2026-12-01T00:00:00.000Z",
-  onboarding_status: "ready",
-  is_existing_codebase: false,
-};
-
-function resetStores(): void {
-  useSessionStore.setState({
-    status: "ready",
-    wsStatus: "open",
-    lastSeq: 0,
-    error: null,
+describe("Gladron v2 Dual-Panel App shell", () => {
+  beforeEach(() => {
+    useShellStore.setState({ activePanel: "splash", settingsOpen: false });
   });
-  useProjectsStore.setState({
-    projects: [],
-    activeProjectId: null,
-    analysis: {},
-    loading: false,
-    error: null,
-  });
-  useSettingsStore.setState({
-    vaultKeys: [{ name: "llm.gemini", hasValue: true }],
-    models: [],
-    catalog: null,
-    routes: {},
-    routesByProject: {},
-    usageByProject: {},
-    privacy: null,
-    budget: null,
-    workersProbe: null,
-    workersPriority: [],
-    hooksStatus: null,
-    doctorResults: null,
-    uiMode: "pro",
-    showExtraProviders: true,
-    securityGatesEnabled: true,
-    advancedWorkspaceEnabled: true,
-    executionMode: null,
-    projectExecutionModes: {},
-    customClis: [],
-    customCliErrors: [],
-  });
-}
 
-beforeEach(() => {
-  settingsCrashControl.shouldThrow = false;
-  window.history.replaceState(null, "", "/");
-  resetStores();
-  vi.spyOn(useSessionStore.getState(), "connectStream").mockResolvedValue();
-  vi.spyOn(projectsApi, "list").mockResolvedValue([]);
-  vi.spyOn(vaultApi, "list").mockResolvedValue(["llm.gemini"]);
-  vi.spyOn(llmApi, "catalog").mockResolvedValue({ brands: [], models: [] });
-  vi.spyOn(memoryApi, "brainTree").mockResolvedValue({ files: [] });
-  vi.spyOn(doctorApi, "getLatestDeepScan").mockResolvedValue(null);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
-
-describe("Gladron v2 App shell", () => {
-  it("renders ProjectHub when no projects exist", () => {
+  it("launches Gladron Brain Studio from splash and switches to lazy Core panel", async () => {
     render(<App />);
-    expect(screen.getByTestId("project-hub")).toBeInTheDocument();
-  });
+    expect(screen.getByTestId("startup-splash")).toBeInTheDocument();
 
-  it("opens SettingsModal and isolates crashes with PanelErrorBoundary", async () => {
-    useProjectsStore.setState({ projects: [PROJECT], activeProjectId: PROJECT.id });
-    settingsCrashControl.shouldThrow = true;
+    fireEvent.click(screen.getByTestId("launch-brain-card"));
+    expect(screen.getByTestId("brain-studio-app")).toBeInTheDocument();
 
-    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
-
+    fireEvent.click(screen.getByTestId("switch-to-core-btn"));
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("Settings modal failed to render");
+      expect(screen.getByTestId("classic-core-app")).toBeInTheDocument();
     });
-    consoleErrorSpy.mockRestore();
-  });
 
-  it("renders MiniWidget on /mini route", () => {
-    window.history.replaceState(null, "", "/mini");
-    render(<App />);
-    expect(screen.getByTestId("mini-widget")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("switch-to-brain-btn"));
+    expect(screen.getByTestId("brain-studio-app")).toBeInTheDocument();
   });
 });

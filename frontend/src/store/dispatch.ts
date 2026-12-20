@@ -3,8 +3,7 @@
  */
 
 import type { StreamEvent } from "../api/events";
-import { useMemoryStore } from "./memory";
-import { useProjectsStore } from "./projects";
+import { useBrainFleetStore } from "./useBrainFleetStore";
 import { useSessionStore } from "./session";
 import { useTelemetryStore } from "./telemetry";
 
@@ -14,18 +13,13 @@ export function dispatchEvent(event: StreamEvent): void {
 
   // 2. Project lifecycle events
   if (event.type === "project_created" || event.type === "project_updated") {
-    void useProjectsStore.getState().load();
+    void useBrainFleetStore.getState().loadFleet();
   }
 
   // 3. Telemetry logging and audit trail
   useTelemetryStore.getState().applyEvent(event);
-
-  // 4. Memory proposals
-  if (event.type === "proposal_created" && event.project_id) {
-    void useMemoryStore.getState().loadProposals(event.project_id);
-  }
 }
 
 export async function resyncAll(): Promise<void> {
-  await useProjectsStore.getState().load();
+  await useBrainFleetStore.getState().loadFleet();
 }

@@ -29,6 +29,10 @@ export function setToken(value: string | null): void {
   token = value;
 }
 
+export function getToken(): string | null {
+  return token;
+}
+
 export function hasToken(): boolean {
   return token !== null && token.length > 0;
 }

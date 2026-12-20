@@ -54,6 +54,14 @@ describe("Gladron Brain Studio components", () => {
             id: "gpt-6.2-sol",
             provider: "codex_cli",
           },
+          {
+            id: "gpt-6.2-sol:high",
+            provider: "codex_cli",
+          },
+          {
+            id: "gpt-6.2-sol:low",
+            provider: "codex_cli",
+          },
         ]}
         disabled={false}
         onToggleIde={onToggleIde}

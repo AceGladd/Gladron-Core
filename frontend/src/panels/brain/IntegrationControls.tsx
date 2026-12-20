@@ -18,6 +18,8 @@ const IDE_CARDS = {
   opencode: ["OpenCode", "V1 / V2", Terminal],
 } as const;
 
+const EFFORT_SUFFIX_RE = /:(low|medium|med|high|xhigh|max|ultra|pro)$/i;
+
 const EFFORT_TIERS = [
   ["low", "Low"], ["medium", "Med"], ["high", "High"], ["xhigh", "xHigh"],
 ] as const;
@@ -88,13 +90,15 @@ export function IntegrationControls({
 }: IntegrationControlsProps): ReactElement {
   const [pickerOpen, setPickerOpen] = useState(false);
   const geminiQuotaOnly = useSettingsStore((s) => s.geminiQuotaOnlyModels);
-  const safeModels = (Array.isArray(models) ? models : []).filter((m) =>
-    m.provider === "gemini"
-      ? geminiQuotaOnly
+  const safeModels = (Array.isArray(models) ? models : []).filter((m) => {
+    if (EFFORT_SUFFIX_RE.test(m.id)) return false;
+    if (m.provider === "gemini") {
+      return geminiQuotaOnly
         ? isQuotaBackedGeminiModel(m.id)
-        : isCleanGeminiModel(m.id)
-      : true,
-  );
+        : isCleanGeminiModel(m.id);
+    }
+    return true;
+  });
   const activeIdes = ALL_IDES.filter((ide) => selectedIdes.includes(ide));
   const hiddenIdes = ALL_IDES.filter((ide) => !selectedIdes.includes(ide)).sort((a, b) => {
     const aDet = probeForIde(a, probes)?.installed ? 1 : 0;

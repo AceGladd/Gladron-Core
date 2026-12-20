@@ -85,6 +85,22 @@ pub fn init_index_schema(conn: &Connection) -> Result<()> {
                 evidence_receipt TEXT NOT NULL DEFAULT '',
                 scope_globs TEXT NOT NULL DEFAULT '[]',
                 updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS observations (
+                id TEXT PRIMARY KEY,
+                ts TEXT NOT NULL,
+                client TEXT NOT NULL,
+                event TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                target TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS observations_fts USING fts5(
+                id UNINDEXED,
+                tool,
+                target,
+                summary,
+                tokenize='unicode61'
             );",
         )?;
         Ok(())

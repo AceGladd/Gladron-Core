@@ -7,7 +7,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use gladron_core::fs_safe::{is_symlink_or_reparse, read_text_bom_tolerant};
-use gladron_core::memory::{queue_depth, validate_size_caps};
+use gladron_core::memory::{lint_brain_hygiene, queue_depth, validate_size_caps};
 use gladron_core::paths::{detect_storage_hazard, repo_index_dir, resolve_repo_root, to_forward_slashes};
 use gladron_core::redact::scan_findings;
 use gladron_core::sqlite_wal::connect_readonly;
@@ -51,6 +51,7 @@ pub fn run_doctor_fast(start_dir: &Path) -> Value {
         "uninitialized".into()
     };
 
+    let brain_hygiene = lint_brain_hygiene(&repo_root, &brain_root, 14);
     let duration_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
 
     json!({
@@ -66,6 +67,7 @@ pub fn run_doctor_fast(start_dir: &Path) -> Value {
         },
         "sqlite_wal_status": wal_status,
         "queue_depth": queue_depth(&index_dir),
+        "brain_hygiene": brain_hygiene,
         "duration_ms": duration_ms,
     })
 }

@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 
 use gladron_core::fs_safe::{atomic_write_text, read_text_bom_tolerant};
 use gladron_core::memory::{
-    load_tasks, queue_depth, recall_get, recall_search, refresh_brain_index, upsert_lesson,
+    load_tasks, queue_depth, recall_get, recall_search, recall_timeline, refresh_brain_index,
+    upsert_lesson,
 };
 use gladron_core::paths::{repo_index_dir, resolve_repo_root, to_forward_slashes};
 use gladron_core::redact::redact_text;
@@ -219,6 +220,18 @@ fn call_tool(
                     "mode": "get",
                     "items": rows.into_iter().map(|(id, src, h, b)| json!({"id": id, "source": src, "heading": h, "body": b})).collect::<Vec<_>>()
                 })
+            } else if mode == "timeline" {
+                let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+                let observations = recall_timeline(index_dir, query, limit).unwrap_or_default();
+                let hits = recall_search(brain_root, index_dir, query, limit).unwrap_or_default();
+                let last_session = read_text_bom_tolerant(&brain_root.join("Last-Session.md")).unwrap_or_default();
+                json!({
+                    "mode": "timeline",
+                    "observations": observations,
+                    "hits": hits,
+                    "last_session": last_session.chars().take(900).collect::<String>(),
+                })
             } else {
                 let query = args.get("query").and_then(Value::as_str).unwrap_or("");
                 let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(6) as usize;
@@ -284,6 +297,7 @@ fn call_tool(
         "gladron_brain_status" => {
             let db_path = index_dir.join("index.sqlite");
             let mut lesson_count = 0i64;
+            let mut observation_count = 0i64;
             let mut wal_ok = false;
             if let Ok(conn) = connect_wal(&db_path) {
                 let _ = init_index_schema(&conn);
@@ -298,6 +312,9 @@ fn call_tool(
                         |r| r.get(0),
                     )
                     .unwrap_or(0);
+                observation_count = conn
+                    .query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0))
+                    .unwrap_or(0);
             }
             (
                 json!({
@@ -306,6 +323,8 @@ fn call_tool(
                     "index_db": to_forward_slashes(&db_path),
                     "wal_mode": wal_ok,
                     "lesson_count": lesson_count,
+                    "observation_count": observation_count,
+                    "enforcement_mode": "strict",
                     "queue_depth": queue_depth(index_dir),
                     "companion_disabled_code_search": disable_code_search,
                 }),

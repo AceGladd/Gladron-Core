@@ -1,6 +1,6 @@
 [package]
 name = "gladron-edge"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
 description = "Gladron v2 static Windows edge binary: hooks, lossless filter, MCP 2026-07-28, doctor, exclude, junction"
 

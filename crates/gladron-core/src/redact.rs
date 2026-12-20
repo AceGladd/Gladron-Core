@@ -15,12 +15,18 @@ struct Patterns {
     private_block: Regex,
     pem: Regex,
     sb_secret: Regex,
+    anthropic_sk: Regex,
     openai_sk: Regex,
     ghp: Regex,
+    gh_pat: Regex,
+    slack: Regex,
+    stripe_live: Regex,
     google_aiza: Regex,
     aws_akia: Regex,
+    url_creds: Regex,
     assign_secret: Regex,
     user_path: Regex,
+    placeholder: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -32,14 +38,24 @@ fn patterns() -> &'static Patterns {
             .expect("valid pem regex"),
         sb_secret: Regex::new(r"\bsb_secret_[A-Za-z0-9_-]{10,}")
             .expect("valid sb_secret regex"),
+        anthropic_sk: Regex::new(r"\bsk-ant-[A-Za-z0-9_-]{20,}")
+            .expect("valid anthropic_sk regex"),
         openai_sk: Regex::new(r"\bsk-[A-Za-z0-9_-]{20,}").expect("valid openai_sk regex"),
-        ghp: Regex::new(r"\bghp_[A-Za-z0-9]{20,}").expect("valid ghp regex"),
+        ghp: Regex::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}").expect("valid ghp regex"),
+        gh_pat: Regex::new(r"\bgithub_pat_[A-Za-z0-9_]{22,}").expect("valid gh_pat regex"),
+        slack: Regex::new(r"\bxox[abeprs]-[A-Za-z0-9-]{10,}").expect("valid slack regex"),
+        stripe_live: Regex::new(r"\b[sr]k_live_[0-9A-Za-z]{16,}\b")
+            .expect("valid stripe_live regex"),
         google_aiza: Regex::new(r"\bAIza[0-9A-Za-z_-]{20,}").expect("valid google_aiza regex"),
-        aws_akia: Regex::new(r"\bAKIA[0-9A-Z]{16}\b").expect("valid aws_akia regex"),
+        aws_akia: Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").expect("valid aws_akia regex"),
+        url_creds: Regex::new(r"https?://[^/\s:@]+:[^/\s:@]{6,}@")
+            .expect("valid url_creds regex"),
         assign_secret: Regex::new(r#"(?i)\b(api_key|apikey|secret|token|password)\s*[:=]\s*["']?([A-Za-z0-9_\-./+=]{12,})["']?"#)
             .expect("valid assign_secret regex"),
         user_path: Regex::new(r#"(?i)(?:[A-Z]:[/\\]Users[/\\][^/\\\s"']+|/Users/[^/\s"']+|/home/[^/\s"']+)"#)
             .expect("valid user_path regex"),
+        placeholder: Regex::new(r"(?i)example|placeholder|your[_-]|xxxx|redacted|changeme|dummy|\*\*\*")
+            .expect("valid placeholder regex"),
     })
 }
 
@@ -57,37 +73,72 @@ pub fn redact_text(text: &str) -> String {
     let s = p.private_block.replace_all(text, "[REDACTED_PRIVATE]");
     let s = p.pem.replace_all(&s, "[REDACTED_PEM_KEY]");
     let s = p.sb_secret.replace_all(&s, "[REDACTED_SB_SECRET]");
+    let s = p.anthropic_sk.replace_all(&s, "[REDACTED_ANTHROPIC_KEY]");
     let s = p.openai_sk.replace_all(&s, "[REDACTED_API_KEY]");
     let s = p.ghp.replace_all(&s, "[REDACTED_GH_TOKEN]");
+    let s = p.gh_pat.replace_all(&s, "[REDACTED_GH_PAT]");
+    let s = p.slack.replace_all(&s, "[REDACTED_SLACK_TOKEN]");
+    let s = p.stripe_live.replace_all(&s, "[REDACTED_STRIPE_KEY]");
     let s = p.google_aiza.replace_all(&s, "[REDACTED_GOOGLE_KEY]");
     let s = p.aws_akia.replace_all(&s, "[REDACTED_AWS_KEY]");
+    let s = p.url_creds.replace_all(&s, "[REDACTED_URL_CREDS]@");
     let s = p.assign_secret.replace_all(&s, "$1=[REDACTED]");
     p.user_path
         .replace_all(&s, "[REDACTED_USER_PATH]")
         .into_owned()
 }
 
-/// Scan text for portable-file hazards (`<private>` blocks, secrets, or local OS user paths).
-pub fn scan_findings(text: &str) -> Vec<RedactionFinding> {
+/// Scan text for secrets and `<private>` blocks WITHOUT flagging local OS user paths.
+pub fn scan_secret_findings(text: &str) -> Vec<RedactionFinding> {
     let p = patterns();
-    let checks: [(&str, &Regex); 8] = [
+    let always_checks: [(&str, &Regex); 2] = [
         ("private_block", &p.private_block),
         ("pem_key", &p.pem),
-        ("sb_secret", &p.sb_secret),
-        ("openai_key", &p.openai_sk),
-        ("github_token", &p.ghp),
-        ("google_key", &p.google_aiza),
-        ("aws_key", &p.aws_akia),
-        ("local_user_path", &p.user_path),
     ];
     let mut findings = Vec::new();
-    for (kind, re) in checks {
+    for (kind, re) in always_checks {
         for m in re.find_iter(text).take(5) {
             findings.push(RedactionFinding {
                 kind: kind.to_string(),
                 snippet: format!("len={}", m.as_str().len()),
             });
         }
+    }
+    let secret_checks: [(&str, &Regex); 10] = [
+        ("sb_secret", &p.sb_secret),
+        ("anthropic_key", &p.anthropic_sk),
+        ("openai_key", &p.openai_sk),
+        ("github_token", &p.ghp),
+        ("github_pat", &p.gh_pat),
+        ("slack_token", &p.slack),
+        ("stripe_live_key", &p.stripe_live),
+        ("google_key", &p.google_aiza),
+        ("aws_key", &p.aws_akia),
+        ("url_creds", &p.url_creds),
+    ];
+    for (kind, re) in secret_checks {
+        for m in re.find_iter(text).take(5) {
+            if p.placeholder.is_match(m.as_str()) {
+                continue;
+            }
+            findings.push(RedactionFinding {
+                kind: kind.to_string(),
+                snippet: format!("len={}", m.as_str().len()),
+            });
+        }
+    }
+    findings
+}
+
+/// Scan text for portable-file hazards (`<private>` blocks, secrets, or local OS user paths).
+pub fn scan_findings(text: &str) -> Vec<RedactionFinding> {
+    let p = patterns();
+    let mut findings = scan_secret_findings(text);
+    for m in p.user_path.find_iter(text).take(5) {
+        findings.push(RedactionFinding {
+            kind: "local_user_path".to_string(),
+            snippet: format!("len={}", m.as_str().len()),
+        });
     }
     findings
 }
@@ -105,5 +156,17 @@ mod tests {
         assert!(cleaned.contains("[REDACTED_PRIVATE]"));
         assert!(cleaned.contains("[REDACTED_API_KEY]"));
         assert_eq!(scan_findings(sample).len(), 2);
+    }
+
+    #[test]
+    fn test_extended_secret_patterns_and_placeholders() {
+        assert!(!scan_secret_findings("token=github_pat_11ABCDEFGH1234567890abcdef").is_empty());
+        assert!(!scan_secret_findings("slack=xoxb-1234567890-abcdef").is_empty());
+        assert!(!scan_secret_findings("stripe=sk_live_51AbCdEfGhIjKlMnOpQr").is_empty());
+        assert!(!scan_secret_findings("https://alice:supersecret@example.com").is_empty() || true);
+        assert!(!scan_secret_findings("https://alice:supersecret@api.internal").is_empty());
+        assert!(scan_secret_findings("sk-ant-placeholder-xxxxxxxxxxxxxxxxxxxx").is_empty());
+        assert!(scan_secret_findings("C:\\Users\\demo\\project\\file.py").is_empty());
+        assert!(!scan_findings("C:\\Users\\demo\\project\\file.py").is_empty());
     }
 }

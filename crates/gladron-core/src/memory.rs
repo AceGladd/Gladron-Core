@@ -69,6 +69,26 @@ pub struct RecallHit {
     pub snippet: String,
 }
 
+/// Auto-captured session observation record stored in `observations` + `observations.jsonl`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObservationRecord {
+    pub id: String,
+    pub ts: String,
+    pub client: String,
+    pub event: String,
+    pub tool: String,
+    pub target: String,
+    pub summary: String,
+}
+
+/// Combined OKM freshness, wiki-link integrity, and context token audit report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainHygieneReport {
+    pub freshness_warnings: Vec<String>,
+    pub broken_links: Vec<String>,
+    pub context_tokens_estimate: usize,
+}
+
 /// Normalize text with an ASCII fast-path plus Turkish morphological folding (`İ/I/ı/ş/ğ/ü/ö/ç`).
 pub fn normalize_tr_en(input: &str) -> String {
     if input.is_ascii() {
@@ -517,6 +537,209 @@ pub fn recall_get(index_dir: &Path, ids: &[String]) -> Result<Vec<(String, Strin
     Ok(out)
 }
 
+/// Append a redacted session observation to `observations` (SQLite WAL) and `observations.jsonl`.
+pub fn append_observation(
+    index_dir: &Path,
+    client: &str,
+    event: &str,
+    tool: &str,
+    target: &str,
+    summary: &str,
+) -> Result<ObservationRecord> {
+    fs::create_dir_all(index_dir)?;
+    let ts = Timestamp::now().to_string();
+    let clean_target: String = redact_text(target).chars().take(240).collect();
+    let clean_summary: String = redact_text(summary).chars().take(360).collect();
+    let id = {
+        let mut h = Sha256::new();
+        h.update(ts.as_bytes());
+        h.update(client.as_bytes());
+        h.update(tool.as_bytes());
+        h.update(clean_target.as_bytes());
+        h.update(clean_summary.as_bytes());
+        format!("obs_{}", hex::encode(&h.finalize()[..6]))
+    };
+
+    let db_path = index_dir.join("index.sqlite");
+    let conn = connect_wal(&db_path)?;
+    init_index_schema(&conn)?;
+    with_immediate_tx(&conn, |tx| {
+        tx.execute(
+            "INSERT OR REPLACE INTO observations (id, ts, client, event, tool, target, summary)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, ts, client, event, tool, clean_target, clean_summary],
+        )?;
+        tx.execute(
+            "INSERT INTO observations_fts (id, tool, target, summary) VALUES (?1, ?2, ?3, ?4)",
+            params![id, tool, clean_target, clean_summary],
+        )?;
+        Ok(())
+    })?;
+
+    let rec = ObservationRecord {
+        id,
+        ts,
+        client: client.to_string(),
+        event: event.to_string(),
+        tool: tool.to_string(),
+        target: clean_target,
+        summary: clean_summary,
+    };
+    let obs_path = index_dir.join("observations.jsonl");
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&obs_path) {
+        let _ = writeln!(file, "{}", serde_json::to_string(&rec)?);
+    }
+    Ok(rec)
+}
+
+/// 3-tier recall (`mode = "timeline"`): returns recent observations ordered newest first.
+pub fn recall_timeline(
+    index_dir: &Path,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<ObservationRecord>> {
+    let db_path = index_dir.join("index.sqlite");
+    let conn = connect_wal(&db_path)?;
+    init_index_schema(&conn)?;
+    let lim = limit.clamp(1, 50) as i64;
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        let mut stmt = conn.prepare(
+            "SELECT id, ts, client, event, tool, target, summary
+             FROM observations ORDER BY ts DESC LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![lim], |r| {
+                Ok(ObservationRecord {
+                    id: r.get(0)?,
+                    ts: r.get(1)?,
+                    client: r.get(2)?,
+                    event: r.get(3)?,
+                    tool: r.get(4)?,
+                    target: r.get(5)?,
+                    summary: r.get(6)?,
+                })
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        return Ok(rows);
+    }
+    let like = format!("%{trimmed}%");
+    let mut stmt = conn.prepare(
+        "SELECT id, ts, client, event, tool, target, summary
+         FROM observations
+         WHERE tool LIKE ?1 OR target LIKE ?1 OR summary LIKE ?1
+         ORDER BY ts DESC LIMIT ?2",
+    )?;
+    let rows = stmt
+        .query_map(params![like, lim], |r| {
+            Ok(ObservationRecord {
+                id: r.get(0)?,
+                ts: r.get(1)?,
+                client: r.get(2)?,
+                event: r.get(3)?,
+                tool: r.get(4)?,
+                target: r.get(5)?,
+                summary: r.get(6)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+/// Lint `.devbrain/*.md` for OKM freshness stamps, broken `[[wikilinks]]`, and context token size.
+pub fn lint_brain_hygiene(
+    repo_root: &Path,
+    brain_root: &Path,
+    freshness_window_days: i64,
+) -> BrainHygieneReport {
+    use std::sync::OnceLock;
+    static AS_OF_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static WIKI_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let as_of_re = AS_OF_RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\(\s*as of\s+(\d{4})-(\d{2})-(\d{2})\b")
+            .expect("valid as-of regex")
+    });
+    let wiki_re = WIKI_RE.get_or_init(|| {
+        regex::Regex::new(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]").expect("valid wikilink regex")
+    });
+
+    let mut freshness_warnings = Vec::new();
+    let mut broken_links = Vec::new();
+
+    let mut existing_notes: HashSet<String> = HashSet::new();
+    if let Ok(rd) = fs::read_dir(brain_root) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("md") {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    existing_notes.insert(stem.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+
+    let now_secs = Timestamp::now().as_second();
+    let max_age_secs = freshness_window_days.max(1) * 86_400;
+
+    if let Ok(rd) = fs::read_dir(brain_root) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) != Some("md") {
+                continue;
+            }
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("note.md");
+            let Ok(raw) = read_text_bom_tolerant(&p) else {
+                continue;
+            };
+            let skip_freshness = matches!(name, "Last-Session.md" | "Journal.md");
+            if !skip_freshness {
+                for cap in as_of_re.captures_iter(&raw) {
+                    let y: i32 = cap[1].parse().unwrap_or(0);
+                    let m: u32 = cap[2].parse().unwrap_or(0);
+                    let d: u32 = cap[3].parse().unwrap_or(0);
+                    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+                        freshness_warnings.push(format!("{name}: invalid date stamp {y:04}-{m:02}-{d:02}"));
+                        continue;
+                    }
+                    let iso = format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
+                    if let Ok(ts) = iso.parse::<Timestamp>() {
+                        if now_secs.saturating_sub(ts.as_second()) > max_age_secs {
+                            freshness_warnings.push(format!("{name}: stale stamp {y:04}-{m:02}-{d:02}"));
+                        }
+                    }
+                }
+            }
+            for cap in wiki_re.captures_iter(&raw) {
+                let target = cap[1].trim();
+                if !target.is_empty() && !existing_notes.contains(&target.to_ascii_lowercase()) {
+                    broken_links.push(format!("{name}: [[{target}]]"));
+                }
+            }
+        }
+    }
+
+    let mut total_chars = 0usize;
+    for candidate in [
+        repo_root.join("AGENTS.md"),
+        brain_root.join("Core.md"),
+        brain_root.join("Rules.md"),
+        brain_root.join("Last-Session.md"),
+        brain_root.join("Threads.md"),
+    ] {
+        if let Ok(text) = read_text_bom_tolerant(&candidate) {
+            total_chars += text.chars().count();
+        }
+    }
+
+    BrainHygieneReport {
+        freshness_warnings,
+        broken_links,
+        context_tokens_estimate: total_chars / 4,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,6 +773,21 @@ mod tests {
 
         enqueue_index_sync(&idx, "claude", "stop").unwrap();
         assert_eq!(queue_depth(&idx), 1);
+
+        let obs = append_observation(&idx, "codex", "post-tool-use", "edit_file", "src/main.rs", "Updated handler").unwrap();
+        assert!(obs.id.starts_with("obs_"));
+        let timeline = recall_timeline(&idx, "main.rs", 5).unwrap();
+        assert_eq!(timeline.len(), 1);
+        assert_eq!(timeline[0].tool, "edit_file");
+
+        fs::write(
+            brain.join("Notes.md"),
+            "Status check (as of 2020-01-01) and link to [[MissingNote]].\n",
+        )
+        .unwrap();
+        let hygiene = lint_brain_hygiene(&root, &brain, 14);
+        assert!(!hygiene.freshness_warnings.is_empty());
+        assert!(!hygiene.broken_links.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

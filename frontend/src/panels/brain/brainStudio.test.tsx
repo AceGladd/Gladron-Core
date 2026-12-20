@@ -42,6 +42,10 @@ describe("Gladron Brain Studio components", () => {
             id: "gemini-4-neon",
             provider: "gemini",
           },
+          {
+            id: "gpt-6.2-sol",
+            provider: "codex_cli",
+          },
         ]}
         disabled={false}
         onToggleIde={onToggleIde}
@@ -56,9 +60,21 @@ describe("Gladron Brain Studio components", () => {
     expect(screen.getByTestId("badge-zdr")).toBeInTheDocument();
     expect(screen.getByTestId("badge-retention")).toBeInTheDocument();
     expect(screen.getByTestId("badge-cliff")).toHaveTextContent("100K Cliff");
-    expect(container.querySelectorAll("optgroup").length).toBe(3);
-    fireEvent.change(screen.getByTestId("brain-model-select"), { target: { value: "openai:gpt-6.3-astra" } });
+
+    const sourceSelect = screen.getByTestId<HTMLSelectElement>("brain-source-select");
+    expect(Array.from(sourceSelect.options).map((o) => o.value)).toEqual([
+      "anthropic",
+      "openai",
+      "gemini",
+      "codex_cli",
+    ]);
+    expect(container.querySelectorAll("optgroup").length).toBe(1);
+
+    fireEvent.change(sourceSelect, { target: { value: "openai" } });
     expect(changeModel).toHaveBeenCalledWith("openai:gpt-6.3-astra");
+    fireEvent.change(sourceSelect, { target: { value: "codex_cli" } });
+    expect(changeModel).toHaveBeenCalledWith("codex_cli:gpt-6.2-sol");
+
     fireEvent.click(screen.getByTestId("effort-xhigh"));
     expect(changeEffort).toHaveBeenCalledWith("xhigh");
     expect(screen.getByRole("button", { name: "Pro" })).toBeDisabled();

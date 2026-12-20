@@ -19,12 +19,6 @@ const EFFORT_TIERS = [
   ["low", "Low"], ["medium", "Med"], ["high", "High"], ["xhigh", "xHigh"],
 ] as const;
 
-const sources = ["CLI Subscription", "API Key", "Local Ollama"] as const;
-function sourceOf(provider: string): typeof sources[number] {
-  if (provider === "ollama") return "Local Ollama";
-  return provider.endsWith("_cli") ? "CLI Subscription" : "API Key";
-}
-
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic · Claude",
   openai: "OpenAI · GPT",
@@ -83,14 +77,15 @@ export function IntegrationControls({
   const activeModel = safeModels.find(
     (m) => `${m.provider}:${m.id}` === selectedModel || m.id === selectedModel,
   );
-  const source = sourceOf(activeModel?.provider ?? selectedModel.split(":")[0] ?? "");
-  const groupedModels = new Map<string, BrainModelInfo[]>();
+  const availableProviders: string[] = [];
   for (const m of safeModels) {
-    if (sourceOf(m.provider) !== source) continue;
-    const items = groupedModels.get(m.provider) ?? [];
-    items.push(m);
-    groupedModels.set(m.provider, items);
+    if (!availableProviders.includes(m.provider)) {
+      availableProviders.push(m.provider);
+    }
   }
+  const activeProvider =
+    activeModel?.provider ?? selectedModel.split(":")[0] ?? availableProviders[0] ?? "";
+  const providerModels = safeModels.filter((m) => m.provider === activeProvider);
   const selectValue = activeModel ? `${activeModel.provider}:${activeModel.id}` : selectedModel;
   const context = activeModel && "num_ctx" in activeModel ? activeModel.num_ctx : undefined;
 
@@ -139,13 +134,23 @@ export function IntegrationControls({
       <div className="model-strip glass">
         <label className="min-w-0">
           <span className="micro">Source</span>
-          <select className="picker w-full" value={source} aria-label="Model source"
+          <select
+            className="picker w-full"
+            data-testid="brain-source-select"
+            value={activeProvider}
+            aria-label="Model source"
             onChange={(e) => {
-              const model = safeModels.find((m) => sourceOf(m.provider) === e.target.value);
+              const model = safeModels.find((m) => m.provider === e.target.value);
               if (model) onChangeModel(`${model.provider}:${model.id}`);
-            }}>
-            {sources.map((item) => (
-              <option key={item} disabled={!safeModels.some((m) => sourceOf(m.provider) === item)}>{item}</option>
+            }}
+          >
+            {availableProviders.length === 0 && (
+              <option value={activeProvider}>{PROVIDER_LABELS[activeProvider] ?? activeProvider}</option>
+            )}
+            {availableProviders.map((prov) => (
+              <option key={prov} value={prov}>
+                {PROVIDER_LABELS[prov] ?? prov}
+              </option>
             ))}
           </select>
         </label>
@@ -155,13 +160,13 @@ export function IntegrationControls({
             <select aria-label="Audit model" data-testid="brain-model-select" value={selectValue}
               onChange={(e) => onChangeModel(e.target.value)} className="picker flex-1 font-mono">
               {!activeModel && <option value={selectedModel}>{selectedModel}</option>}
-              {Array.from(groupedModels.entries()).map(([provider, items]) => (
-                <optgroup key={provider} label={PROVIDER_LABELS[provider] ?? provider}>
-                  {items.map((m) => (
-                    <option key={m.id} value={`${m.provider}:${m.id}`}>{m.display_name ?? m.id}</option>
-                  ))}
-                </optgroup>
-              ))}
+              <optgroup label={PROVIDER_LABELS[activeProvider] ?? activeProvider}>
+                {providerModels.map((m) => (
+                  <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>
+                    {m.display_name ?? m.id}
+                  </option>
+                ))}
+              </optgroup>
             </select>
             {onRefreshModels && (
               <button type="button" data-testid="refresh-models-btn" aria-label="Refresh models"

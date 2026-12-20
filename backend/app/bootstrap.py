@@ -18,6 +18,7 @@ from typing import Any, Final, cast
 from fastapi import FastAPI
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.brain_studio import build_brain_studio_router
 from app.api.codemap import build_codemap_router
 from app.api.doctor import build_doctor_router
 from app.api.flight_log import build_flight_log_router, install_flight_log_middleware
@@ -28,6 +29,7 @@ from app.api.system import build_system_router
 from app.api.techintel import build_techintel_router
 from app.api.vault import build_vault_router
 from app.api.workspace import build_workspace_router
+from app.brain_studio.pipeline import BrainStudioPipeline
 from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.freshness import MapManager, trusted_map_dir
 from app.codemap.graphify_provider import (
@@ -40,7 +42,7 @@ from app.codemap.provider import GraphSummary
 from app.codemap.registry import ProviderRegistry
 from app.codemap.selection import InterfaceSkeletonProvider
 from app.codemap.service import CodeMapService
-from app.core.auth import RateLimiter, TokenAuth
+from app.core.auth import RateLimiter, TicketStore, TokenAuth
 from app.core.config import (
     DataDirs,
     ExecutionMode,
@@ -99,6 +101,7 @@ from app.memory.providers import default_providers
 from app.memory.telemetry import TelemetryStore
 from app.notify.base import CompositeNotifier, Notifier
 from app.notify.toast import WindowsToastNotifier
+from app.sync.fleet import FleetManager
 from app.techintel.docs_pack import DocsCache, TechLockProvider
 from app.techintel.flow import DependencyFlow, LiveMetadataSource, MetadataSource
 from app.techintel.quarantine import Quarantine
@@ -839,8 +842,18 @@ def build_runtime(
         model_catalog_fn=_discover_live_models,
     )
 
+    fleet_manager = FleetManager()
+    brain_pipeline = BrainStudioPipeline(fleet_manager)
+    brain_ticket_store = TicketStore()
     static_dist = overrides.frontend_dist or (repo_root / "frontend" / "dist")
     routers = [
+        build_brain_studio_router(
+            token_auth=token_auth,
+            ticket_store=brain_ticket_store,
+            fleet=fleet_manager,
+            pipeline=brain_pipeline,
+            model_registry=llm_registry,
+        ),
         build_workspace_router(
             token_auth=token_auth,
             roots=workspace_roots,

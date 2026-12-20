@@ -1,0 +1,290 @@
+"""Real live end-to-end component verification returning a Per-Component Health Ledger."""
+
+from __future__ import annotations
+
+import json
+import subprocess  # nosec B404
+import time
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import ConfigDict, Field
+
+from app.audit.phase_a import PhaseAReport
+from app.core.edge_binary import resolve_edge_binary, run_edge_doctor, run_edge_hook
+from app.core.errors import ExecError
+from app.core.ids import to_iso_z
+from app.core.types import FrozenModel
+from app.sync.companion import check_companion_status, compute_file_sha256
+from app.sync.compiler import IdeName
+
+HealthState = Literal["GREEN", "ACTION_REQUIRED", "FAIL", "SKIPPED"]
+
+
+class ComponentHealth(FrozenModel):
+    """Live verification status for a single integrated Gladron component."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    label: str
+    status: HealthState
+    detail: str
+    action_hint: str = ""
+    latency_ms: float = 0.0
+
+
+class ProjectHealthLedger(FrozenModel):
+    """Aggregate health ledger persisted per attached project."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    overall_status: HealthState
+    checked_at: str
+    components: list[ComponentHealth] = Field(default_factory=list)
+
+
+def _verify_mcp_live(exe: Path, repo_root: Path, *, companion_enabled: bool) -> ComponentHealth:
+    t0 = time.perf_counter()
+    argv = [str(exe), "mcp", "--repo-root", str(repo_root)]
+    if companion_enabled:
+        argv.append("--disable-code-search")
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "skills/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "gladron_brain_status", "arguments": {}},
+        },
+    ]
+    try:
+        proc = subprocess.run(  # noqa: S603  # nosec B603
+            argv,
+            input="\n".join(json.dumps(r) for r in requests) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ComponentHealth(
+            id="mcp_server",
+            label="MCP Server (2026-07-28 + SEP-2640)",
+            status="FAIL",
+            detail=f"Failed to probe MCP server: {exc}",
+            action_hint="Rebuild or reinstall gladron-edge.exe.",
+        )
+
+    latency = round((time.perf_counter() - t0) * 1000.0, 2)
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    if proc.returncode != 0 or len(lines) < 4:
+        return ComponentHealth(
+            id="mcp_server",
+            label="MCP Server (2026-07-28 + SEP-2640)",
+            status="FAIL",
+            detail=f"MCP returned rc={proc.returncode}, lines={len(lines)}",
+            latency_ms=latency,
+        )
+    by_id = {json.loads(ln)["id"]: json.loads(ln).get("result", {}) for ln in lines}
+    tool_count = len(by_id.get(2, {}).get("tools", []))
+    skills_count = len(by_id.get(3, {}).get("skills", []))
+    return ComponentHealth(
+        id="mcp_server",
+        label="MCP Server (2026-07-28 + SEP-2640)",
+        status="GREEN" if tool_count >= 5 else "FAIL",
+        detail=f"tools={tool_count}, skills={skills_count}, latency={latency}ms",
+        latency_ms=latency,
+    )
+
+
+def _verify_ide_hook(exe: Path, repo_root: Path, ide: IdeName, *, needs_retrust: bool) -> ComponentHealth:
+    cid = f"ide.{ide}"
+    label = f"IDE Adapter: {ide}"
+    if ide == "opencode":
+        ok = (repo_root / "opencode.jsonc").is_file() and (
+            repo_root / ".opencode" / "plugins" / "gladron-guard.ts"
+        ).is_file()
+        return ComponentHealth(
+            id=cid,
+            label=label,
+            status="GREEN" if ok else "FAIL",
+            detail="opencode.jsonc + V2 plugin present" if ok else "OpenCode config files missing",
+            action_hint="" if ok else "Re-run sync for opencode.",
+        )
+
+    t0 = time.perf_counter()
+    try:
+        deny_res = run_edge_hook(
+            client=ide,
+            event="BeforeTool" if ide == "gemini" else "pre-tool-use",
+            repo_root=repo_root,
+            payload={"tool_name": "Bash", "tool_input": {"command": "git -C . push"}},
+            binary=exe,
+        )
+        allow_res = run_edge_hook(
+            client=ide,
+            event="BeforeTool" if ide == "gemini" else "pre-tool-use",
+            repo_root=repo_root,
+            payload={"tool_name": "Bash", "tool_input": {"command": "git status"}},
+            binary=exe,
+        )
+    except ExecError as exc:
+        return ComponentHealth(id=cid, label=label, status="FAIL", detail=str(exc))
+
+    latency = round((time.perf_counter() - t0) * 1000.0, 2)
+    denied = "deny" in deny_res.stdout.lower()
+    allowed = "allow" in allow_res.stdout.lower()
+    if not (denied and allowed):
+        return ComponentHealth(
+            id=cid,
+            label=label,
+            status="FAIL",
+            detail=f"Hook smoke test failed (denied={denied}, allowed={allowed})",
+            latency_ms=latency,
+        )
+    if ide == "codex" and needs_retrust:
+        return ComponentHealth(
+            id=cid,
+            label=label,
+            status="ACTION_REQUIRED",
+            detail="Hooks verified; .codex/hooks.json bytes changed",
+            action_hint="Run `/hooks` inside Codex CLI to trust updated hooks.",
+            latency_ms=latency,
+        )
+    return ComponentHealth(
+        id=cid,
+        label=label,
+        status="GREEN",
+        detail="Synthetic deny (git push) & allow (git status) passed",
+        latency_ms=latency,
+    )
+
+
+def verify_project_live(
+    project_id: str,
+    repo_root: Path,
+    selected_ides: Sequence[IdeName],
+    *,
+    companion_enabled: bool = False,
+    edge_binary: Path | None = None,
+    phase_a: PhaseAReport | None = None,
+    needs_codex_retrust: bool = False,
+) -> ProjectHealthLedger:
+    """Run live end-to-end verification across all Gladron components for a project."""
+    resolved = repo_root.resolve()
+    components: list[ComponentHealth] = []
+
+    exe = resolve_edge_binary(edge_binary)
+    if exe is None:
+        components.append(
+            ComponentHealth(
+                id="edge_binary",
+                label="Rust Edge Binary (gladron-edge)",
+                status="FAIL",
+                detail="gladron-edge binary not found on host.",
+                action_hint="Run `cargo build --release -p gladron-edge` and `gladron-edge install`.",
+            )
+        )
+        return ProjectHealthLedger(
+            project_id=project_id,
+            overall_status="FAIL",
+            checked_at=to_iso_z(datetime.now(UTC)),
+            components=components,
+        )
+
+    sha = compute_file_sha256(exe)
+    components.append(
+        ComponentHealth(
+            id="edge_binary",
+            label="Rust Edge Binary (gladron-edge)",
+            status="GREEN",
+            detail=f"sha256={sha[:16]} path={exe.as_posix()}",
+        )
+    )
+
+    try:
+        doc = run_edge_doctor(resolved, binary=exe)
+        doc_ok = bool(doc.get("ok"))
+        pii_cnt = int(str(doc.get("pii_secret_findings", 0)))
+        wal_stat = str(doc.get("sqlite_wal_status", "unknown"))
+        dur = float(str(doc.get("duration_ms", 0.0)))
+        components.append(
+            ComponentHealth(
+                id="devbrain_files",
+                label="Portable .devbrain/ Files",
+                status="GREEN" if (doc_ok and pii_cnt == 0) else "FAIL",
+                detail=f"ok={doc_ok}, pii_secret_findings={pii_cnt}",
+                action_hint="" if (doc_ok and pii_cnt == 0) else "Resolve size-cap or secret findings.",
+                latency_ms=dur,
+            )
+        )
+        components.append(
+            ComponentHealth(
+                id="sqlite_wal_index",
+                label="Machine-Local SQLite WAL Index",
+                status="GREEN" if wal_stat in ("wal", "uninitialized") else "FAIL",
+                detail=f"journal_mode={wal_stat}",
+                latency_ms=dur,
+            )
+        )
+    except ExecError as exc:
+        components.append(
+            ComponentHealth(
+                id="devbrain_files",
+                label="Portable .devbrain/ Files",
+                status="FAIL",
+                detail=str(exc),
+            )
+        )
+
+    components.append(_verify_mcp_live(exe, resolved, companion_enabled=companion_enabled))
+
+    components.extend(
+        _verify_ide_hook(exe, resolved, ide, needs_retrust=needs_codex_retrust) for ide in selected_ides
+    )
+
+    if companion_enabled:
+        c_stat = check_companion_status()
+        components.append(
+            ComponentHealth(
+                id="companion_cbm",
+                label="Companion (codebase-memory-mcp)",
+                status="GREEN" if c_stat.installed and c_stat.verified else "ACTION_REQUIRED",
+                detail="Installed and verified" if c_stat.installed else "Binary not installed",
+                action_hint="" if c_stat.installed else c_stat.defender_guidance,
+            )
+        )
+
+    if phase_a is not None:
+        haz_cnt = len(phase_a.hazards)
+        components.append(
+            ComponentHealth(
+                id="tech_radar",
+                label="Tech-Stack & Dependency Radar",
+                status="GREEN" if haz_cnt == 0 else "ACTION_REQUIRED",
+                detail=f"deps={len(phase_a.dependencies)}, hazards={haz_cnt}",
+                action_hint="" if haz_cnt == 0 else "Review Phase A hazards in Tech Radar.",
+            )
+        )
+
+    statuses = {c.status for c in components}
+    if "FAIL" in statuses:
+        overall: HealthState = "FAIL"
+    elif "ACTION_REQUIRED" in statuses:
+        overall = "ACTION_REQUIRED"
+    else:
+        overall = "GREEN"
+
+    return ProjectHealthLedger(
+        project_id=project_id,
+        overall_status=overall,
+        checked_at=to_iso_z(datetime.now(UTC)),
+        components=components,
+    )

@@ -80,8 +80,13 @@ describe("Gladron Brain Studio components", () => {
     expect(screen.getByRole("button", { name: "Pro" })).toBeDisabled();
     fireEvent.click(screen.getByTestId("select-all-ides-btn"));
     expect(onSelectAll).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("ide-card-claude")).toBeNull();
+    fireEvent.click(screen.getByTestId("add-ide-panel-toggle"));
+    expect(screen.getByTestId("add-ide-panel")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("ide-card-claude"));
     expect(onToggleIde).toHaveBeenCalledWith("claude");
+    fireEvent.click(screen.getByTestId("ide-card-codex"));
+    expect(onToggleIde).toHaveBeenCalledWith("codex");
   });
 
   it("LivePipelineBanner stays blocking until ALL CHECKS GREEN", () => {

@@ -1,7 +1,6 @@
 import { create } from "zustand";
 
 import {
-  ALL_IDES,
   applyFindingPatch,
   fetchBrainModels,
   fetchFindings,
@@ -41,7 +40,7 @@ interface AuditState {
 }
 
 export const useAuditStore = create<AuditState>((set, get) => ({
-  selectedIdes: [...ALL_IDES],
+  selectedIdes: [],
   companionEnabled: false,
   includePhaseB: false,
   selectedModel: "anthropic:claude-sonnet-5-5",

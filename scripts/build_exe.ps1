@@ -684,7 +684,7 @@ namespace GladronCoreDesktop {
                 string cmd = Convert.ToString(cmdObj);
                 if (string.Equals(cmd, "plugin:window|minimize", StringComparison.Ordinal)) WindowState = FormWindowState.Minimized;
                 else if (string.Equals(cmd, "plugin:window|toggle_maximize", StringComparison.Ordinal)) ToggleMaximizeWindow();
-                else if (string.Equals(cmd, "plugin:window|close", StringComparison.Ordinal)) RequestExplicitQuit();
+                else if (string.Equals(cmd, "plugin:window|close", StringComparison.Ordinal)) Close();
                 else if (string.Equals(cmd, "plugin:window|start_dragging", StringComparison.Ordinal)) StartNativeDrag();
                 else if (string.Equals(cmd, "gladron|error", StringComparison.Ordinal)) LogHelper.Append(_logPath, "[webview-error] " + raw);
             } catch (Exception ex) {

@@ -1,4 +1,5 @@
-import { Aperture, Check, CodeXml, Command, Cpu, Database, Orbit, RefreshCw, ScanLine, Sparkles, Terminal, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { Aperture, Check, CodeXml, Command, Cpu, Database, Orbit, Plus, RefreshCw, ScanLine, Sparkles, Terminal, TriangleAlert } from "lucide-react";
 import { Button } from "../../components/ui/primitives";
 import type { ToolchainProbe } from "../../api/brainApi";
 import type { ReactElement } from "react";
@@ -55,6 +56,16 @@ interface IntegrationControlsProps {
   onRunPipeline: () => void;
 }
 
+function probeForIde(ide: IdeName, probes: ToolchainProbe[]): ToolchainProbe | undefined {
+  if (ide === "antigravity") {
+    return probes.find((p) => {
+      const n = p.name.toLowerCase();
+      return n === "agy" || n.includes("antigravity");
+    });
+  }
+  return probes.find((p) => p.name.toLowerCase().includes(ide));
+}
+
 export function IntegrationControls({
   selectedIdes,
   companionEnabled,
@@ -73,7 +84,14 @@ export function IntegrationControls({
   onChangeEffort,
   onRunPipeline,
 }: IntegrationControlsProps): ReactElement {
+  const [pickerOpen, setPickerOpen] = useState(false);
   const safeModels = Array.isArray(models) ? models : [];
+  const activeIdes = ALL_IDES.filter((ide) => selectedIdes.includes(ide));
+  const hiddenIdes = ALL_IDES.filter((ide) => !selectedIdes.includes(ide)).sort((a, b) => {
+    const aDet = probeForIde(a, probes)?.installed ? 1 : 0;
+    const bDet = probeForIde(b, probes)?.installed ? 1 : 0;
+    return bDet - aDet;
+  });
   const activeModel = safeModels.find(
     (m) => `${m.provider}:${m.id}` === selectedModel || m.id === selectedModel,
   );
@@ -92,12 +110,38 @@ export function IntegrationControls({
   return (
     <section data-testid="integration-controls" className="surface integration" aria-label="Integration settings">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-lg">IDE integrations</h2>
-          <span className="chip font-mono">{selectedIdes.length} / {ALL_IDES.length}</span>
-          {onSelectAllIdes && (
+          <span className="chip font-mono">{activeIdes.length} / {ALL_IDES.length}</span>
+          {hiddenIdes.length > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="add-ide-panel-toggle"
+              aria-expanded={pickerOpen}
+              icon={<Plus size={13} />}
+              onClick={() => setPickerOpen((v) => !v)}
+            >
+              Add IDE ({hiddenIdes.length})
+            </Button>
+          )}
+          {onSelectAllIdes && hiddenIdes.length > 0 && (
             <Button size="sm" variant="ghost" data-testid="select-all-ides-btn" onClick={onSelectAllIdes}>
               All 6 IDEs
+            </Button>
+          )}
+          {activeIdes.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="clear-ides-btn"
+              onClick={() => {
+                for (const ide of activeIdes) {
+                  onToggleIde(ide);
+                }
+              }}
+            >
+              Clear
             </Button>
           )}
         </div>
@@ -108,29 +152,81 @@ export function IntegrationControls({
             onChange={(e) => onToggleCompanion(e.target.checked)} />
         </label>
       </div>
-      <div className="ide-grid">
-        {ALL_IDES.map((ide) => {
-          const on = selectedIdes.includes(ide);
-          const [name, detail, Icon] = IDE_CARDS[ide];
-          const probe = probes.find((p) => p.name.toLowerCase().includes(ide));
-          const detection = !probe ? "Detection unavailable" : probe.installed ? "Detected on disk" : "Not detected";
-          return (
-            <button key={ide} type="button" data-testid={`ide-card-${ide}`} aria-pressed={on}
-              onClick={() => onToggleIde(ide)} className="ide-card" title={detection}>
-              <span className="flex w-full items-center justify-between">
-                <span className="ide-symbol"><Icon size={19} />
-                  <span aria-label={detection} role="img" className={probe?.installed ? "dot success" : "dot"} />
+
+      {pickerOpen && hiddenIdes.length > 0 && (
+        <div
+          data-testid="add-ide-panel"
+          className="mt-2 rounded-lg border border-border bg-background/60 p-2.5"
+        >
+          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+            Inactive / Hidden IDEs — click to enable
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {hiddenIdes.map((ide) => {
+              const [name, detail, Icon] = IDE_CARDS[ide];
+              const probe = probeForIde(ide, probes);
+              const detection = !probe
+                ? "Not detected"
+                : probe.installed
+                  ? "Detected on disk"
+                  : "Not detected";
+              return (
+                <button
+                  key={ide}
+                  type="button"
+                  data-testid={`ide-card-${ide}`}
+                  aria-pressed={false}
+                  onClick={() => onToggleIde(ide)}
+                  title={`${name} ${detail} — ${detection}`}
+                  className="flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground transition hover:border-accent"
+                >
+                  <Icon size={14} className="text-muted" />
+                  <span className="font-medium">{name}</span>
+                  <span
+                    aria-label={detection}
+                    role="img"
+                    className={probe?.installed ? "dot success" : "dot"}
+                  />
+                  <span className="text-[10px] text-muted">{detection}</span>
+                  <Plus size={12} className="text-accent" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {activeIdes.length === 0 ? (
+        <div
+          data-testid="no-active-ides-hint"
+          className="my-2 rounded-md border border-dashed border-border px-3 py-2.5 text-xs text-muted"
+        >
+          No IDEs active yet — click <strong>Add IDE</strong> or <strong>All 6 IDEs</strong> to enable strict Brain hooks.
+        </div>
+      ) : (
+        <div className="ide-grid">
+          {activeIdes.map((ide) => {
+            const [name, detail, Icon] = IDE_CARDS[ide];
+            const probe = probeForIde(ide, probes);
+            const detection = !probe ? "Detection unavailable" : probe.installed ? "Detected on disk" : "Not detected";
+            return (
+              <button key={ide} type="button" data-testid={`ide-card-${ide}`} aria-pressed={true}
+                onClick={() => onToggleIde(ide)} className="ide-card" title={`${detection} — click to disable`}>
+                <span className="flex w-full items-center justify-between">
+                  <span className="ide-symbol"><Icon size={19} />
+                    <span aria-label={detection} role="img" className={probe?.installed ? "dot success" : "dot"} />
+                  </span>
+                  <span className="check-mark"><Check size={12} strokeWidth={3} /></span>
                 </span>
-                <span className="check-mark">{on && <Check size={12} strokeWidth={3} />}</span>
-              </span>
-              <strong>{name}</strong>
-              {ide === "codex" && on
-                ? <span className="flex items-center gap-1 text-warning"><TriangleAlert size={11} /> Trust /hooks</span>
-                : <span className="text-muted">{detail}</span>}
-            </button>
-          );
-        })}
-      </div>
+                <strong>{name}</strong>
+                {ide === "codex"
+                  ? <span className="flex items-center gap-1 text-warning"><TriangleAlert size={11} /> Trust /hooks</span>
+                  : <span className="text-muted">{detail}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="model-strip glass">
         <label className="min-w-0">
           <span className="micro">Source</span>

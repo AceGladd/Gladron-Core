@@ -8,18 +8,27 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from mcp.types import ToolAnnotations
+
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer as FastMCP
 else:
     try:
-        from mcp.server.fastmcp import FastMCP
-    except (ImportError, ModuleNotFoundError):
         from mcp.server.mcpserver import MCPServer as FastMCP
+    except (ImportError, ModuleNotFoundError):
+        from mcp.server.fastmcp import FastMCP
 
 from app.memory.brain_store import BrainStore
 from app.memory.checkpoint import run_session_checkpoint
 from app.memory.lesson_store import LessonStore, SecretInLessonError
 from app.memory.passage_retriever import PASSAGE_INDEX_DB, PassageRetriever
+
+_BRAIN_RO_ANNOT = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+_BRAIN_WRITE_ANNOT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
 
 __all__ = [
     "register_brain_tools",
@@ -72,7 +81,7 @@ def register_brain_tools(
         retriever = PassageRetriever(resolved_runtime / PASSAGE_INDEX_DB, [resolved_brain])
         return brain, lessons, retriever
 
-    @server.tool()
+    @server.tool(annotations=_BRAIN_RO_ANNOT)
     def gladron_brain_recall(
         query: str,
         files: list[str] | None = None,
@@ -136,7 +145,7 @@ def register_brain_tools(
         }
         return _compact_json(payload)
 
-    @server.tool()
+    @server.tool(annotations=_BRAIN_WRITE_ANNOT)
     def gladron_brain_learn(
         slug: str,
         text: str,
@@ -187,7 +196,7 @@ def register_brain_tools(
             }
         )
 
-    @server.tool()
+    @server.tool(annotations=_BRAIN_WRITE_ANNOT)
     def gladron_brain_checkpoint(
         milestone: str,
         summary: str,
@@ -234,7 +243,7 @@ def register_brain_tools(
             }
         )
 
-    @server.tool()
+    @server.tool(annotations=_BRAIN_RO_ANNOT)
     def gladron_brain_status() -> str:
         """Return portable Dev Brain health: indexed passages, lesson counts, dead-weight & freshness."""
         _brain, lessons, retriever = _stores()

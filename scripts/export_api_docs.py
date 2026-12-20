@@ -26,21 +26,14 @@ if str(_BACKEND) not in sys.path:
 from fastapi import FastAPI  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
-from app.api.builder import build_builder_router
-from app.api.chats import build_chats_router  # noqa: E402
 from app.api.codemap import build_codemap_router  # noqa: E402
-from app.api.control import build_control_router  # noqa: E402
 from app.api.doctor import build_doctor_router  # noqa: E402
 from app.api.flight_log import build_flight_log_router  # noqa: E402
-from app.api.harness import build_harness_router  # noqa: E402
 from app.api.llm import build_llm_router  # noqa: E402
 from app.api.memory import build_memory_router  # noqa: E402
-from app.api.planning import build_planning_router  # noqa: E402
 from app.api.system import build_system_router  # noqa: E402
 from app.api.techintel import build_techintel_router  # noqa: E402
 from app.api.vault import build_vault_router  # noqa: E402
-from app.api.verification import build_verification_router  # noqa: E402
-from app.api.workers import build_workers_router  # noqa: E402
 from app.api.workspace import build_workspace_router  # noqa: E402
 from app.core.auth import TokenAuth  # noqa: E402
 from app.core.config import Settings  # noqa: E402
@@ -70,7 +63,6 @@ from app.core.event_schema import (  # noqa: E402
     VerificationFinished,
     WorkerOutput,
 )
-from app.git.webhook import build_webhook_router  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 SAMPLE_EVENT_PAYLOADS: dict[str, dict[str, Any]] = {
@@ -209,12 +201,6 @@ def build_full_app() -> FastAPI:
     bus = EventBus()
 
     routers = [
-        build_control_router(
-            token_auth=auth,
-            commander=MagicMock(),
-            session_factory=sf,
-            allowed_project_roots=[Path()],
-        ),
         build_codemap_router(
             token_auth=auth,
             service=MagicMock(),
@@ -227,25 +213,6 @@ def build_full_app() -> FastAPI:
             session_factory=sf,
             map_manager=MagicMock(),
             brain_for=MagicMock(),
-        ),
-        build_chats_router(
-            token_auth=auth,
-            session_factory=sf,
-            router=MagicMock(),
-            brain_for=MagicMock(),
-        ),
-        build_builder_router(
-            token_auth=auth,
-            dirs=MagicMock(),
-            session_factory=sf,
-            brain_for=MagicMock(),
-            builder_service=MagicMock(),
-            llm_router=None,
-        ),
-        build_harness_router(
-            token_auth=auth,
-            session_factory=sf,
-            router=MagicMock(),
         ),
         build_doctor_router(
             token_auth=auth,
@@ -268,18 +235,6 @@ def build_full_app() -> FastAPI:
             hooks=MagicMock(),
             telemetry=MagicMock(),
         ),
-        build_planning_router(
-            token_auth=auth,
-            pipeline=MagicMock(),
-            decomposer=MagicMock(),
-            arr=MagicMock(),
-            slicer=MagicMock(),
-            compiler=MagicMock(),
-            contract_tests=MagicMock(),
-            session_factory=sf,
-            known_dependencies_for=lambda _pid: (),
-            autobuild=MagicMock(),
-        ),
         build_techintel_router(
             token_auth=auth,
             radar=MagicMock(),
@@ -288,19 +243,6 @@ def build_full_app() -> FastAPI:
             session_factory=sf,
         ),
         build_vault_router(token_auth=auth, vault=MagicMock()),
-        build_verification_router(token_auth=auth, session_factory=sf),
-        build_workers_router(
-            token_auth=auth,
-            registry=MagicMock(),
-            settings_store=lambda: Settings(),
-            save_priority=lambda _p: None,
-            vault=MagicMock(),
-            session_factory=sf,
-        ),
-        build_webhook_router(
-            secret_for=lambda _pid: "webhook-secret",
-            on_event=lambda _ev: None,
-        ),
         build_flight_log_router(token_auth=auth),
         build_system_router(token_auth=auth, repo_root=_REPO_ROOT),
     ]

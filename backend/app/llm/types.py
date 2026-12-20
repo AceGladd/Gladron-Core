@@ -61,10 +61,18 @@ class ModelInfo(FrozenModel):
     id: str
     provider: str
     context_window: int | None = None
+    max_output_tokens: int | None = None
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
     cache_read_price_per_mtok: float | None = None
     cache_write_price_per_mtok: float | None = None
+    zdr_supported: bool = False
+    retention_warning: str | None = None
+    price_cliff_tokens: int | None = None
+    price_cliff_multiplier: float | None = None
+    strip_sampling_params: bool = False
+    default_num_ctx: int | None = None
+    effort_tiers: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
 
 
@@ -73,7 +81,11 @@ class CompletionRequest(FrozenModel):
 
     model: str
     messages: list[LLMMessage]
-    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    temperature: float | None = Field(default=0.2, ge=0.0, le=2.0)
+    top_p: float | None = Field(default=None, ge=0.0, le=1.0)
+    num_ctx: int | None = Field(default=None, ge=1024)
+    effort: Literal["low", "medium", "high", "xhigh"] | None = None
+    allow_price_cliff: bool = False
     max_tokens: int = Field(default=1000, ge=1, le=200000)
     json_schema: dict[str, object] | None = None
     timeout_s: float = Field(default=60.0, gt=0.0)
@@ -203,11 +215,12 @@ class ProviderClient(Protocol):
 
 _FAMILY_PREFIX_MAP: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
     (("claude",), "anthropic"),
-    (("gemini",), "gemini"),
+    (("gemini", "gemma"), "gemini"),
     (("gpt", "o1", "o3", "o4"), "openai"),
     (("deepseek",), "deepseek"),
     (("qwen",), "qwen"),
-    (("mistral", "codestral"), "mistral"),
+    (("glm",), "zhipu"),
+    (("mistral", "codestral", "devstral"), "mistral"),
     (("llama",), "meta"),
     (("grok",), "xai"),
 )

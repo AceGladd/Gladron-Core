@@ -17,16 +17,22 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from mcp.types import ToolAnnotations
 from sqlalchemy.orm import Session, sessionmaker
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer as FastMCP
 else:
     try:
-        from mcp.server.fastmcp import FastMCP
-    except (ImportError, ModuleNotFoundError):
         from mcp.server.mcpserver import MCPServer as FastMCP
+    except (ImportError, ModuleNotFoundError):
+        from mcp.server.fastmcp import FastMCP
 
+from app.audit.diff_applier import (
+    CrossModelDiffReviewer,
+    DiffReviewPolicy,
+    ReviewCandidateModel,
+)
 from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.lsp_bridge import LspBridge
 from app.codemap.provider import CodeGraph
@@ -36,16 +42,28 @@ from app.core.errors import PathEscapeError, ValidationFailure
 from app.core.output_externalizer import TOOL_OUTPUTS_DB, OutputExternalizer
 from app.core.paths import resolve_within
 from app.core.types import Handoff
-from app.harness.diff_reviewer import (
-    CrossModelDiffReviewer,
-    DiffReviewPolicy,
-    ReviewCandidateModel,
-)
-from app.harness.verify_loop import StageCommand, StageRunnerFn
 from app.mcp_server.brain_tools import register_brain_tools
 from app.mcp_server.config_writer import write_workspace_mcp_config
-from app.mcp_server.harness_tools import register_harness_tools, render_mcp_client_config
+from app.mcp_server.harness_tools import (
+    StageCommand,
+    StageRunnerFn,
+    register_harness_tools,
+    render_mcp_client_config,
+)
 from app.mcp_server.state import ActiveTask, McpState
+
+_RO_ANNOT = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+_WRITE_IDEM_ANNOT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+_WRITE_NONIDEM_ANNOT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
+_EDIT_ANNOT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
+)
 
 
 def build_server(
@@ -122,7 +140,7 @@ def build_server(
         if not authed:
             raise PermissionError("unauthorized")
 
-    @server.tool()
+    @server.tool(annotations=_RO_ANNOT)
     def gladron_get_task() -> str:
         """Return the prompt contents of the active task."""
         ok, err_msg, active = _check()
@@ -150,7 +168,7 @@ def build_server(
         except Exception as exc:
             return f"error: failed to read prompt: {exc}"
 
-    @server.tool()
+    @server.tool(annotations=_RO_ANNOT)
     def gladron_get_rules() -> str:
         """Return the rules text of the active task."""
         ok, err_msg, active = _check()
@@ -162,7 +180,7 @@ def build_server(
 
         return active.rules_text
 
-    @server.tool()
+    @server.tool(annotations=_WRITE_IDEM_ANNOT)
     def gladron_report_done(
         summary: str,
         files_changed: list[str],
@@ -229,7 +247,7 @@ def build_server(
 
         return "handoff recorded"
 
-    @server.tool()
+    @server.tool(annotations=_WRITE_NONIDEM_ANNOT)
     async def gladron_ask_brain(question: str) -> str:
         """Submit clarifying question to the Brain or queue for operator answering."""
         ok, err_msg, _ = _check()
@@ -314,7 +332,7 @@ def build_v8_core_server(
     externalizer = OutputExternalizer(resolved_runtime / TOOL_OUTPUTS_DB)
     server = FastMCP(f"gladron-v8-{project_id}")
 
-    @server.tool()
+    @server.tool(annotations=_RO_ANNOT)
     def gladron_search_code(query: str, path_prefix: str = "", top_k: int = 8) -> str:
         """Search repo code via HybridRetriever."""
         retriever = HybridRetriever(resolved_runtime / RETRIEVAL_INDEX_DB, resolved_repo)
@@ -332,7 +350,7 @@ def build_v8_core_server(
         ]
         return json.dumps(items, ensure_ascii=False, separators=(",", ":"))
 
-    @server.tool()
+    @server.tool(annotations=_RO_ANNOT)
     def gladron_read_outline(
         path: str,
         start_line: int = 0,
@@ -398,7 +416,7 @@ def build_v8_core_server(
         preview = "\n".join(lines[:80])
         return render_hashlines(preview, start_line=1) if with_hashes else preview
 
-    @server.tool()
+    @server.tool(annotations=_EDIT_ANNOT)
     def gladron_edit(
         path: str,
         mode: EditMode,
@@ -409,7 +427,7 @@ def build_v8_core_server(
         res = apply_edit(resolved_repo, path, mode, payload, expected_model=expected_model)
         return json.dumps(res.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
 
-    @server.tool()
+    @server.tool(annotations=_RO_ANNOT)
     async def gladron_diagnostics(path: str = "", severity: str = "all") -> str:
         """Return workspace diagnostics via wired LspBridge (rust-analyzer, pyright, tsserver) or fallback."""
         status = getattr(bridge, "status", None)
@@ -436,7 +454,7 @@ def build_v8_core_server(
             payload["error"] = error_note
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
-    @server.tool()
+    @server.tool(annotations=_RO_ANNOT)
     def gladron_query_output(output_id: str, query: str, limit: int = 8) -> str:
         """Search externalized >4KB tool output chunks via SQLite FTS5."""
         res = externalizer.query(output_id, query, limit=max(1, min(limit, 20)))
@@ -452,7 +470,7 @@ def build_v8_core_server(
 
     if enable_extended_tools:
 
-        @server.tool()
+        @server.tool(annotations=_EDIT_ANNOT)
         def gladron_rename_symbol(path: str, old_name: str, new_name: str) -> str:
             """Extended lazy tool: rename symbol in file via LspBridge/str_replace."""
             res = apply_edit(

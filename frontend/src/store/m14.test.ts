@@ -4,23 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   analysis as analysisApi,
-  chats as chatsApi,
   llm as llmApi,
   vault as vaultApi,
   workspace as workspaceApi,
 } from "../api/endpoints";
 import type {
   AnalysisState,
-  ChatMessage,
-  ChatRole,
-  ChatSession,
   FolderInspection,
-  SendMessageResponse,
 } from "../api/types";
 import { clearRecentUiEvents, getRecentUiEvents } from "../api/uiLogger";
 import { ModelsPanel } from "../components/settings/ModelsPanel";
 import { filterVisibleModels } from "../utils/providerVisibility";
-import { useChatsStore } from "./chats";
 import { ANALYSIS_POLL_INTERVAL_MS, useProjectsStore } from "./projects";
 import { useSettingsStore } from "./settings";
 
@@ -45,31 +39,6 @@ const ERRORS = {
   hooks: null,
   doctor: null,
 };
-
-function chatSession(id: string, title = "Chat"): ChatSession {
-  return {
-    id,
-    title,
-    provider: null,
-    model: null,
-    created_at: "2026-11-10T00:00:00.000Z",
-    updated_at: "2026-11-10T00:00:00.000Z",
-  };
-}
-
-function chatMessage(id: string, role: ChatRole, content: string): ChatMessage {
-  return {
-    id,
-    role,
-    content,
-    provider: null,
-    model: null,
-    used_fallback: false,
-    tokens_in: 0,
-    tokens_out: 0,
-    created_at: "2026-11-10T00:00:00.000Z",
-  };
-}
 
 function inspection(overrides: Partial<FolderInspection> = {}): FolderInspection {
   return {
@@ -106,7 +75,6 @@ beforeEach(() => {
     loading: false,
     error: null,
   });
-  useChatsStore.setState({ byProject: {} });
   useSettingsStore.setState({
     vaultKeys: [],
     models: [],
@@ -134,143 +102,6 @@ afterEach(() => {
 });
 
 describe("Per-project stores (M14)", () => {
-  describe("Chats", () => {
-    it("keeps sessions, messages, and active chats isolated per project", async () => {
-      vi.spyOn(chatsApi, "list").mockImplementation((pid: string) =>
-        Promise.resolve([
-          chatSession(pid === "p1" ? "c1" : "c2", pid === "p1" ? "One" : "Two"),
-        ]),
-      );
-      vi.spyOn(chatsApi, "messages").mockImplementation(
-        (pid: string, chatId: string) =>
-          Promise.resolve([
-            chatMessage(`${chatId}-m1`, "user", `${pid}:${chatId}:hello`),
-          ]),
-      );
-
-      await useChatsStore.getState().load("p1");
-      await useChatsStore.getState().load("p2");
-
-      const byProject = useChatsStore.getState().byProject;
-      expect(byProject["p1"]?.sessions.map((s) => s.id)).toEqual(["c1"]);
-      expect(byProject["p1"]?.activeId).toBe("c1");
-      expect(byProject["p1"]?.messages["c1"]?.[0]?.content).toBe("p1:c1:hello");
-      expect(byProject["p2"]?.sessions.map((s) => s.id)).toEqual(["c2"]);
-      expect(byProject["p2"]?.activeId).toBe("c2");
-      expect(byProject["p2"]?.messages["c2"]?.[0]?.content).toBe("p2:c2:hello");
-
-      vi.spyOn(chatsApi, "create").mockResolvedValueOnce(chatSession("c3", "New"));
-      await useChatsStore.getState().create("p2", { title: "New" });
-
-      expect(useChatsStore.getState().byProject["p1"]?.sessions).toHaveLength(1);
-      expect(
-        useChatsStore.getState().byProject["p2"]?.sessions.map((s) => s.id),
-      ).toEqual(["c2", "c3"]);
-      expect(useChatsStore.getState().byProject["p2"]?.activeId).toBe("c3");
-    });
-
-    it("marks history pages and loads older messages with the before cursor", async () => {
-      useChatsStore.setState({
-        byProject: {
-          p1: {
-            sessions: [chatSession("c1")],
-            activeId: "c1",
-            messages: {
-              c1: Array.from({ length: 50 }, (_, index) =>
-                chatMessage(`m${index + 50}`, "user", `message-${index + 50}`),
-              ),
-            },
-            hasMore: { c1: true },
-            sending: false,
-            sendStartedAtByChatId: {},
-            error: null,
-          },
-        },
-      });
-      const messagesSpy = vi.spyOn(chatsApi, "messages").mockResolvedValueOnce([
-        chatMessage("m0", "user", "message-0"),
-      ]);
-
-      await useChatsStore.getState().loadMore("p1", "c1");
-
-      expect(messagesSpy).toHaveBeenCalledWith("p1", "c1", {
-        before: "m50",
-        limit: 50,
-      });
-      const bucket = useChatsStore.getState().byProject["p1"];
-      expect(bucket?.messages["c1"]?.[0]?.id).toBe("m0");
-      expect(bucket?.messages["c1"]).toHaveLength(51);
-      expect(bucket?.hasMore["c1"]).toBe(false);
-    });
-
-    it("shows an optimistic user message and rolls it back when send fails", async () => {
-      useChatsStore.setState({
-        byProject: {
-          p1: {
-            sessions: [chatSession("c1")],
-            activeId: "c1",
-            messages: { c1: [] },
-            hasMore: { c1: false },
-            sending: false,
-            sendStartedAtByChatId: {},
-            error: null,
-          },
-        },
-      });
-
-      let rejectSend!: (reason: unknown) => void;
-      vi.spyOn(chatsApi, "send").mockReturnValueOnce(
-        new Promise<SendMessageResponse>((_resolve, reject) => {
-          rejectSend = reject;
-        }),
-      );
-
-      const pending = useChatsStore.getState().send("p1", "c1", "hello world");
-      const optimistic = useChatsStore.getState().byProject["p1"];
-      expect(optimistic?.sending).toBe(true);
-      expect(optimistic?.messages["c1"]).toHaveLength(1);
-      expect(optimistic?.messages["c1"]?.[0]?.content).toBe("hello world");
-      expect(optimistic?.messages["c1"]?.[0]?.id).toMatch(/^optimistic-/);
-
-      rejectSend(new Error("network down"));
-      await expect(pending).rejects.toThrow("network down");
-
-      const rolledBack = useChatsStore.getState().byProject["p1"];
-      expect(rolledBack?.sending).toBe(false);
-      expect(rolledBack?.messages["c1"]).toEqual([]);
-    });
-
-    it("replaces the optimistic message with server messages on success", async () => {
-      useChatsStore.setState({
-        byProject: {
-          p1: {
-            sessions: [chatSession("c1")],
-            activeId: "c1",
-            messages: { c1: [] },
-            hasMore: { c1: false },
-            sending: false,
-            sendStartedAtByChatId: {},
-            error: null,
-          },
-        },
-      });
-      vi.spyOn(chatsApi, "send").mockResolvedValueOnce({
-        user_message: chatMessage("u1", "user", "hi"),
-        assistant_message: chatMessage("a1", "assistant", "hello"),
-        system_message: null,
-      });
-
-      await useChatsStore.getState().send("p1", "c1", "hi");
-
-      const bucket = useChatsStore.getState().byProject["p1"];
-      expect(bucket?.sending).toBe(false);
-      expect(bucket?.messages["c1"]?.map((message) => message.id)).toEqual([
-        "u1",
-        "a1",
-      ]);
-    });
-  });
-
   describe("Settings project isolation", () => {
     it("keeps routes per project and exposes the selected project view", async () => {
       vi.spyOn(llmApi, "routes").mockImplementation((pid: string) =>
@@ -478,7 +309,6 @@ describe("Per-project stores (M14)", () => {
       const allState = JSON.stringify({
         settings: useSettingsStore.getState(),
         projects: useProjectsStore.getState(),
-        chats: useChatsStore.getState(),
       });
       expect(allState).not.toContain(secret);
     });
@@ -553,16 +383,16 @@ describe("Per-project stores (M14)", () => {
       ).toBeInTheDocument();
 
       const claudeModelRow = screen.getByTestId("model-row-claude-sonnet-4-5");
-      expect(
-        within(claudeModelRow).getByTestId("brand-icon-anthropic"),
-      ).toBeInTheDocument();
+      expect(claudeModelRow).toHaveTextContent("claude-sonnet-4-5");
       expect(within(claudeModelRow).queryByText(/\/ 1M/)).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getByTestId("brand-row-openai"));
-      const openaiModelRow = screen.getByTestId("model-row-gpt-5");
+      const openaiBrandRow = screen.getByTestId("brand-row-openai");
       expect(
-        within(openaiModelRow).getByTestId("brand-icon-openai"),
+        within(openaiBrandRow).getByTestId("brand-icon-openai"),
       ).toBeInTheDocument();
+      fireEvent.click(openaiBrandRow);
+      const openaiModelRow = screen.getByTestId("model-row-gpt-5");
+      expect(openaiModelRow).toHaveTextContent("gpt-5");
       expect(within(openaiModelRow).queryByText(/\/ 1M/)).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Sync models" }));
@@ -581,16 +411,16 @@ describe("Per-project stores (M14)", () => {
         showExtraProviders: false,
         advancedWorkspaceEnabled: false,
         globalModelTiers: {
-          tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-          tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
-          tier3_reviewer: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-          tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
+          tier1_architect: { provider: "codex_cli", model: "gemini-4-neon-high" },
+          tier2_coder: { provider: "codex_cli", model: "gemini-4-neon-medium" },
+          tier3_reviewer: { provider: "codex_cli", model: "gemini-4-neon-high" },
+          tier4_fast: { provider: "codex_cli", model: "gemini-4-neon-medium" },
         },
         catalog: {
           brands: [
             {
-              id: "antigravity_cli",
-              label: "Antigravity CLI",
+              id: "codex_cli",
+              label: "Codex CLI",
               keyless: true,
               local: false,
               key_set: true,
@@ -602,7 +432,7 @@ describe("Per-project stores (M14)", () => {
           models: [
             {
               id: "gemini-4-neon-high",
-              provider: "antigravity_cli",
+              provider: "codex_cli",
               context_window: 200000,
               input_price_per_mtok: 0,
               output_price_per_mtok: 0,
@@ -610,7 +440,7 @@ describe("Per-project stores (M14)", () => {
             },
             {
               id: "gemini-4-neon-medium",
-              provider: "antigravity_cli",
+              provider: "codex_cli",
               context_window: 200000,
               input_price_per_mtok: 0,
               output_price_per_mtok: 0,
@@ -627,10 +457,10 @@ describe("Per-project stores (M14)", () => {
       const saveSpy = vi
         .spyOn(useSettingsStore.getState(), "saveGlobalModelTiers")
         .mockResolvedValue({
-          tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-          tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-          tier3_reviewer: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-          tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+          tier1_architect: { provider: "codex_cli", model: "gemini-4-neon-high" },
+          tier2_coder: { provider: "codex_cli", model: "gemini-4-neon-high" },
+          tier3_reviewer: { provider: "codex_cli", model: "gemini-4-neon-high" },
+          tier4_fast: { provider: "codex_cli", model: "gemini-4-neon-high" },
         });
 
       render(createElement(ModelsPanel, { projectId: "p1" }));
@@ -645,8 +475,8 @@ describe("Per-project stores (M14)", () => {
       await waitFor(() => {
         expect(saveSpy).toHaveBeenCalledWith(
           expect.objectContaining({
-            tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-            tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+            tier2_coder: { provider: "codex_cli", model: "gemini-4-neon-high" },
+            tier4_fast: { provider: "codex_cli", model: "gemini-4-neon-high" },
           }),
         );
       });
@@ -654,9 +484,11 @@ describe("Per-project stores (M14)", () => {
 
     it("filters Gemini models to quota-backed free-tier text models by default", () => {
       const sample = [
+        { provider: "gemini", id: "gemini-4-carbon", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
+        { provider: "gemini", id: "gemini-4-neon", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
         { provider: "gemini", id: "gemini-4-hydrogen", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
-        { provider: "gemini", id: "gemini-3.8-flash", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
-        { provider: "gemini", id: "gemma-4-31b-it", context_window: 128_000, supports_tools: false, supports_json_mode: true },
+        { provider: "gemini", id: "gemini-3.5-flash-lite", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
+        { provider: "gemini", id: "gemma4:12b", context_window: 256_000, supports_tools: false, supports_json_mode: true },
         { provider: "gemini", id: "gemini-3.1-pro-preview", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
         { provider: "gemini", id: "gemini-2.0-flash", context_window: 1_000_000, supports_tools: true, supports_json_mode: true },
         { provider: "gemini", id: "gemini-3.8-flash:batch", context_window: 1_000_000, supports_tools: false, supports_json_mode: false },
@@ -665,9 +497,11 @@ describe("Per-project stores (M14)", () => {
 
       const quotaOnlyIds = filterVisibleModels(sample, false, true).map((m) => m.id);
       expect(quotaOnlyIds).toEqual([
+        "gemini-4-carbon",
+        "gemini-4-neon",
         "gemini-4-hydrogen",
-        "gemini-3.8-flash",
-        "gemma-4-31b-it",
+        "gemini-3.5-flash-lite",
+        "gemma4:12b",
       ]);
 
       const allCleanIds = filterVisibleModels(sample, false, false).map((m) => m.id);

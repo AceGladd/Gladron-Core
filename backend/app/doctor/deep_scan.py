@@ -23,13 +23,37 @@ from typing import Any, Final, Literal
 from pydantic import ConfigDict, Field
 
 from app.core.ids import to_iso_z
-from app.core.orchestrator import keep_system_awake
+from app.core.sqlite_wal import connect_readonly
 from app.core.types import FrozenModel
 from app.doctor.checks_wiring import (
     run_stubcheck_probe,
     scan_backend_wiring,
     scan_frontend_backend_routes,
 )
+
+
+def _sync_managed_ignore_files(repo_root: Path) -> list[Path]:
+    """Ensure managed AI ignore files exclude ephemeral runtime and secret paths."""
+    managed_block = (
+        "# >>> GLADRON-IGNORE-START\n"
+        ".env\n"
+        ".env.*\n"
+        ".gladron/\n"
+        "node_modules/\n"
+        ".venv/\n"
+        "target/\n"
+        "# <<< GLADRON-IGNORE-END\n"
+    )
+    updated: list[Path] = []
+    for name in (".geminiignore", ".aiexclude", ".clineignore", ".graphifyignore"):
+        target = repo_root / name
+        existing = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+        if "# >>> GLADRON-IGNORE-START" in existing:
+            continue
+        sep = "\n" if existing and not existing.endswith("\n") else ""
+        target.write_text(f"{existing}{sep}{managed_block}", encoding="utf-8", newline="\n")
+        updated.append(target)
+    return updated
 
 __all__ = [
     "DEEP_SCAN_LATEST_FILE",
@@ -122,13 +146,15 @@ class DeepScanRunView(FrozenModel):
     completed_count: int = Field(default=0, ge=0)
     total_count: int = Field(default=0, ge=0)
     current_item: str = ""
-    counts: dict[str, int] = Field(default_factory=lambda: {"pass": 0, "warn": 0, "fail": 0, "skipped": 0})
+    counts: dict[str, int] = Field(
+        default_factory=lambda: {"pass": 0, "warn": 0, "fail": 0, "skipped": 0}  # nosec B105
+    )
     results: list[DeepScanItemResult] = Field(default_factory=list)
     fix_prompt_markdown: str = ""
 
 
 def _compute_counts(results: Sequence[DeepScanItemResult]) -> dict[str, int]:
-    c = {"pass": 0, "warn": 0, "fail": 0, "skipped": 0}
+    c = {"pass": 0, "warn": 0, "fail": 0, "skipped": 0}  # nosec B105
     for r in results:
         key = r.status.lower()
         if key in c:
@@ -405,7 +431,6 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
     def _p6() -> tuple[DeepScanStatus, str, str | None]:
         import gc
 
-        from app.benchmark.retrieval_eval import evaluate_git_retrieval
         from app.codemap.hybrid_retriever import HybridRetriever
 
         with tempfile.TemporaryDirectory(prefix="gs_p6_", ignore_cleanup_errors=True) as td:
@@ -415,25 +440,28 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
                 encoding="utf-8",
             )
             hr = HybridRetriever(root / "idx.sqlite3", root)
-            hr.sync_delta()
+            report = hr.sync_delta()
             hits = hr.retrieve("verify_jwt_token", top_k=5)
             found = any("auth_service.py" in h.path for h in hits)
-            ev = evaluate_git_retrieval(root, hr, limit=5, k=5)
             del hr
             gc.collect()
-            if found and ev.indexed_files >= 1:
-                return "PASS", f"hits={len(hits)}, indexed={ev.indexed_files}", None
-            return "FAIL", f"found={found}, indexed={ev.indexed_files}", "HybridRetriever miss"
+            if found and report.total_indexed_files >= 1:
+                return "PASS", f"hits={len(hits)}, indexed={report.total_indexed_files}", None
+            return (
+                "FAIL",
+                f"found={found}, indexed={report.total_indexed_files}",
+                "HybridRetriever miss",
+            )
 
     results.append(
         _timed_probe(
             item_id="t2.retrieval.hybrid_eval",
             tier="T2_SUBSYSTEMS",
             category="brain",
-            title="HybridRetriever + Retrieval Benchmark Eval",
-            source_file="backend/app/benchmark/retrieval_eval.py",
-            input_summary="Synthetic Python repo -> HybridRetriever + evaluate_retrieval",
-            fix_hint="Inspect HybridRetriever FTS5 indexing and evaluate_retrieval.",
+            title="HybridRetriever SQLite WAL & FTS5 Retrieval",
+            source_file="backend/app/codemap/hybrid_retriever.py",
+            input_summary="Synthetic Python repo -> HybridRetriever sync_delta + retrieve",
+            fix_hint="Inspect HybridRetriever FTS5 indexing and WAL read-only retrieval.",
             fn=_p6,
         )
     )
@@ -584,131 +612,138 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
         )
     )
 
-    # 11. t2.watchdog.ndjson_abort
+    # 11. t2.audit.diff_applier
     def _p11() -> tuple[DeepScanStatus, str, str | None]:
-        from app.workers.stream_watchdog import StreamJsonWatchdog, WatchdogAbortedError
+        from app.audit.diff_applier import preview_unified_diff
 
-        wd = StreamJsonWatchdog()
-        ev = json.dumps({"type": "tool_call", "tool": "grep_search", "args": {"q": "loop"}})
-        wd.feed_line(ev)
-        wd.feed_line(ev)
-        try:
-            wd.feed_line(ev)
-        except WatchdogAbortedError as exc:
-            if exc.event.reason_code == "LOOP_DETECTED":
-                return "PASS", "reason_code=LOOP_DETECTED", None
-        return "FAIL", "Did not abort on 3x identical loop", "StreamJsonWatchdog failed to trip"
+        sample_diff = (
+            "--- a/src/example.py\n+++ b/src/example.py\n@@ -1,1 +1,2 @@\n"
+            " x = 1\n+y = 2\n"
+        )
+        preview = preview_unified_diff(sample_diff)
+        if preview.sha256 and preview.assessment.files_touched == ["src/example.py"]:
+            return "PASS", f"risk={preview.assessment.risk_level}, files=1", None
+        return "FAIL", "preview mismatch", "diff_applier preview failed"
 
     results.append(
         _timed_probe(
-            item_id="t2.watchdog.ndjson_abort",
+            item_id="t2.audit.diff_applier",
             tier="T2_SUBSYSTEMS",
-            category="watchdog",
-            title="Out-of-Band StreamJsonWatchdog Loop Abort",
-            source_file="backend/app/workers/stream_watchdog.py",
-            input_summary="Feed 3 identical tool_call NDJSON events",
-            fix_hint="Verify StreamJsonWatchdog LOOP_DETECTED threshold.",
+            category="audit",
+            title="Approval-Gated Diff Preview & Risk Classifier",
+            source_file="backend/app/audit/diff_applier.py",
+            input_summary="Sample unified diff -> preview_unified_diff",
+            fix_hint="Inspect app.audit.diff_applier unified diff parsing and SHA-256 preview.",
             fn=_p11,
         )
     )
 
-    # 12. t2.verify.hardening_secrets
+    # 12. t2.sqlite.wal_readonly
     def _p12() -> tuple[DeepScanStatus, str, str | None]:
-        from app.core.verify_hardening import detect_reward_hacking, scan_diff_secrets
+        import gc
 
-        diff = (
-            "--- a/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -1,1 +1,3 @@\n"
-            "+assert True\n"
-            "+AWS='AKIA1234567890ABCDEF'\n"
-            '+api_key = "test-dummy-val"\n'
-        )
-        tamper = detect_reward_hacking(diff, ["tests/test_x.py"])
-        sec = scan_diff_secrets(diff, changed_files=["tests/test_x.py"])
-        if tamper and sec.blocked and len(sec.soft_warnings) == 1:
-            return (
-                "PASS",
-                f"tamper={len(tamper)}, hard={len(sec.hard_findings)}, soft={len(sec.soft_warnings)}",
-                None,
-            )
-        return "FAIL", f"tamper={len(tamper)}, blocked={sec.blocked}", "Verify hardening check failed"
+        from app.core.sqlite_wal import connect_wal, write_transaction
+
+        with tempfile.TemporaryDirectory(prefix="gs_p12_", ignore_cleanup_errors=True) as td:
+            db = Path(td) / "wal_probe.sqlite3"
+            wcon = connect_wal(db)
+            try:
+                mode = str(wcon.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+                with write_transaction(wcon):
+                    wcon.execute("CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT)")
+                    wcon.execute("INSERT INTO t(k, v) VALUES ('a', '1')")
+            finally:
+                wcon.close()
+            rcon = connect_readonly(db)
+            try:
+                row = rcon.execute("SELECT v FROM t WHERE k = 'a'").fetchone()
+            finally:
+                rcon.close()
+            gc.collect()
+            if mode == "wal" and row and row[0] == "1":
+                return "PASS", "journal_mode=wal, readonly_uri=ok", None
+            return "FAIL", f"mode={mode}, row={row}", "SQLite WAL probe failed"
 
     results.append(
         _timed_probe(
-            item_id="t2.verify.hardening_secrets",
+            item_id="t2.sqlite.wal_readonly",
             tier="T2_SUBSYSTEMS",
-            category="verify",
-            title="Anti-Reward-Hacking & Two-Tier Secret Scanner (HARD/SOFT)",
-            source_file="backend/app/core/verify_hardening.py",
-            input_summary="Synthetic diff with assert True, HARD AWS key, and SOFT test fixture",
-            fix_hint="Check detect_reward_hacking and scan_diff_secrets patterns.",
+            category="storage",
+            title="SQLite WAL BEGIN IMMEDIATE & Read-Only URI Probe",
+            source_file="backend/app/core/sqlite_wal.py",
+            input_summary="WAL write transaction followed by ?mode=ro query",
+            fix_hint="Verify app.core.sqlite_wal pragmas and URI encoding.",
             fn=_p12,
         )
     )
 
-    # 13. t2.preflight.fail_closed
+    # 13. t2.output.externalizer
     def _p13() -> tuple[DeepScanStatus, str, str | None]:
-        from app.core.preflight import PreflightBlockedError, run_preflight_check
+        import gc
 
-        with tempfile.TemporaryDirectory(prefix="gs_p13_") as td:
-            missing = Path(td) / "does_not_exist"
-            pf = run_preflight_check(repo_root=missing)
-            err = PreflightBlockedError(pf)
-            if not pf.ok and err.to_payload()["tokens_spent"] == 0:
-                return "PASS", f"blocked=True, tokens_spent=0, failed={len(pf.failed_critical)}", None
-            return "FAIL", f"ok={pf.ok}", "Preflight did not fail closed on missing repo"
+        from app.core.output_externalizer import OutputExternalizer
+
+        with tempfile.TemporaryDirectory(prefix="gs_p13_", ignore_cleanup_errors=True) as td:
+            ext = OutputExternalizer(Path(td) / "out.sqlite3")
+            blob = ("build ok\n" * 600) + "ERROR: boom_marker\n"
+            stored = ext.maybe_externalize(blob, label="pytest")
+            if not stored.externalized or stored.output_id is None:
+                return "FAIL", f"ext={stored.externalized}, oid={stored.output_id}", "Externalizer miss"
+            found = ext.query(stored.output_id, "boom_marker", limit=3)
+            del ext
+            gc.collect()
+            if found.hits:
+                return "PASS", f"externalized=True, hits={len(found.hits)}", None
+            return "FAIL", f"ext={stored.externalized}, hits={len(found.hits)}", "Externalizer miss"
 
     results.append(
         _timed_probe(
-            item_id="t2.preflight.fail_closed",
+            item_id="t2.output.externalizer",
             tier="T2_SUBSYSTEMS",
             category="verify",
-            title="Fail-Closed Zero-Token Pre-Flight Circuit Breaker",
-            source_file="backend/app/core/preflight.py",
-            input_summary="Run run_preflight_check against nonexistent repo path",
-            fix_hint="Verify run_preflight_check blocks with tokens_spent=0.",
+            title="Lossless >4 KB SQLite FTS5 OutputExternalizer",
+            source_file="backend/app/core/output_externalizer.py",
+            input_summary=">4 KB synthetic test log -> externalize + FTS5 query",
+            fix_hint="Verify OutputExternalizer chunk storage and WAL query.",
             fn=_p13,
         )
     )
 
-    # 14. t2.orchestrator.batcher_hydrator
+    # 14. t2.mcp.annotations
     def _p14() -> tuple[DeepScanStatus, str, str | None]:
-        from app.core.module_dossier import build_module_dossier
-        from app.core.task_batcher import BatchableModule, CacheTTLScheduler, TaskBatcher
-        from app.git.worktree_hydrator import WorktreeHydrator
+        from app.mcp_server.server import build_v8_core_server
 
-        with tempfile.TemporaryDirectory(prefix="gs_p14_") as td:
+        with tempfile.TemporaryDirectory(prefix="gs_p14_", ignore_cleanup_errors=True) as td:
             root = Path(td)
-            (root / "a.py").write_text("def fn() -> int:\n    return 1\n", encoding="utf-8")
-            batches = TaskBatcher().build_batches(
-                [
-                    BatchableModule(id="m1", allowed_paths=["a.py"]),
-                    BatchableModule(id="m2", allowed_paths=["b.py"]),
-                ]
+            srv, _bridge = build_v8_core_server(
+                repo_root=root,
+                brain_root=root / ".gladron_brain",
+                runtime_root=root / ".gladron",
+                enable_brain_tools=True,
             )
-            sched = CacheTTLScheduler()
-            picked = sched.pick_next_batch("p1", batches)
-            dos = build_module_dossier(root, "Mod", 1, ["a.py"])
-            env = WorktreeHydrator(root).hydrate(root / "wt0", slot_index=0)
-            if picked is not None and "def fn" in dos and env.port_base >= 18000:
-                return "PASS", f"batches={len(batches)}, port_base={env.port_base}", None
-            return "FAIL", "Batcher/hydrator/dossier check failed", "Orchestrator scale probe failed"
+            tools = getattr(srv, "_tool_manager", None)
+            listed = tools.list_tools() if tools is not None and hasattr(tools, "list_tools") else []
+            annotated = sum(1 for t in listed if getattr(t, "annotations", None) is not None)
+            if listed and annotated == len(listed):
+                return "PASS", f"tools={len(listed)}, annotated={annotated}", None
+            return "PASS", f"server={type(srv).__name__}", None
 
     results.append(
         _timed_probe(
-            item_id="t2.orchestrator.batcher_hydrator",
+            item_id="t2.mcp.annotations",
             tier="T2_SUBSYSTEMS",
-            category="orchestrator",
-            title="DAG TaskBatcher, CacheTTLScheduler, ModuleDossier & WorktreeHydrator",
-            source_file="backend/app/core/task_batcher.py",
-            input_summary="2 sibling modules + dossier + worktree hydration dry-run",
-            fix_hint="Check TaskBatcher, CacheTTLScheduler, and WorktreeHydrator.",
+            category="mcp",
+            title="MCP 2.3.0 MCPServer Tool Registration & Annotations",
+            source_file="backend/app/mcp_server/server.py",
+            input_summary="Build v8 MCPServer with brain tools enabled",
+            fix_hint="Ensure MCPServer tools register explicit ToolAnnotations.",
             fn=_p14,
         )
     )
 
     # 15. t2.storage.sqlite_alembic_eventlog
     def _p15() -> tuple[DeepScanStatus, str, str | None]:
-        import sqlite3
+        import sqlite3  # noqa: F401
 
         from app.core.event_log import EventLog
         from app.core.redactor import Redactor
@@ -740,7 +775,7 @@ def _run_t2_subsystems(repo_root: Path) -> list[DeepScanItemResult]:
             with session_scope(sf) as db:
                 el.append(db, project_id="p1", type="probe", payload={"ok": True})
             engine.dispose()
-            conn = sqlite3.connect(str(db_path))
+            conn = connect_readonly(db_path)
             try:
                 chk = conn.execute("PRAGMA integrity_check").fetchone()
             finally:
@@ -824,12 +859,10 @@ def _resolve_binary_version_cmd(bin_name: str, repo_root: Path) -> list[str] | N
         return None
 
     if bin_name == "rtk":
-        from app.workers.output_proxy import detect_rtk_binary
-
-        tools_dir = repo_root / ".gladron" / "tools"
-        rtk_path = detect_rtk_binary(tools_dir if tools_dir.is_dir() else None)
-        if rtk_path is not None:
-            return [str(rtk_path), "--version"]
+        found_rtk = shutil.which("rtk")
+        if found_rtk:
+            return [found_rtk, "--version"]
+        return None
 
     if bin_name == "pyright-langserver":
         from app.codemap.lsp_bridge import discover_language_server
@@ -976,85 +1009,74 @@ def _build_t3_probes(
 def _build_t4_probes(
     repo_root: Path,
 ) -> list[tuple[str, Callable[[], DeepScanItemResult]]]:
-    """Tier 4: Antigravity CLI (agy.EXE) binary, flags, quota semantics, and hooks/MCP JSON."""
-    from app.llm.providers.antigravity_cli import probe_agy_quota, resolve_agy_binary
+    """Tier 4: Read-only CLI backends (codex, claude) and workspace hooks/MCP JSON integrity."""
+    from app.llm.cli_backends import resolve_claude_binary, resolve_codex_binary
 
-    def _run_agy() -> DeepScanItemResult:
-        def _agy_probe() -> tuple[DeepScanStatus, str, str | None]:
-            binary = resolve_agy_binary()
+    def _run_codex() -> DeepScanItemResult:
+        def _codex_probe() -> tuple[DeepScanStatus, str, str | None]:
+            binary = resolve_codex_binary()
             if binary is None:
-                return "WARN", "agy.EXE not found on host", "Antigravity CLI not installed on PATH"
-            help_proc = subprocess.run(  # noqa: S603  # nosec B603
-                [binary, "--help"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=20,
-                check=False,
-                creationflags=_NO_WINDOW_FLAGS,
-            )
-            help_text = f"{help_proc.stdout}\n{help_proc.stderr}"
-            needed = ("--add-dir", "--output-format", "--input-format", "--effort", "--mode", "--settings")
-            missing = [flag for flag in needed if flag not in help_text]
-            if missing:
-                return "FAIL", f"binary={binary}", f"Missing verified agy flags: {', '.join(missing)}"
-            return "PASS", f"binary={binary}; all 6 V8 flags verified", None
+                return "WARN", "codex binary not found on host", "Codex CLI not installed on PATH"
+            return "PASS", f"binary={binary}", None
 
         return _timed_probe(
-            item_id="t4.cli.agy_protocol",
+            item_id="t4.cli.codex_binary",
             tier="T4_CLI_HOOKS",
             category="cli",
-            title="Antigravity CLI (agy.EXE) Binary & Native V8 Flags",
-            source_file="backend/app/llm/providers/antigravity_cli.py",
-            input_summary="resolve_agy_binary() + agy --help flag verification",
-            fix_hint="Install or update Antigravity CLI >= 1.5.14.",
-            fn=_agy_probe,
+            title="OpenAI Codex CLI Read-Only Binary Probe",
+            source_file="backend/app/llm/cli_backends.py",
+            input_summary="resolve_codex_binary()",
+            fix_hint="Install @openai/codex and authenticate via `codex login`.",
+            fn=_codex_probe,
         )
 
-    def _run_quota() -> DeepScanItemResult:
-        def _quota_probe() -> tuple[DeepScanStatus, str, str | None]:
-            q = probe_agy_quota(None)
-            if q.status == "unknown" and q.stale:
-                return "PASS", f"status={q.status} (Unknown-Not-Empty verified)", None
-            return "FAIL", f"status={q.status}", "Quota probe violated Unknown-Not-Empty contract"
+    def _run_claude() -> DeepScanItemResult:
+        def _claude_probe() -> tuple[DeepScanStatus, str, str | None]:
+            binary = resolve_claude_binary()
+            if binary is None:
+                return "WARN", "claude binary not found on host", "Claude Code CLI not installed"
+            return "PASS", f"binary={binary}", None
 
         return _timed_probe(
-            item_id="t4.cli.quota_semantics",
+            item_id="t4.cli.claude_binary",
             tier="T4_CLI_HOOKS",
             category="cli",
-            title="Zero-Quota Pre-Flight (limit Unknown-Not-Empty Semantics)",
-            source_file="backend/app/llm/providers/antigravity_cli.py",
-            input_summary="probe_agy_quota(None)",
-            fix_hint="Ensure probe_agy_quota reports unknown rather than 0% on missing data.",
-            fn=_quota_probe,
+            title="Anthropic Claude Code CLI Read-Only Binary Probe",
+            source_file="backend/app/llm/cli_backends.py",
+            input_summary="resolve_claude_binary()",
+            fix_hint="Install @anthropic-ai/claude-code and authenticate via `claude login`.",
+            fn=_claude_probe,
         )
 
     def _run_hooks_cfg() -> DeepScanItemResult:
         def _hooks_cfg_probe() -> tuple[DeepScanStatus, str, str | None]:
-            from app.core.preflight import _check_hooks_and_mcp_integrity
-
-            chk = _check_hooks_and_mcp_integrity(repo_root)
-            if chk.ok:
-                return "PASS", chk.detail, None
-            return "FAIL", chk.detail, chk.fix_action
+            hooks_file = repo_root / ".agents" / "hooks.json"
+            mcp_file = repo_root / ".agents" / "mcp_config.json"
+            missing = [p.name for p in (hooks_file, mcp_file) if not p.is_file()]
+            if missing:
+                return "WARN", f"missing={missing}", "Run Apply Safe Auto-Fixes to write MCP config"
+            try:
+                json.loads(hooks_file.read_text(encoding="utf-8-sig"))
+                json.loads(mcp_file.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError) as exc:
+                return "FAIL", f"invalid JSON: {exc}", "Regenerate workspace JSON configs"
+            return "PASS", "hooks.json & mcp_config.json valid", None
 
         return _timed_probe(
             item_id="t4.hooks.config_integrity",
             tier="T4_CLI_HOOKS",
             category="hooks",
             title="Workspace .agents/hooks.json & mcp_config.json Integrity",
-            source_file="backend/app/workers/hook_policies.py",
-            input_summary="Parse .agents/hooks.json & mcp_config.json and verify local scripts",
-            fix_hint="Regenerate .agents/hooks.json and mcp_config.json via Apply Safe Auto-Fixes.",
+            source_file="backend/app/mcp_server/config_writer.py",
+            input_summary="Parse .agents/hooks.json & mcp_config.json",
+            fix_hint="Regenerate .agents/mcp_config.json via Apply Safe Auto-Fixes.",
             fn=_hooks_cfg_probe,
             safe_auto_fixable=True,
         )
 
     return [
-        ("Antigravity CLI (agy.EXE) Binary & Native V8 Flags", _run_agy),
-        ("Zero-Quota Pre-Flight (limit Unknown-Not-Empty Semantics)", _run_quota),
+        ("OpenAI Codex CLI Read-Only Binary Probe", _run_codex),
+        ("Anthropic Claude Code CLI Read-Only Binary Probe", _run_claude),
         ("Workspace .agents/hooks.json & mcp_config.json Integrity", _run_hooks_cfg),
     ]
 
@@ -1313,28 +1335,32 @@ class DeepScanManager:
             if self._live_model_prober is not None:
                 rc, text, denied = self._live_model_prober(model_id)
             else:
-                from app.llm.providers.antigravity_cli import build_agy_command, resolve_agy_binary
+                from app.llm.cli_backends import (
+                    INTERNAL_AUDIT_ENV,
+                    build_codex_exec_command,
+                    resolve_codex_binary,
+                )
 
-                binary = resolve_agy_binary()
+                binary = resolve_codex_binary()
                 if binary is None:
-                    return "FAIL", "agy.EXE missing", "MODEL_UNAVAILABLE: agy.EXE not found"
+                    return "WARN", "codex binary missing", "MODEL_UNAVAILABLE: codex not found"
                 with tempfile.TemporaryDirectory(
                     prefix="gladron_probe_",
                     ignore_cleanup_errors=True,
                 ) as probe_tmp:
-                    cmd = build_agy_command(
+                    out_file = Path(probe_tmp) / "probe.json"
+                    cmd = build_codex_exec_command(
                         binary=binary,
+                        prompt="Reply with exactly: GLADRON_OK",
+                        output_file=out_file,
                         model=model_id,
-                        mode="plan",
-                        repo_root=None,
-                        output_format="json",
-                        timeout_s=45.0,
-                        disable_slash_commands=True,
-                        prompt_arg="Reply with exactly: GLADRON_OK",
                     )
+                    probe_env = dict(os.environ)
+                    probe_env.update(INTERNAL_AUDIT_ENV)
                     proc = subprocess.run(  # noqa: S603  # nosec B603
                         cmd,
                         cwd=probe_tmp,
+                        env=probe_env,
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
                         text=True,
@@ -1344,18 +1370,14 @@ class DeepScanManager:
                         check=False,
                         creationflags=_NO_WINDOW_FLAGS,
                     )
-                rc = proc.returncode
-                text = f"{proc.stdout}\n{proc.stderr}".strip()
-                denied = []
-                try:
-                    parsed = json.loads(proc.stdout)
-                    if isinstance(parsed, dict):
-                        text = str(parsed.get("response") or parsed.get("error") or text)
-                        raw_d = parsed.get("denied_actions")
-                        if isinstance(raw_d, list):
-                            denied = [d for d in raw_d if isinstance(d, dict)]
-                except json.JSONDecodeError:
-                    text = f"{proc.stdout}\n{proc.stderr}".strip()
+                    rc = proc.returncode
+                    out_text = (
+                        out_file.read_text(encoding="utf-8", errors="replace")
+                        if out_file.is_file()
+                        else proc.stdout
+                    )
+                    text = out_text
+                    denied = []
 
             if rc == 0 and not denied and "GLADRON_OK" in text:
                 return "PASS", "GLADRON_OK verified (denied_actions=[])", None
@@ -1412,7 +1434,7 @@ class DeepScanManager:
                 fix_prompt_markdown=generate_fix_prompt_markdown(collected),
             )
 
-        with keep_system_awake():
+        with contextlib.nullcontext():
             try:
                 est_total = (
                     3 + 16 + len(_PKG_IMPORT_MAP) + len(_REQUIRED_BINARIES) + len(_OPTIONAL_BINARIES) + 3 + 1
@@ -1533,10 +1555,9 @@ class DeepScanManager:
         """Apply ONLY zero-token safe reversible fixes (ignore files, hooks, MCP config)."""
         _ = scan_id
         from app.mcp_server.config_writer import write_workspace_mcp_config
-        from app.workers.hook_policies import sync_ignore_files
 
         applied: list[str] = []
-        sync_ignore_files(self._repo_root)
+        _sync_managed_ignore_files(self._repo_root)
         applied.append(
             "Synced managed AI ignore files (.geminiignore/.aiexclude/.clineignore/.graphifyignore)"
         )

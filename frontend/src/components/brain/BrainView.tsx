@@ -14,10 +14,7 @@ import {
 } from "react";
 import type { ReactElement } from "react";
 
-import {
-  memory as memoryApi,
-  planning as planningApi,
-} from "../../api/endpoints";
+import { memory as memoryApi } from "../../api/endpoints";
 import type {
   AdrDoc,
   BrainFileResponse,
@@ -686,29 +683,21 @@ export function AdrBrowser({
     }
   };
 
-  const handleCreateArrSubmit = async (): Promise<void> => {
-    if (!selectedAdr || !arrTitle.trim()) return;
+  const handleCreateArrSubmit = (): Promise<void> => {
+    if (!selectedAdr || !arrTitle.trim()) return Promise.resolve();
     setArrInFlight(true);
     try {
-      await planningApi.createArr(projectId, {
-        title: arrTitle.trim(),
-        justification: arrJustification.trim(),
-        proposed_diff: arrProposedDiff.trim(),
-        kind: "adr",
-        target: selectedAdr.key,
-      });
       setIsArrModalOpen(false);
       setArrTitle("");
       setArrJustification("");
       setArrProposedDiff("");
-      setActionMessage(`Revision request (ARR) submitted for ${selectedAdr.key}.`);
-    } catch (err) {
       setActionMessage(
-        err instanceof Error ? err.message : "Failed to submit ARR request",
+        `ADR revision draft noted locally for ${selectedAdr.key}. Edit the ADR directly in your IDE.`,
       );
     } finally {
       setArrInFlight(false);
     }
+    return Promise.resolve();
   };
 
   const getStatusTone = (

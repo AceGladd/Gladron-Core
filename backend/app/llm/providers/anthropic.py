@@ -177,8 +177,11 @@ class AnthropicProvider(ProviderClient):
             "model": request.model,
             "max_tokens": request.max_tokens,
             "messages": merged_msgs,
-            "temperature": request.temperature,
         }
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.top_p is not None:
+            payload["top_p"] = request.top_p
         if sys_fragments:
             if has_cached_system:
                 sys_blocks: list[dict[str, object]] = []

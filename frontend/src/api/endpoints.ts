@@ -11,10 +11,7 @@ import {
 } from "./client";
 import {
   isBudgetStatus,
-  isCommandResult,
-  isPlanResponse,
   isRecord,
-  isRunStateResponse,
   type AddRootResponse,
   type AdrDetail,
   type AdrDoc,
@@ -24,11 +21,6 @@ import {
   type ApproveAnalysisRequest,
   type ApproveAnalysisResponse,
   type ApproveProposalRequest,
-  type ArrActionRequest,
-  type ArrView,
-  type AttemptView,
-  type AutoBuildStartRequest,
-  type AutoBuildStatus,
   type BrainAuditSummary,
   type BrainFileResponse,
   type BrainHealthResponse,
@@ -41,31 +33,12 @@ import {
   type BrainSessionWriteRecord,
   type BrainTreeResponse,
   type BudgetStatus,
-  type BuilderHandoffResponse,
-  type BuilderPacingMode,
-  type BuilderSessionState,
   type CatalogResponse,
-  type ChatMessage,
-  type ChatSession,
-  type RetryApprovalRequest,
-  type CliToolCatalogResponse,
-  type CliToolSyncModelsResponse,
-  type CliToolVerifyResponse,
-  type CommandResult,
   type ContextResponse,
-  type ContractTestGenRequest,
-  type ContractTestsResponse,
-  type CreateArrRequest,
-  type CreateChatRequest,
-  type CreateCustomCliRequest,
-  type CreateCustomCliResponse,
   type CreateProjectRequest,
   type CreateRuleRequest,
-  type CustomCliListResponse,
-  type CustomCliTestResult,
   type CustomEndpointRegisterPayload,
   type CustomEndpointRegisterResponse,
-  type DecomposeResponse,
   type DeepAnalysisReport,
   type DeepScanFixSafeResponse,
   type DeepScanRunView,
@@ -81,17 +54,6 @@ import {
   type NormalizedDoctorCheck,
   type PatchProjectRequest,
   type PatchUiPreferencesRequest,
-  type DeleteChatResponse,
-  type DeleteCustomCliResponse,
-  type PromptCompileRequest,
-  type PromptCompileResponse,
-  type PromptSynthesizeRequest,
-  type PromptSynthesizeResponse,
-  type PromptVerifyRequest,
-  type PromptVerifyResponse,
-  type GoogleProSemanticSearchRequest,
-  type GoogleProSemanticSearchResponse,
-  type GoogleProStatusResponse,
   type UiPreferences,
   type ExecutionMode,
   type ExecutionModePreflight,
@@ -99,31 +61,14 @@ import {
   type FlightLogListResponse,
   type FlightSessionReportDTO,
   type FolderInspection,
-  type FormatAndSaveRuleRequest,
-  type FormatAndSaveRuleResponse,
-  type GateResultView,
   type GlobalExecutionModeResponse,
-  type HaltReportResponse,
-  type HarnessUpdateRequest,
-  type HarnessUpdateResponse,
-  type InceptionAnswerRequest,
-  type InceptionResultResponse,
-  type InceptionStartRequest,
-  type InceptionStatusResponse,
   type MaintRequestBody,
   type ModelTiersProfile,
-  type ModuleDiffResponse,
-  type ModulePatchRequest,
   type PathRequestBody,
   type PickFolderResponse,
-  type PlanModuleSummary,
-  type PlanResponse,
   type PrepareProjectRequest,
   type PrepareProjectStatusResponse,
-  type PreviewPromptResponse,
   type PrivacyConfig,
-  type ProbeResult,
-  type ProjectCliWorkerConfig,
   type ProjectEconomicsSummary,
   type ProjectExecutionModeResponse,
   type ProjectItemResponse,
@@ -135,7 +80,6 @@ import {
   type ProposeArchiveRequest,
   type ProposeRequestBody,
   type ProviderBrand,
-  type PutPriorityRequest,
   type PutProjectModelTiersRequest,
   type PutRoutesRequest,
   type PutSecretRequest,
@@ -146,19 +90,9 @@ import {
   type RejectProposalRequest,
   type RouteEntry,
   type Rule,
-  type RulesOverviewResponse,
   type RulesResponse,
-  type RunStateResponse,
-  type SafetyModesConfig,
   type SelfUpdateTriggerRequest,
   type SelfUpdateTriggerResponse,
-  type SendMessageResponse,
-  type SliceApplyRequest,
-  type SliceApplyResponse,
-  type SliceProposalResponse,
-  type SliceProposeRequest,
-  type StagedActionRequest,
-  type StagedActionResponse,
   type UnifiedModelProfile,
   type UpdateUnifiedProfileRequest,
   type TestLLMRequest,
@@ -242,15 +176,6 @@ export const projects = {
     );
   },
 
-  // GET /api/projects/{pid}/state
-  async state(pid: string): Promise<RunStateResponse> {
-    return request<RunStateResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(pid)}/state`,
-      { guard: isRunStateResponse },
-    );
-  },
-
   // GET /api/projects/{pid}/events
   async events(
     pid: string,
@@ -263,84 +188,11 @@ export const projects = {
       { query: { since_seq: sinceSeq, limit } },
     );
   },
-
-  // GET /api/projects/{pid}/modules/{mid}/diff
-  async diff(pid: string, mid: string): Promise<ModuleDiffResponse> {
-    return request<ModuleDiffResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(pid)}/modules/${encodeURIComponent(mid)}/diff`,
-    );
-  },
-
-  // GET /api/projects/{pid}/halt-report
-  async haltReport(pid: string): Promise<HaltReportResponse> {
-    return request<HaltReportResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(pid)}/halt-report`,
-    );
-  },
-
-  // GET /api/projects/{project_id}/safety
-  async getSafety(projectId: string): Promise<SafetyModesConfig> {
-    return request<SafetyModesConfig>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/safety`,
-    );
-  },
-
-  // PUT /api/projects/{project_id}/safety
-  async updateSafety(
-    projectId: string,
-    payload: SafetyModesConfig,
-  ): Promise<SafetyModesConfig> {
-    return request<SafetyModesConfig>(
-      "PUT",
-      `/api/projects/${encodeURIComponent(projectId)}/safety`,
-      { body: payload },
-    );
-  },
   // GET /api/projects/{project_id}/analysis/report
   async analysisReport(projectId: string): Promise<DeepAnalysisReport> {
     return request<DeepAnalysisReport>(
       "GET",
       `/api/projects/${encodeURIComponent(projectId)}/analysis/report`,
-    );
-  },
-};
-
-// ============================================================================
-// Control
-// ============================================================================
-
-export const control = {
-  // POST /api/projects/{pid}/control/{command}
-  async send(
-    projectId: string,
-    command: string,
-    body?: Record<string, unknown>,
-  ): Promise<CommandResult> {
-    return request<CommandResult>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/control/${encodeURIComponent(command)}`,
-      { body, guard: isCommandResult },
-    );
-  },
-
-  // POST /api/projects/{pid}/pause
-  async pause(projectId: string): Promise<CommandResult> {
-    return request<CommandResult>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/pause`,
-      { guard: isCommandResult },
-    );
-  },
-
-  // POST /api/projects/{pid}/emergency-stop
-  async emergencyStop(projectId: string): Promise<CommandResult> {
-    return request<CommandResult>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/emergency-stop`,
-      { guard: isCommandResult },
     );
   },
 };
@@ -392,323 +244,6 @@ export const analysis = {
       "POST",
       `/api/projects/${encodeURIComponent(pid)}/analysis/approve`,
       { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-};
-
-// ============================================================================
-// Project Chats
-// ============================================================================
-
-export const chats = {
-  // GET /api/projects/{pid}/chats
-  async list(pid: string): Promise<ChatSession[]> {
-    return request<ChatSession[]>(
-      "GET",
-      `/api/projects/${encodeURIComponent(pid)}/chats`,
-    );
-  },
-
-  // POST /api/projects/{pid}/chats
-  async create(pid: string, body?: CreateChatRequest): Promise<ChatSession> {
-    return request<ChatSession>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/chats`,
-      body !== undefined ? { body } : undefined,
-    );
-  },
-
-  // PATCH /api/projects/{pid}/chats/{chat_id}
-  async rename(pid: string, chatId: string, title: string): Promise<ChatSession> {
-    return request<ChatSession>(
-      "PATCH",
-      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}`,
-      { body: { title } },
-    );
-  },
-
-  // DELETE /api/projects/{pid}/chats/{chat_id}
-  async remove(pid: string, chatId: string): Promise<DeleteChatResponse> {
-    return request<DeleteChatResponse>(
-      "DELETE",
-      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}`,
-    );
-  },
-
-  // GET /api/projects/{pid}/chats/{chat_id}/messages
-  async messages(
-    pid: string,
-    chatId: string,
-    opts?: { before?: string; limit?: number },
-  ): Promise<ChatMessage[]> {
-    return request<ChatMessage[]>(
-      "GET",
-      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/messages`,
-      { query: { before: opts?.before, limit: opts?.limit } },
-    );
-  },
-
-  // POST /api/projects/{pid}/chats/{chat_id}/messages
-  async send(
-    pid: string,
-    chatId: string,
-    content: string,
-    mode: "agent" | "ask" = "agent",
-    askModel?: { provider: string; model: string },
-  ): Promise<SendMessageResponse> {
-    return request<SendMessageResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/messages`,
-      {
-        body: { content, mode, ...(askModel ? { ask_model: askModel } : {}) },
-        timeoutMs: mode === "agent" ? 0 : LONG_LLM_TIMEOUT_MS,
-      },
-    );
-  },
-
-  // POST /api/projects/{pid}/chats/{chat_id}/retry-approval
-  async retryApproval(
-    pid: string,
-    chatId: string,
-    body: RetryApprovalRequest,
-  ): Promise<SendMessageResponse> {
-    return request<SendMessageResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/retry-approval`,
-      {
-        body,
-        timeoutMs: body.decision === "retry" ? 0 : LONG_LLM_TIMEOUT_MS,
-      },
-    );
-  },
-
-  // POST /api/projects/{pid}/chats/{chat_id}/cancel
-  async cancel(pid: string, chatId: string): Promise<{ cancelled: number }> {
-    return request<{ cancelled: number }>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/chats/${encodeURIComponent(chatId)}/cancel`,
-    );
-  },
-};
-
-// ============================================================================
-// Planning
-// ============================================================================
-
-export const planning = {
-  // POST /api/projects/{project_id}/inception/start
-  async startInception(
-    projectId: string,
-    body: InceptionStartRequest,
-  ): Promise<InceptionResultResponse> {
-    return request<InceptionResultResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/inception/start`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // GET /api/projects/{project_id}/inception/status
-  async inceptionStatus(projectId: string): Promise<InceptionStatusResponse> {
-    return request<InceptionStatusResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/inception/status`,
-    );
-  },
-
-  // POST /api/projects/{project_id}/inception/answer
-  async answerInception(
-    projectId: string,
-    body: InceptionAnswerRequest,
-  ): Promise<InceptionStatusResponse> {
-    return request<InceptionStatusResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/inception/answer`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // POST /api/projects/{project_id}/decompose
-  async decompose(projectId: string): Promise<DecomposeResponse> {
-    return request<DecomposeResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/decompose`,
-      { timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // GET /api/projects/{project_id}/plan
-  async getPlan(projectId: string): Promise<PlanResponse> {
-    return request<PlanResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/plan`,
-      { guard: isPlanResponse },
-    );
-  },
-
-  // PUT /api/projects/{project_id}/plan/modules/{module_id}
-  async putModule(
-    projectId: string,
-    moduleId: string,
-    body: ModulePatchRequest,
-  ): Promise<PlanModuleSummary> {
-    return request<PlanModuleSummary>(
-      "PUT",
-      `/api/projects/${encodeURIComponent(projectId)}/plan/modules/${encodeURIComponent(moduleId)}`,
-      { body },
-    );
-  },
-
-  // POST /api/projects/{project_id}/plan/approve
-  async approvePlan(projectId: string): Promise<{ ok: boolean; status: string }> {
-    return request<{ ok: boolean; status: string }>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/plan/approve`,
-    );
-  },
-
-  // GET /api/projects/{project_id}/arrs
-  async listArrs(projectId: string, status?: string): Promise<ArrView[]> {
-    return request<ArrView[]>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/arrs`,
-      { query: { status } },
-    );
-  },
-
-  // POST /api/projects/{project_id}/arrs
-  async createArr(projectId: string, body: CreateArrRequest): Promise<ArrView> {
-    return request<ArrView>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/arrs`,
-      { body },
-    );
-  },
-
-  // POST /api/projects/{project_id}/arrs/{arr_id}/approve
-  async approveArr(
-    projectId: string,
-    arrId: string,
-    body?: ArrActionRequest,
-  ): Promise<ArrView> {
-    return request<ArrView>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/arrs/${encodeURIComponent(arrId)}/approve`,
-      { body },
-    );
-  },
-
-  // POST /api/projects/{project_id}/arrs/{arr_id}/reject
-  async rejectArr(
-    projectId: string,
-    arrId: string,
-    body?: ArrActionRequest,
-  ): Promise<ArrView> {
-    return request<ArrView>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/arrs/${encodeURIComponent(arrId)}/reject`,
-      { body },
-    );
-  },
-
-  // POST /api/projects/{project_id}/modules/{module_id}/slice/propose
-  async proposeSlice(
-    projectId: string,
-    moduleId: string,
-    body: SliceProposeRequest,
-  ): Promise<SliceProposalResponse> {
-    return request<SliceProposalResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/slice/propose`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // POST /api/projects/{project_id}/modules/{module_id}/slice/apply
-  async applySlice(
-    projectId: string,
-    moduleId: string,
-    body: SliceApplyRequest,
-  ): Promise<SliceApplyResponse> {
-    return request<SliceApplyResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/slice/apply`,
-      { body },
-    );
-  },
-
-  // GET /api/projects/{project_id}/modules/{module_id}/preview-prompt
-  async previewPrompt(
-    projectId: string,
-    moduleId: string,
-    attempt?: number,
-    level?: number,
-  ): Promise<PreviewPromptResponse> {
-    return request<PreviewPromptResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/preview-prompt`,
-      { query: { attempt, level } },
-    );
-  },
-
-  // GET /api/projects/{project_id}/modules/{module_id}/contract-tests
-  async contractTests(
-    projectId: string,
-    moduleId: string,
-  ): Promise<ContractTestsResponse> {
-    return request<ContractTestsResponse>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/contract-tests`,
-    );
-  },
-
-  // POST /api/projects/{project_id}/modules/{module_id}/contract-tests/generate
-  async generateContractTests(
-    projectId: string,
-    moduleId: string,
-    body?: ContractTestGenRequest,
-  ): Promise<ContractTestsResponse> {
-    return request<ContractTestsResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/modules/${encodeURIComponent(moduleId)}/contract-tests/generate`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-  // POST /api/projects/{project_id}/autobuild/start
-  async startAutoBuild(
-    projectId: string,
-    body: AutoBuildStartRequest,
-  ): Promise<AutoBuildStatus> {
-    return request<AutoBuildStatus>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/autobuild/start`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // GET /api/projects/{project_id}/autobuild/status
-  async getAutoBuildStatus(projectId: string): Promise<AutoBuildStatus> {
-    return request<AutoBuildStatus>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/autobuild/status`,
-    );
-  },
-
-  // POST /api/projects/{project_id}/autobuild/pause | resume | abort
-  async controlAutoBuild(
-    projectId: string,
-    action: "pause" | "resume" | "abort",
-  ): Promise<{ ok: boolean; state: string; message: string }> {
-    const encodedId = encodeURIComponent(projectId);
-    const path =
-      action === "pause"
-        ? `/api/projects/${encodedId}/autobuild/pause`
-        : action === "resume"
-          ? `/api/projects/${encodedId}/autobuild/resume`
-          : `/api/projects/${encodedId}/autobuild/abort`;
-    return request<{ ok: boolean; state: string; message: string }>(
-      "POST",
-      path,
     );
   },
 };
@@ -1103,107 +638,6 @@ export const techintel = {
 };
 
 // ============================================================================
-// Global/Project Rules Hub & Zero-to-Done Project Builder
-// ============================================================================
-
-export const rulesHub = {
-  // GET /api/rules/overview
-  async overview(projectId?: string | null): Promise<RulesOverviewResponse> {
-    return request<RulesOverviewResponse>(
-      "GET",
-      "/api/rules/overview",
-      projectId ? { query: { project_id: projectId } } : undefined,
-    );
-  },
-
-  // POST /api/rules/format-and-save
-  async formatAndSave(
-    body: FormatAndSaveRuleRequest,
-  ): Promise<FormatAndSaveRuleResponse> {
-    return request<FormatAndSaveRuleResponse>("POST", "/api/rules/format-and-save", {
-      body,
-      timeoutMs: LONG_LLM_TIMEOUT_MS,
-    });
-  },
-};
-
-export const builder = {
-  // GET /api/builder/state
-  async state(): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("GET", "/api/builder/state");
-  },
-
-  // POST /api/builder/init
-  async init(body: {
-    name: string;
-    description: string;
-    folder_path: string;
-  }): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/init", {
-      body,
-      timeoutMs: LONG_LLM_TIMEOUT_MS,
-    });
-  },
-
-  // POST /api/builder/confirm-rules
-  async confirmRules(): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/confirm-rules");
-  },
-
-  // POST /api/builder/queue/parse
-  async parseQueue(text: string): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/queue/parse", {
-      body: { text },
-    });
-  },
-
-  // POST /api/builder/queue/load-path
-  async loadQueuePath(path: string): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/queue/load-path", {
-      body: { path },
-    });
-  },
-
-  // POST /api/builder/pacing
-  async setPacing(pacingMode: BuilderPacingMode): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/pacing", {
-      body: { pacing_mode: pacingMode },
-    });
-  },
-
-  // POST /api/builder/run
-  async run(
-    action: "next" | "next_5" | "all_until_quota" | "retry_current",
-    pacingMode?: BuilderPacingMode,
-  ): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/run", {
-      body: {
-        action,
-        ...(pacingMode ? { pacing_mode: pacingMode } : {}),
-      },
-      timeoutMs: 0,
-    });
-  },
-
-  // POST /api/builder/stop
-  async stop(): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/stop");
-  },
-
-  // POST /api/builder/handoff
-  async handoff(): Promise<BuilderHandoffResponse> {
-    return request<BuilderHandoffResponse>("POST", "/api/builder/handoff", {
-      timeoutMs: LONG_LLM_TIMEOUT_MS,
-    });
-  },
-
-  // POST /api/builder/reset
-  async reset(): Promise<BuilderSessionState> {
-    return request<BuilderSessionState>("POST", "/api/builder/reset");
-  },
-};
-
-// ============================================================================
 // LLM
 // ============================================================================
 
@@ -1474,151 +908,6 @@ export const vault = {
 };
 
 // ============================================================================
-// Workers
-// ============================================================================
-
-export const workers = {
-  // GET /api/workers/probe
-  async probe(): Promise<Record<string, ProbeResult>> {
-    return request<Record<string, ProbeResult>>("GET", "/api/workers/probe");
-  },
-
-  // GET /api/workers/priority
-  async priority(): Promise<string[]> {
-    const res = await request<string[] | { priority?: unknown }>(
-      "GET",
-      "/api/workers/priority",
-    );
-    if (Array.isArray(res)) {
-      return res.filter((item): item is string => typeof item === "string");
-    }
-    if (
-      res !== null &&
-      typeof res === "object" &&
-      "priority" in res &&
-      Array.isArray(res.priority)
-    ) {
-      return res.priority.filter(
-        (item): item is string => typeof item === "string",
-      );
-    }
-    return [];
-  },
-
-  // PUT /api/workers/priority
-  async putPriority(body: PutPriorityRequest): Promise<Record<string, unknown>> {
-    return request<Record<string, unknown>>("PUT", "/api/workers/priority", { body });
-  },
-
-  // GET /api/projects/{project_id}/hooks/status
-  async hooksStatus(projectId: string): Promise<Record<string, unknown>> {
-    return request<Record<string, unknown>>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/hooks/status`,
-    );
-  },
-
-  // POST /api/projects/{project_id}/hooks/install
-  async installHooks(projectId: string): Promise<Record<string, unknown>> {
-    return request<Record<string, unknown>>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/hooks/install`,
-    );
-  },
-
-  // POST /api/projects/{project_id}/hooks/uninstall
-  async uninstallHooks(projectId: string): Promise<Record<string, unknown>> {
-    return request<Record<string, unknown>>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/hooks/uninstall`,
-    );
-  },
-
-  // GET /api/workers/catalog
-  // GET /api/workers/catalog
-  async catalog(opts?: { coreOnly?: boolean }): Promise<CliToolCatalogResponse> {
-    return request<CliToolCatalogResponse>(
-      "GET",
-      "/api/workers/catalog",
-      opts?.coreOnly ? { query: { core_only: true } } : undefined,
-    );
-  },
-
-  // POST /api/workers/{tool_id}/verify
-  async verifyTool(toolId: string): Promise<CliToolVerifyResponse> {
-    return request<CliToolVerifyResponse>(
-      "POST",
-      `/api/workers/${encodeURIComponent(toolId)}/verify`,
-    );
-  },
-
-  // POST /api/workers/{tool_id}/sync-models
-  async syncModels(toolId: string): Promise<CliToolSyncModelsResponse> {
-    return request<CliToolSyncModelsResponse>(
-      "POST",
-      `/api/workers/${encodeURIComponent(toolId)}/sync-models`,
-      { timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // GET /api/projects/{project_id}/workers/config
-  async getProjectConfig(projectId: string): Promise<ProjectCliWorkerConfig> {
-    return request<ProjectCliWorkerConfig>(
-      "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/workers/config`,
-    );
-  },
-
-  // PUT /api/projects/{project_id}/workers/config
-  async updateProjectConfig(
-    projectId: string,
-    payload: {
-      active_tool_id: string;
-      active_model_id: string;
-      auto_sync_models?: boolean | undefined;
-      reviewer_tool_id?: string | null | undefined;
-      reviewer_model_id?: string | null | undefined;
-    },
-  ): Promise<ProjectCliWorkerConfig> {
-    return request<ProjectCliWorkerConfig>(
-      "PUT",
-      `/api/projects/${encodeURIComponent(projectId)}/workers/config`,
-      { body: payload },
-    );
-  },
-
-  customClis: {
-    // GET /api/workers/custom-clis
-    async list(): Promise<CustomCliListResponse> {
-      return request<CustomCliListResponse>("GET", "/api/workers/custom-clis");
-    },
-
-    // POST /api/workers/custom-clis
-    async create(body: CreateCustomCliRequest): Promise<CreateCustomCliResponse> {
-      return request<CreateCustomCliResponse>("POST", "/api/workers/custom-clis", {
-        body,
-      });
-    },
-
-    // DELETE /api/workers/custom-clis/{tool_id}
-    async remove(toolId: string): Promise<DeleteCustomCliResponse> {
-      return request<DeleteCustomCliResponse>(
-        "DELETE",
-        `/api/workers/custom-clis/${encodeURIComponent(toolId)}`,
-      );
-    },
-
-    // POST /api/workers/custom-clis/{tool_id}/test
-    async test(toolId: string): Promise<CustomCliTestResult> {
-      return request<CustomCliTestResult>(
-        "POST",
-        `/api/workers/custom-clis/${encodeURIComponent(toolId)}/test`,
-      );
-    },
-  },
-};
-
-// ============================================================================
 // Flight Logs
 // ============================================================================
 
@@ -1676,36 +965,6 @@ export const logs = {
     return request<ErrorEventClearResponse>("POST", "/api/logs/error-events/clear", {
       body: ids !== undefined ? { ids } : {},
     });
-  },
-};
-
-// ============================================================================
-// Verification
-// ============================================================================
-
-export const verification = {
-  // GET /api/projects/{pid}/modules/{mid}/attempts
-  async attempts(pid: string, mid: string): Promise<AttemptView[]> {
-    return request<AttemptView[]>(
-      "GET",
-      `/api/projects/${encodeURIComponent(pid)}/modules/${encodeURIComponent(mid)}/attempts`,
-    );
-  },
-
-  // GET /api/attempts/{attempt_id}/gates
-  async gates(attemptId: string): Promise<GateResultView[]> {
-    return request<GateResultView[]>(
-      "GET",
-      `/api/attempts/${encodeURIComponent(attemptId)}/gates`,
-    );
-  },
-
-  // GET /api/attempts/{attempt_id}/report
-  async report(attemptId: string): Promise<{ report: string }> {
-    return request<{ report: string }>(
-      "GET",
-      `/api/attempts/${encodeURIComponent(attemptId)}/report`,
-    );
   },
 };
 
@@ -1885,98 +1144,3 @@ export const system = {
   },
 };
 
-export const harness = {
-  // POST /api/projects/{project_id}/harness/update
-  async update(
-    projectId: string,
-    body: HarnessUpdateRequest,
-  ): Promise<HarnessUpdateResponse> {
-    return request<HarnessUpdateResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/harness/update`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // POST /api/projects/{project_id}/harness/apply
-  async apply(
-    projectId: string,
-    stageId: string,
-  ): Promise<StagedActionResponse> {
-    const body: StagedActionRequest = { stage_id: stageId };
-    return request<StagedActionResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/harness/apply`,
-      { body },
-    );
-  },
-
-  // POST /api/projects/{project_id}/harness/rollback
-  async rollback(
-    projectId: string,
-    stageId: string,
-  ): Promise<StagedActionResponse> {
-    const body: StagedActionRequest = { stage_id: stageId };
-    return request<StagedActionResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/harness/rollback`,
-      { body },
-    );
-  },
-};
-
-
-// ============================================================================
-// Prompt Studio (0-Token Compiler, 1-Call Synthesizer, Optional Verifier)
-// ============================================================================
-
-export const promptStudio = {
-  // POST /api/projects/{pid}/prompt-studio/compile
-  async compile(pid: string, body: PromptCompileRequest): Promise<PromptCompileResponse> {
-    return request<PromptCompileResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/prompt-studio/compile`,
-      { body },
-    );
-  },
-
-  // POST /api/projects/{pid}/prompt-studio/synthesize
-  async synthesize(
-    pid: string,
-    body: PromptSynthesizeRequest,
-  ): Promise<PromptSynthesizeResponse> {
-    return request<PromptSynthesizeResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/prompt-studio/synthesize`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-
-  // POST /api/projects/{pid}/prompt-studio/verify
-  async verify(pid: string, body: PromptVerifyRequest = {}): Promise<PromptVerifyResponse> {
-    return request<PromptVerifyResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/prompt-studio/verify`,
-      { body },
-    );
-  },
-};
-
-export const googlePro = {
-  // GET /api/google-pro/status
-  async status(): Promise<GoogleProStatusResponse> {
-    return request<GoogleProStatusResponse>("GET", "/api/google-pro/status");
-  },
-
-  // POST /api/projects/{pid}/google-pro/semantic-search
-  async semanticSearch(
-    pid: string,
-    body: GoogleProSemanticSearchRequest,
-  ): Promise<GoogleProSemanticSearchResponse> {
-    return request<GoogleProSemanticSearchResponse>(
-      "POST",
-      `/api/projects/${encodeURIComponent(pid)}/google-pro/semantic-search`,
-      { body, timeoutMs: LONG_LLM_TIMEOUT_MS },
-    );
-  },
-};

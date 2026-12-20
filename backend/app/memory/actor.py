@@ -42,3 +42,8 @@ def require_user(actor: object) -> UserActor:
     if isinstance(actor, UserActor):
         return actor
     raise AuthError("this action requires an authenticated user")
+
+
+def analyzer_actor(name: str = "deep-analyzer") -> UserActor:
+    """Return a scoped actor for background repository analysis writes."""
+    return UserActor(name=name, channel="api")

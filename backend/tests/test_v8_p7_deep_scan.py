@@ -317,3 +317,17 @@ def test_t3_optional_binaries_skip_when_absent_and_pass_when_resolved(
     assert "tree-sitter" in pyright_res.output_summary
     assert bandit_res.status == "WARN"
     assert bandit_res.error_detail is not None and "exited 2" in bandit_res.error_detail
+
+
+def test_deep_scan_t2_subsystems_all_16_probes_pass() -> None:
+    from app.doctor import deep_scan
+
+    repo_root = Path(__file__).resolve().parents[2]
+    results = deep_scan._run_t2_subsystems(repo_root)
+    assert len(results) == 16
+    failures = [
+        f"{r.id}: {r.status} | {r.output_summary} | {r.error_detail}"
+        for r in results
+        if r.status != "PASS"
+    ]
+    assert failures == [], f"T2 subsystem probes failed: {failures}"

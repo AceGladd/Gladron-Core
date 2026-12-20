@@ -80,27 +80,20 @@ describe("DeepScanPanel (V8-P7)", () => {
     await waitFor(() => {
       expect(startSpy).toHaveBeenCalledWith({
         project_id: "proj-1",
-        include_live_models: false,
+        include_live_models: true,
       });
     });
 
-    // Auto-selects Broken & Unwired when fail > 0
-    await waitFor(() => {
-      expect(screen.getByTestId("deep-scan-row-t2.brain.passage_retrieval")).toBeTruthy();
-    });
-    expect(screen.queryByTestId("deep-scan-row-t1.wiring.stubcheck")).toBeNull();
+    // Issues-only log shows failing check and omits passing check
+    const logEl = await screen.findByTestId("deep-scan-issues-log");
+    expect(logEl.textContent).toContain("t2.brain.passage_retrieval");
+    expect(logEl.textContent).toContain("AssertionError: ADR-0042 not found in FTS5 index");
+    expect(logEl.textContent).not.toContain("t1.wiring.stubcheck");
 
-    // Expand broken row to inspect Input Sent, Output Received, and Error Detail
-    fireEvent.click(screen.getByTestId("deep-scan-toggle-t2.brain.passage_retrieval"));
-    const evidence = screen.getByTestId("deep-scan-evidence-t2.brain.passage_retrieval");
-    expect(evidence.textContent).toContain("Index TR+EN note -> query ADR-0042");
-    expect(evidence.textContent).toContain("0 hits returned");
-    expect(evidence.textContent).toContain("AssertionError: ADR-0042 not found in FTS5 index");
-
-    // Copy Broken Items Fix Prompt
-    fireEvent.click(screen.getByTestId("deep-scan-copy-prompt-btn"));
+    // Copy compact issues log
+    fireEvent.click(screen.getByTestId("deep-scan-copy-log-btn"));
     await waitFor(() => {
-      expect(writeTextMock).toHaveBeenCalledWith(MOCK_COMPLETED_SCAN.fix_prompt_markdown);
+      expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining("t2.brain.passage_retrieval"));
     });
   });
 });

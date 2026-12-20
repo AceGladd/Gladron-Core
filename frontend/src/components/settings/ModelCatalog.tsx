@@ -13,7 +13,7 @@ interface ModelCatalogProps {
 }
 
 function connectionLabel(brand: ProviderBrand): string {
-  if (brand.id === "antigravity_cli" || brand.id === "codex_cli") {
+  if (brand.id === "codex_cli" || brand.id === "claude_cli") {
     return brand.key_set ? "Session Quota · Ready" : "CLI Not Detected";
   }
   if (brand.key_set) return "Key set";

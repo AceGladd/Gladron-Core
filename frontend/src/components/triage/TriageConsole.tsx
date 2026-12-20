@@ -14,8 +14,6 @@ import {
 } from "react";
 import type { ReactElement } from "react";
 
-import { control as controlApi, projects as projectsApi } from "../../api/endpoints";
-import { useRunStore } from "../../store/run";
 import { Badge, Button, Card, SafeMarkdown } from "../ui/primitives";
 import { Modal } from "../ui/primitives2";
 
@@ -363,38 +361,20 @@ export function OverrideBanner({
   const [acknowledged, setAcknowledged] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const snapshot = useRunStore((s) =>
-    projectId ? s.byProject[projectId] : null,
-  );
-
-  const isOverrideActive =
-    !acknowledged &&
-    (active ??
-      Boolean(
-        (snapshot as { settings_json?: { override_unacknowledged?: boolean } })
-          ?.settings_json?.override_unacknowledged ||
-          (snapshot as { override_unacknowledged?: boolean })
-            ?.override_unacknowledged ||
-          (snapshot as { manual_override?: boolean })?.manual_override ||
-          snapshot?.pause?.reason === "manual_override" ||
-          (snapshot?.pause as { override_unacknowledged?: boolean })
-            ?.override_unacknowledged,
-      ));
+  const isOverrideActive = !acknowledged && Boolean(active);
 
   if (!isOverrideActive) return null;
 
-  const handleAcknowledge = async (): Promise<void> => {
-    if (!projectId) return;
+  const handleAcknowledge = (): Promise<void> => {
+    if (!projectId) return Promise.resolve();
     setLoading(true);
     try {
-      await controlApi.send(projectId, "acknowledge_override");
       setAcknowledged(true);
       onAcknowledge?.();
-    } catch {
-      // In case of error, leave banner visible
     } finally {
       setLoading(false);
     }
+    return Promise.resolve();
   };
 
   return (
@@ -443,9 +423,7 @@ export function TriageConsole({
   const forcePassReasonId = useId();
   const forcePassConfirmOrderId = useId();
 
-  // Store subscription
-  const runSnapshot = useRunStore((s) => s.byProject[projectId]);
-  const currentRunState = runState ?? runSnapshot?.runState ?? "IDLE";
+  const currentRunState = runState ?? "IDLE";
 
   // Check state transition to auto-close when run leaves HALTED
   const prevRunStateRef = useRef(currentRunState);
@@ -459,66 +437,18 @@ export function TriageConsole({
     prevRunStateRef.current = currentRunState;
   }, [currentRunState, onClose]);
 
-  // Halt report loading
-  const [fetchedReport, setFetchedReport] = useState<string>("");
-  const reportContent =
-    haltReportContent !== undefined ? haltReportContent : fetchedReport;
-  const [loadingReport, setLoadingReport] = useState<boolean>(
-    haltReportContent === undefined,
+  const reportContent = haltReportContent ?? "";
+  const loadingReport = false;
+  const reportError: string | null = null;
+
+  const activeModuleId = moduleId;
+  const moduleOrder = 1;
+  const moduleTitle = activeModuleId ?? `Module ${moduleOrder}`;
+
+  const attemptsList: AttemptItem[] = useMemo(
+    () => initialAttempts ?? [],
+    [initialAttempts],
   );
-  const [reportError, setReportError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (
-      haltReportContent !== undefined ||
-      !projectId ||
-      !isHaltedState(currentRunState)
-    ) {
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      setLoadingReport(true);
-      setReportError(null);
-      projectsApi
-        .haltReport(projectId)
-        .then((res) => {
-          if (!cancelled) {
-            setFetchedReport(res.content ?? "");
-            setLoadingReport(false);
-          }
-        })
-        .catch((err) => {
-          if (!cancelled) {
-            setReportError(
-              err instanceof Error ? err.message : "Failed to load halt report",
-            );
-            setLoadingReport(false);
-          }
-        });
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [projectId, haltReportContent, currentRunState]);
-
-  // Module identification
-  const activeModuleId = moduleId ?? runSnapshot?.currentModuleId ?? undefined;
-  const activeModule = runSnapshot?.modules.find(
-    (m) => m.id === activeModuleId,
-  );
-  const moduleOrder = activeModule?.order_index ?? 1;
-  const moduleTitle = activeModule?.title ?? activeModuleId ?? `Module ${moduleOrder}`;
-
-  // Attempts
-  const attemptsList: AttemptItem[] = useMemo(() => {
-    if (initialAttempts) return initialAttempts;
-    if (!activeModuleId || !runSnapshot) return [];
-    const list = runSnapshot.attempts[activeModuleId];
-    return list ?? [];
-  }, [initialAttempts, activeModuleId, runSnapshot]);
 
   // Parsed sections from halt report
   const loopAnalysis = useMemo(
@@ -580,31 +510,22 @@ export function TriageConsole({
     return null;
   }
 
-  // Dispatch runner helper
-  const runCommand = async (
+  const runCommand = (
     command: string,
     body?: Record<string, unknown>,
   ): Promise<void> => {
-    if (!projectId) return;
+    if (!projectId) return Promise.resolve();
+    void body;
     setInFlight(true);
-    setActionMessage(null);
     try {
-      const res = await controlApi.send(projectId, command, body);
-      setActionMessage({
-        ok: res.ok,
-        text: res.message || `Command '${command}' succeeded.`,
-      });
-    } catch (err) {
       setActionMessage({
         ok: false,
-        text:
-          err instanceof Error
-            ? err.message
-            : `Failed to execute command '${command}'.`,
+        text: `Legacy orchestrator command '${command}' is retired in Gladron v2.`,
       });
     } finally {
       setInFlight(false);
     }
+    return Promise.resolve();
   };
 
   // Card 1: Whisper Submit

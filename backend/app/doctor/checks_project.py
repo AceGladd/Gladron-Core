@@ -975,19 +975,13 @@ def check_gates_config(ctx: DoctorContext, deps: ProjectDeps) -> CheckResult:
             )
 
     if mutation_mode == "block":
-        has_mutation = False
-        with contextlib.suppress(Exception):
-            import app.pipeline.mutation  # noqa: F401
-
-            has_mutation = True
-        if not has_mutation:
-            return CheckResult(
-                id="gates.config",
-                title="Gates configuration",
-                group="gates",
-                status=warn_status,
-                cause="mutation_mode is block but no mutation tool available",
-            )
+        return CheckResult(
+            id="gates.config",
+            title="Gates configuration",
+            group="gates",
+            status=warn_status,
+            cause="mutation_mode is block but AST mutation gate is not bundled in Gladron v2",
+        )
 
     return CheckResult(
         id="gates.config",

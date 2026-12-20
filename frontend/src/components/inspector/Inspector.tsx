@@ -14,14 +14,8 @@ import htmlWorker from "monaco-editor/language/html/html.worker?worker";
 import jsonWorker from "monaco-editor/language/json/json.worker?worker";
 import tsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 
-import {
-  planning as planningApi,
-  projects as projectsApi,
-  verification as verificationApi,
-} from "../../api/endpoints";
 import type {
   FileDiff,
-  GateResultView,
   ModuleDiffResponse,
   PreviewPromptResponse,
 } from "../../api/types";
@@ -547,90 +541,43 @@ export function Inspector({
   const [reportLoading, setReportLoading] = useState<boolean>(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
-  // 1. Load Prompt
-  const fetchPrompt = useCallback(async (): Promise<void> => {
-    setPromptLoading(true);
-    setPromptError(null);
-    try {
-      const res = await planningApi.previewPrompt(
-        projectId,
-        moduleId,
-        undefined,
-        promptLevel
-      );
-      setPromptData(res);
-    } catch (err: unknown) {
-      setPromptError(
-        err instanceof Error ? err.message : "Failed to load attempt prompt"
-      );
-    } finally {
-      setPromptLoading(false);
-    }
+  // 1. Load Prompt (legacy preview endpoint retired in Gladron v2)
+  const fetchPrompt = useCallback((): Promise<void> => {
+    void projectId;
+    void moduleId;
+    void promptLevel;
+    setPromptLoading(false);
+    setPromptError("Prompt preview is unavailable in Gladron v2 standalone mode.");
+    setPromptData(null);
+    return Promise.resolve();
   }, [projectId, moduleId, promptLevel]);
 
-  // 2. Load Diff
-  const fetchDiff = useCallback(async (): Promise<void> => {
-    setDiffLoading(true);
-    setDiffError(null);
-    try {
-      const res = await projectsApi.diff(projectId, moduleId);
-      setDiffData(res);
-    } catch (err: unknown) {
-      setDiffError(
-        err instanceof Error ? err.message : "Failed to load module diff"
-      );
-    } finally {
-      setDiffLoading(false);
-    }
+  // 2. Load Diff (legacy module diff endpoint retired in Gladron v2)
+  const fetchDiff = useCallback((): Promise<void> => {
+    void projectId;
+    void moduleId;
+    setDiffLoading(false);
+    setDiffError("Module diff review is routed through the audit diff applier in Gladron v2.");
+    setDiffData(null);
+    return Promise.resolve();
   }, [projectId, moduleId]);
 
-  // 3. Load Findings
-  const fetchFindings = useCallback(async (): Promise<void> => {
-    if (!attemptId) return;
-    setFindingsLoading(true);
+  // 3. Load Findings (legacy verification endpoint retired in Gladron v2)
+  const fetchFindings = useCallback((): Promise<void> => {
+    if (!attemptId) return Promise.resolve();
+    setFindingsLoading(false);
     setFindingsError(null);
-    try {
-      const gates: GateResultView[] = await verificationApi.gates(attemptId);
-      const rows: FindingRow[] = [];
-      for (const g of gates) {
-        if (Array.isArray(g.findings_json)) {
-          for (const item of g.findings_json) {
-            rows.push({
-              gate: g.gate,
-              severity: typeof item["severity"] === "string" ? item["severity"] : "HIGH",
-              rule_id: typeof item["rule_id"] === "string" ? item["rule_id"] : "UNKNOWN_RULE",
-              message: typeof item["message"] === "string" ? item["message"] : "",
-              file: typeof item["file"] === "string" ? item["file"] : null,
-              line: typeof item["line"] === "number" ? item["line"] : null,
-            });
-          }
-        }
-      }
-      setFindingsData(rows);
-    } catch (err: unknown) {
-      setFindingsError(
-        err instanceof Error ? err.message : "Failed to load verification findings"
-      );
-    } finally {
-      setFindingsLoading(false);
-    }
+    setFindingsData([]);
+    return Promise.resolve();
   }, [attemptId]);
 
-  // 4. Load Report
-  const fetchReport = useCallback(async (): Promise<void> => {
-    if (!attemptId) return;
-    setReportLoading(true);
+  // 4. Load Report (legacy verification endpoint retired in Gladron v2)
+  const fetchReport = useCallback((): Promise<void> => {
+    if (!attemptId) return Promise.resolve();
+    setReportLoading(false);
     setReportError(null);
-    try {
-      const res = await verificationApi.report(attemptId);
-      setReportText(res.report);
-    } catch (err: unknown) {
-      setReportError(
-        err instanceof Error ? err.message : "Failed to load verification report"
-      );
-    } finally {
-      setReportLoading(false);
-    }
+    setReportText("");
+    return Promise.resolve();
   }, [attemptId]);
 
   // Fetch when tab becomes active via deferred microtask to avoid cascading synchronous render

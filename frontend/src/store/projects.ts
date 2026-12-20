@@ -20,7 +20,6 @@ import type {
   PrepareProjectStatusResponse,
   ProjectItemResponse,
 } from "../api/types";
-import { useRunStore } from "./run";
 
 export type ProjectSummary = ProjectItemResponse;
 
@@ -84,12 +83,10 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     }
   },
 
-  select: async (id: string | null): Promise<void> => {
+  select: (id: string | null): Promise<void> => {
     clearAnalysisPoll();
     set({ activeProjectId: id });
-    if (id !== null) {
-      await useRunStore.getState().loadState(id);
-    }
+    return Promise.resolve();
   },
 
   create: async (body: CreateProjectRequest): Promise<ProjectSummary> => {
@@ -102,7 +99,6 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
         activeProjectId: created.id,
         loading: false,
       }));
-      await useRunStore.getState().loadState(created.id);
       return created;
     } catch (err: unknown) {
       set({

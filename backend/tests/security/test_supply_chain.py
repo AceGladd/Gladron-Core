@@ -20,7 +20,6 @@ from app.core.safe_exec import ExecResult
 from app.core.types import ProbeResult
 from app.doctor.checks_project import ProjectDeps, check_codemap_engine
 from app.doctor.engine import CheckStatus, DoctorContext
-from app.pipeline.gates.g0 import _is_exact_pin, _pin_from_spec
 from app.techintel.dependency_profile import ProfileInput, build_profile, load_popular_names
 from app.techintel.quarantine import Quarantine
 from app.techintel.resolver import Candidate, ResolveContext, select_version
@@ -115,13 +114,6 @@ def test_resolver_and_g0_reject_hallucinated_cooldown_and_typosquatting(tmp_path
 
     # Official package normalizes to graphifyy
     assert_official_package("graphifyy")
-
-    # 4. G0 lock pin mismatch logic
-    manifest_pin = "==1.2.3"
-    lock_pin = "==1.2.0"
-    assert _is_exact_pin(manifest_pin, "pypi")
-    assert _is_exact_pin(lock_pin, "pypi")
-    assert _pin_from_spec(manifest_pin) != _pin_from_spec(lock_pin)
 
 
 def test_quarantine_install_scripts_and_native_builds(tmp_path: Path) -> None:

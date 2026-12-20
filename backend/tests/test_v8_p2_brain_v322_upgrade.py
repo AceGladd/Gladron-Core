@@ -13,7 +13,6 @@ from app.core.config import Settings
 from app.core.enums import RunState
 from app.core.errors import ValidationFailure
 from app.core.redactor import Redactor
-from app.core.task_loop import compile_surgical_task_prompt
 from app.db import models_core
 from app.db.base import Base
 from app.db.session import make_engine, make_session_factory, session_scope
@@ -34,7 +33,6 @@ from app.memory.checkpoint import (
     run_session_checkpoint,
 )
 from app.memory.context_builder import (
-    BatchCompactionPolicy,
     ContextBuilder,
     lint_zone_a_prefix,
 )
@@ -323,24 +321,7 @@ def test_v322_lesson_store_citation_reject_recap_and_live_api_wiring(tmp_path: P
     assert recap.candidate_lessons == 1
     assert recap.usage.cited == 1
 
-    # Verify TaskLoop compile_surgical_task_prompt injects scoped rules & confirmed lessons!
     store.approve_lesson(cand.id)
-    rules_dir = repo / ".agents" / "rules"
-    rules_dir.mkdir(parents=True, exist_ok=True)
-    (rules_dir / "py-rule.md").write_text(
-        '---\nglobs: ["*.py"]\n---\n- Scoped Python rule active.\n',
-        encoding="utf-8",
-    )
-    msgs, _sha, _comp, _next, _targets, _tok = compile_surgical_task_prompt(
-        repo_root=repo,
-        brain=brain,
-        user_prompt="Update app.py greet function",
-        history=(),
-        compaction_state=None,
-        compaction_policy=BatchCompactionPolicy(),
-    )
-    tail_text = msgs[-1].content
-    assert "Always keep greet deterministic" in tail_text
 
     # Live Memory API wiring: SAME SQLite DB (no lessons.sqlite3 subdir!) + all V3.22 endpoints
     engine = make_engine(tmp_path / "test.db")

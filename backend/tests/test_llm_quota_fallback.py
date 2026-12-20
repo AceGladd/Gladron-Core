@@ -137,7 +137,7 @@ async def test_429_on_primary_serves_fallback_and_cooldown_skips_primary(
     db_session_factory: sessionmaker[Any],
     registry: ModelRegistry,
 ) -> None:
-    """429 on primary -> fallback serves, ledger shows fallback; second call in cooldown skips primary."""
+    """429 on primary raises LLMRateLimited explicitly and records cooldown without silent fallback."""
     prim = MockProvider("prim")
     fall = MockProvider("fall")
 
@@ -173,40 +173,26 @@ async def test_429_on_primary_serves_fallback_and_cooldown_skips_primary(
         rng=lambda: 0.5,
     )
 
-    # First call: tries primary (1 initial + 2 retries = 3 calls), then falls back to 'fall'
-    resp1 = await router.complete(
-        "proj1", "chat", [LLMMessage(role="user", content="hello")]
-    )
-    assert resp1.used_fallback is True
-    assert resp1.provider == "fall"
-    assert resp1.model == "fallback-model"
+    # First call: tries primary (1 initial + 2 retries = 3 calls), raises LLMRateLimited explicitly
+    with pytest.raises(LLMRateLimited):
+        await router.complete(
+            "proj1", "chat", [LLMMessage(role="user", content="hello")]
+        )
     assert len(prim.calls) == 3
-    assert len(fall.calls) == 1
+    assert len(fall.calls) == 0
+    assert router._is_in_cooldown("prim", "primary-model", current_time + timedelta(seconds=30)) is True
 
-    # Check CostLedger records the fallback provider and model
+    # CostLedger must NOT record any silent fallback invocation
     with db_session_factory() as session:
         rows = list(
             session.scalars(
                 select(CostLedger).where(CostLedger.project_id == "proj1")
             )
         )
-        assert len(rows) == 1
-        assert rows[0].provider == "fall"
-        assert rows[0].model == "fallback-model"
-        # (100 / 1M * 1.0) + (50 / 1M * 5.0) = 0.0001 + 0.00025 = 0.00035
-        assert pytest.approx(rows[0].estimated_cost_usd, 1e-6) == 0.00035
+        assert len(rows) == 0
 
-    # Second call 30s later (inside 120s cooldown): skips primary completely!
-    current_time = current_time + timedelta(seconds=30)
-    resp2 = await router.complete(
-        "proj1", "chat", [LLMMessage(role="user", content="second call")]
-    )
-    assert resp2.used_fallback is True
-    assert resp2.provider == "fall"
-    assert len(prim.calls) == 3  # Unchanged! Primary was skipped.
-    assert len(fall.calls) == 2
-
-    # Third call after cooldown expires (130s later): hits primary again
+    # After cooldown expires (130s later), cooldown clears and primary succeeds directly
+    assert router._is_in_cooldown("prim", "primary-model", current_time + timedelta(seconds=130)) is False
     prim.responses.clear()
     prim._idx = 0
     current_time = current_time + timedelta(seconds=130)
@@ -216,6 +202,7 @@ async def test_429_on_primary_serves_fallback_and_cooldown_skips_primary(
     assert resp3.used_fallback is False
     assert resp3.provider == "prim"
     assert len(prim.calls) == 4
+    assert len(fall.calls) == 0
 
 
 @pytest.mark.asyncio
@@ -373,7 +360,7 @@ async def test_red_team_fallback_with_worker_family_raises_policy_violation(
     db_session_factory: sessionmaker[Any],
     registry: ModelRegistry,
 ) -> None:
-    """When red_team primary hits quota and fallback uses worker_family, raise PolicyViolation."""
+    """When red_team matches worker_family raise PolicyViolation; 429 never silently falls back."""
     prim = MockProvider("prim")
     fall = MockProvider("fall")
     prim.queue(LLMRateLimited("429 rate limit", retry_after_s=5.0))
@@ -381,7 +368,7 @@ async def test_red_team_fallback_with_worker_family_raises_policy_violation(
     async def no_sleep(_d: float) -> None:
         return None
 
-    router = LLMRouter(
+    router_same_primary = LLMRouter(
         providers={"prim": prim, "fall": fall},
         registry=registry,
         session_factory=db_session_factory,
@@ -396,7 +383,7 @@ async def test_red_team_fallback_with_worker_family_raises_policy_violation(
         settings_for=lambda _: RouterSettings(
             daily_budget_usd=None,
             local_only=False,
-            worker_family="fall",  # matches fallback_provider!
+            worker_family="prim",
             max_retries=0,
         ),
         sleep=no_sleep,
@@ -405,8 +392,35 @@ async def test_red_team_fallback_with_worker_family_raises_policy_violation(
     with pytest.raises(
         PolicyViolation, match="red_team must use a different model family"
     ):
-        await router.complete(
+        await router_same_primary.complete(
             "proj1", "red_team", [LLMMessage(role="user", content="probe")]
         )
+    assert len(prim.calls) == 0
+    assert len(fall.calls) == 0
 
+    router_rate_limited = LLMRouter(
+        providers={"prim": prim, "fall": fall},
+        registry=registry,
+        session_factory=db_session_factory,
+        routes_for=lambda _: {
+            "red_team": Route(
+                provider="prim",
+                model="primary-model",
+                fallback_provider="fall",
+                fallback_model="fallback-model",
+            )
+        },
+        settings_for=lambda _: RouterSettings(
+            daily_budget_usd=None,
+            local_only=False,
+            worker_family="fall",
+            max_retries=0,
+        ),
+        sleep=no_sleep,
+    )
+
+    with pytest.raises(LLMRateLimited):
+        await router_rate_limited.complete(
+            "proj1", "red_team", [LLMMessage(role="user", content="probe")]
+        )
     assert len(fall.calls) == 0

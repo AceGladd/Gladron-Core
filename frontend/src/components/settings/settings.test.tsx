@@ -3,18 +3,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import {
   codemap as codemapApi,
-  control as controlApi,
   doctor as doctorApi,
   llm as llmApi,
   projects as projectsApi,
   vault as vaultApi,
-  workers as workersApi,
 } from "../../api/endpoints";
-import { useChatsStore } from "../../store/chats";
 import { useProjectsStore } from "../../store/projects";
-import { useRunStore } from "../../store/run";
 import { useSettingsStore } from "../../store/settings";
-import type { CatalogResponse, CliToolEntry, RouteEntry } from "../../api/types";
+import type { CatalogResponse, RouteEntry } from "../../api/types";
 import {
   MiniWidget,
   Onboarding,
@@ -82,32 +78,12 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       activeProjectId: "p1",
     });
 
-    useRunStore.setState({
-      byProject: {
-        p1: {
-          runState: "RUNNING",
-          runVersion: 1,
-          currentModuleId: "m1",
-          autoPilot: false,
-          pause: null,
-          modules: [
-            { id: "m1", order_index: 0, title: "Auth Framework", status: "RUNNING", code_attempts: 2, kind: "CODE" },
-          ],
-          attempts: {},
-          lastEventSeq: 1,
-          pendingDecisions: [],
-        },
-      },
-    });
-
     // Mock endpoints
     vi.spyOn(vaultApi, "put").mockResolvedValue({ ok: true });
     vi.spyOn(vaultApi, "delete").mockResolvedValue({ ok: true });
     vi.spyOn(vaultApi, "list").mockResolvedValue(["openai"]);
     vi.spyOn(llmApi, "test").mockResolvedValue({ ok: true, response: "pong" });
     vi.spyOn(llmApi, "putPrivacy").mockResolvedValue({ local_only: true, acknowledged_providers: ["gemini"] });
-    vi.spyOn(workersApi, "putPriority").mockResolvedValue({ ok: true });
-    vi.spyOn(workersApi, "installHooks").mockResolvedValue({ ok: true });
     vi.spyOn(doctorApi, "diagnose").mockResolvedValue({
       ok: true,
       checks: [
@@ -115,7 +91,6 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
         { check: "ripgrep_tool", status: "WARN", cause: "Version is outdated", fix_command: "winget install BurntSushi.ripgrep.MSVC" },
       ],
     });
-    vi.spyOn(controlApi, "send").mockResolvedValue({ ok: true, state: "STOPPED", message: "ok" });
     vi.spyOn(codemapApi, "refresh").mockResolvedValue({ ok: true });
     vi.spyOn(projectsApi, "create").mockResolvedValue({
       id: "p2",
@@ -139,11 +114,11 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
     it("key input is a password field with autocomplete='off' and spellcheck=false", () => {
       render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
 
-      const groqRow = screen.getByTestId("provider-row-groq");
-      const setKeyBtn = within(groqRow).getByRole("button", { name: /set key|replace key/i });
+      const deepseekRow = screen.getByTestId("provider-row-deepseek");
+      const setKeyBtn = within(deepseekRow).getByRole("button", { name: /set key|replace key/i });
       fireEvent.click(setKeyBtn);
 
-      const passwordInput = screen.getByLabelText("API key for groq");
+      const passwordInput = screen.getByLabelText("API key for deepseek");
       expect(passwordInput).toBeInTheDocument();
       expect(passwordInput).toHaveAttribute("type", "password");
       expect(passwordInput).toHaveAttribute("autocomplete", "off");
@@ -155,11 +130,11 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
 
       render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
 
-      const groqRow = screen.getByTestId("provider-row-groq");
-      const setKeyBtn = within(groqRow).getByRole("button", { name: /set key|replace key/i });
+      const deepseekRow = screen.getByTestId("provider-row-deepseek");
+      const setKeyBtn = within(deepseekRow).getByRole("button", { name: /set key|replace key/i });
       fireEvent.click(setKeyBtn);
 
-      const passwordInput = screen.getByLabelText("API key for groq");
+      const passwordInput = screen.getByLabelText("API key for deepseek");
       fireEvent.change(passwordInput, { target: { value: SECRET_KEY } });
 
       const saveBtn = screen.getByRole("button", { name: "Save" });
@@ -167,7 +142,7 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
 
       // Input is unmounted immediately
       await waitFor(() => {
-        expect(screen.queryByLabelText("API key for groq")).toBeNull();
+        expect(screen.queryByLabelText("API key for deepseek")).toBeNull();
       });
 
       // Strict security assertion: secret string does not exist anywhere in DOM
@@ -398,26 +373,6 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       expect(geminiProbe).toHaveTextContent("Missing API token");
     });
 
-    it("normalizes non-array workersPriority values without crashing the Workers tab", async () => {
-      useSettingsStore.setState({
-        workersPriority: { priority: ["codex", "opencode"] } as unknown as string[],
-      });
-      vi.spyOn(workersApi, "priority").mockResolvedValueOnce(
-        { priority: ["claude_code", "codex"] } as unknown as string[],
-      );
-
-      render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
-
-      expect(screen.getByTestId("tab-workers")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Move codex down" })).toBeInTheDocument();
-
-      await useSettingsStore.getState().loadWorkersPriority();
-      expect(useSettingsStore.getState().workersPriority).toEqual([
-        "claude_code",
-        "codex",
-      ]);
-    });
-
     it("renders Installed / Not installed from backend hooks array and skips hooksStatus when no project is active", () => {
       useSettingsStore.setState({
         hooksStatus: {
@@ -632,131 +587,7 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       });
     });
 
-    it("runs 0-token safe fix then dispatches Deep Analyze & AI Bug Fix to agent chat and supports per-row AI Fix", async () => {
-      const onCloseSpy = vi.fn();
-      useProjectsStore.setState({
-        projects: [
-          {
-            id: "self-proj",
-            name: "Gladron Core (Self-Update)",
-            repo_path: "C:/repo/gladron_core",
-            base_branch: "main",
-            created_at: "2026-11-01T00:00:00Z",
-          },
-        ],
-        activeProjectId: "self-proj",
-      });
-      useChatsStore.setState({
-        byProject: {
-          "self-proj": {
-            sessions: [
-              {
-                id: "chat-self-1",
-                title: "Self-Heal",
-                provider: "antigravity_cli",
-                model: "gemini-4-neon-medium",
-                created_at: "2026-11-01T00:00:00Z",
-                updated_at: "2026-11-01T00:00:00Z",
-              },
-            ],
-            activeId: "chat-self-1",
-            messages: { "chat-self-1": [] },
-            hasMore: { "chat-self-1": false },
-            sending: false,
-            sendStartedAtByChatId: {},
-            error: null,
-          },
-        },
-      });
-      const sendSpy = vi
-        .spyOn(useChatsStore.getState(), "send")
-        .mockResolvedValue(undefined);
-      const fixSpy = vi.spyOn(doctorApi, "fixSafe").mockResolvedValue({
-        ok: true,
-        overall: "FAIL",
-        counts: { ok: 1, warn: 0, fail: 1 },
-        checks: [
-          { id: "brain.health", check: "Brain health", group: "brain", status: "OK", cause: "" },
-          {
-            id: "workers.adapters",
-            check: "Worker adapter availability",
-            group: "workers",
-            status: "FAIL",
-            cause: "no adapter ok",
-            fix_command: "agy login",
-          },
-        ],
-        outcomes: [
-          { check_id: "brain.health", applied: true, message: "scaffolded 5 brain file(s)" },
-        ],
-      });
-
-      useSettingsStore.setState({
-        doctorFixOutcomes: [],
-        doctorResults: {
-          ok: true,
-          overall: "FAIL",
-          counts: { ok: 0, warn: 0, fail: 2 },
-          checks: [
-            {
-              id: "brain.health",
-              check: "Brain health",
-              group: "brain",
-              status: "FAIL",
-              cause: "missing core brain files",
-              fix_command: "POST /api/doctor/fix",
-            },
-            {
-              id: "workers.adapters",
-              check: "Worker adapter availability",
-              group: "workers",
-              status: "FAIL",
-              cause: "no adapter ok",
-              fix_command: "agy login",
-            },
-          ],
-        },
-      });
-
-      render(
-        <SettingsModal
-          open={true}
-          onClose={onCloseSpy}
-          defaultTab="doctor"
-          hasDoctorEndpoint={true}
-        />,
-      );
-
-      // 1. Header "Deep Analyze & AI Bug Fix" runs safe fixes first, then dispatches remaining FAIL to chat
-      fireEvent.click(screen.getByTestId("doctor-deep-analyze-fix-btn"));
-
-      await waitFor(() => {
-        expect(fixSpy).toHaveBeenCalledTimes(1);
-        expect(onCloseSpy).toHaveBeenCalledTimes(1);
-        expect(sendSpy).toHaveBeenCalledTimes(1);
-      });
-      const [sentPid, sentChatId, sentPrompt, sentMode] = sendSpy.mock.calls[0]!;
-      expect(sentPid).toBe("self-proj");
-      expect(sentChatId).toBe("chat-self-1");
-      expect(sentMode).toBe("agent");
-      expect(sentPrompt).toContain("workers.adapters");
-      expect(sentPrompt).toContain("no adapter ok");
-      expect(sentPrompt).toContain("agy login");
-
-      // 2. Per-row "AI Fix" button dispatches that specific check directly
-      const rowAiFixBtn = screen.getByTestId("doctor-row-ai-fix-workers.adapters");
-      fireEvent.click(rowAiFixBtn);
-
-      await waitFor(() => {
-        expect(sendSpy).toHaveBeenCalledTimes(2);
-        expect(onCloseSpy).toHaveBeenCalledTimes(2);
-      });
-    });
   });
-
-  // ==========================================================================
-  // Onboarding Live Derivations and Skip Rules
-  // ==========================================================================
 
   describe("Onboarding Wizard", () => {
     it("step 1 Diagnostics has no Skip for now button", () => {
@@ -817,62 +648,6 @@ describe("SettingsModal, Onboarding, and MiniWidget", () => {
       expect(screen.getByTestId("mini-attempts")).toHaveTextContent("Attempt 3/5");
     });
 
-    it("stop button opens confirmation dialog and confirms stop command", async () => {
-      const sendSpy = vi.spyOn(controlApi, "send");
-
-      render(
-        <MiniWidget
-          projectId="p1"
-          forceRender={true}
-          initialRunState="RUNNING"
-        />
-      );
-
-      const stopBtn = screen.getByRole("button", { name: "Stop" });
-      fireEvent.click(stopBtn);
-
-      // Modal appears
-      expect(screen.getByText("Stop Run?")).toBeInTheDocument();
-
-      const confirmBtn = screen.getByRole("button", { name: "Confirm Stop" });
-      fireEvent.click(confirmBtn);
-
-      await waitFor(() => {
-        expect(sendSpy).toHaveBeenCalledWith("p1", "stop");
-      });
-    });
-
-    it("approve button enablement is strictly restricted to AWAITING_APPROVAL/AWAITING_DECISION", async () => {
-      const sendSpy = vi.spyOn(controlApi, "send");
-
-      const { rerender } = render(
-        <MiniWidget
-          projectId="p1"
-          forceRender={true}
-          initialRunState="RUNNING"
-        />
-      );
-
-      const approveBtn = screen.getByRole("button", { name: "Approve" });
-      // In RUNNING state, Approve is disabled
-      expect(approveBtn).toBeDisabled();
-
-      // Rerender in AWAITING_APPROVAL state
-      rerender(
-        <MiniWidget
-          projectId="p1"
-          forceRender={true}
-          initialRunState="AWAITING_APPROVAL"
-        />
-      );
-
-      expect(approveBtn).not.toBeDisabled();
-      fireEvent.click(approveBtn);
-
-      await waitFor(() => {
-        expect(sendSpy).toHaveBeenCalledWith("p1", "approve");
-      });
-    });
   });
 });
 
@@ -960,11 +735,11 @@ describe("ModelsPanel and project-scoped settings", () => {
     const openai = catalog.brands.find((brand) => brand.id === "openai");
     if (openai) openai.key_set = true;
     catalog.brands.push({
-      id: "antigravity_cli", label: "Antigravity", keyless: true, local: false,
+      id: "codex_cli", label: "Codex CLI", keyless: true, local: false,
       key_set: true, models: 2, status: "ok", fetched_at: null,
     });
     catalog.models.push(...["gemini-4-neon-high", "gemini-4-neon-low"].map((id) => ({
-      id, provider: "antigravity_cli", context_window: null, input_price_per_mtok: null,
+      id, provider: "codex_cli", context_window: null, input_price_per_mtok: null,
       output_price_per_mtok: null, tags: [],
     })));
     const defaultRoute: RouteEntry = {
@@ -1002,7 +777,7 @@ describe("ModelsPanel and project-scoped settings", () => {
   it("lists all 10 brands on the left", () => {
     render(<ModelsPanel projectId="p1" />);
 
-    expect(screen.getAllByTestId(/^brand-row-/)).toHaveLength(10);
+    expect(screen.getAllByTestId(/^brand-row-/)).toHaveLength(11);
     expect(screen.getByTestId("brand-row-ollama")).toHaveTextContent("Local");
     expect(screen.getByTestId("brand-row-anthropic")).toHaveTextContent("Key set");
     expect(screen.getByTestId("brand-row-groq")).toHaveTextContent("No key");
@@ -1097,16 +872,21 @@ describe("ModelsPanel and project-scoped settings", () => {
     fireEvent.click(screen.getByTestId("auto-select-optimal-4-tiers-btn"));
 
     await waitFor(() => {
-      expect(putGlobalSpy).toHaveBeenCalledWith(expect.objectContaining({
-        tier2_coder: expect.objectContaining({ provider: "antigravity_cli" }),
-      }));
+      expect(putGlobalSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tier2_coder: {
+            provider: "codex_cli",
+            model: expect.any(String) as unknown as string,
+          },
+        }),
+      );
     });
   });
 
   it("API keys section lists the 10 catalog brands", () => {
     render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
 
-    expect(screen.getAllByTestId(/^provider-row-/)).toHaveLength(10);
+    expect(screen.getAllByTestId(/^provider-row-/)).toHaveLength(11);
     expect(screen.getByTestId("provider-row-anthropic")).toBeInTheDocument();
     expect(screen.getByTestId("provider-row-ollama")).toBeInTheDocument();
   });
@@ -1118,205 +898,6 @@ describe("ModelsPanel and project-scoped settings", () => {
     expect(screen.getByTestId("models-panel")).toBeInTheDocument();
   });
 });
-
-function makeCliToolCatalog(): CliToolEntry[] {
-  const buildSteps = (toolId: string, cliCmd: string, envVar: string) => [
-    {
-      step_number: 1,
-      title: "Prerequisites",
-      description: `Ensure PowerShell 7 and Node/Python runtime are ready for ${toolId}.`,
-      command: "node --version",
-      verification_hint: "Returns v20+ runtime version",
-    },
-    {
-      step_number: 2,
-      title: "Install CLI",
-      description: `Install ${toolId} binary globally.`,
-      command: `npm install -g ${cliCmd}`,
-      verification_hint: `where.exe ${cliCmd} resolves path`,
-    },
-    {
-      step_number: 3,
-      title: "Configure API Key / Auth",
-      description: `Export ${envVar} or save the credential in Vault.`,
-      command: `$env:${envVar} = "<key>"`,
-      verification_hint: "Key authenticated without errors",
-    },
-    {
-      step_number: 4,
-      title: "Bind Project Hooks",
-      description: "Install Gladron pre-commit verification hooks.",
-      command: "gladron hooks install",
-      verification_hint: "Hooks report Installed status",
-    },
-    {
-      step_number: 5,
-      title: "Verify Integration",
-      description: `Run non-interactive probe on ${cliCmd}.`,
-      command: `${cliCmd} --version`,
-      verification_hint: "Exits 0 with version banner",
-    },
-  ];
-
-  return [
-    {
-      tool_id: "opencode",
-      display_name: "OpenCode CLI",
-      brand: "opencode",
-      binary_names: ["opencode"],
-      installed: false,
-      resolved_path: null,
-      version: null,
-      default_model: "claude-sonnet-4-5",
-      available_models: [
-        {
-          id: "claude-sonnet-4-5",
-          display_name: "Claude Sonnet 4.5",
-          provider: "anthropic",
-          brand: "claude",
-          context_window: 200000,
-          input_price_per_mtok: 3.0,
-          output_price_per_mtok: 15.0,
-          recommended: true,
-        },
-      ],
-      setup_steps: buildSteps("opencode", "opencode", "ANTHROPIC_API_KEY"),
-      docs_url: "",
-      env_var_name: "ANTHROPIC_API_KEY",
-    },
-    {
-      tool_id: "claude_code",
-      display_name: "Claude Code",
-      brand: "claude_code",
-      binary_names: ["claude"],
-      installed: true,
-      resolved_path: "C:/tools/claude.cmd",
-      version: "1.0.2",
-      default_model: "claude-sonnet-4-5",
-      available_models: [
-        {
-          id: "claude-sonnet-4-5",
-          display_name: "Claude Sonnet 4.5",
-          provider: "anthropic",
-          brand: "claude",
-          context_window: 200000,
-          input_price_per_mtok: 3.0,
-          output_price_per_mtok: 15.0,
-          recommended: true,
-        },
-      ],
-      setup_steps: buildSteps("claude_code", "claude", "ANTHROPIC_API_KEY"),
-      docs_url: "",
-      env_var_name: "ANTHROPIC_API_KEY",
-    },
-    {
-      tool_id: "antigravity",
-      display_name: "Antigravity CLI",
-      brand: "antigravity",
-      binary_names: ["agy"],
-      installed: true,
-      resolved_path: "C:/tools/agy.exe",
-      version: "2.0.0",
-      default_model: "gemini-2.5-pro",
-      available_models: [
-        {
-          id: "gemini-2.5-pro",
-          display_name: "Gemini 2.5 Pro",
-          provider: "gemini",
-          brand: "gemini",
-          context_window: 1000000,
-          input_price_per_mtok: 1.25,
-          output_price_per_mtok: 10.0,
-        },
-      ],
-      setup_steps: buildSteps("antigravity", "agy", "GEMINI_API_KEY"),
-      docs_url: "",
-      env_var_name: "GEMINI_API_KEY",
-    },
-    {
-      tool_id: "codex",
-      display_name: "OpenAI Codex",
-      brand: "codex",
-      binary_names: ["codex"],
-      installed: true,
-      resolved_path: "C:/tools/codex.cmd",
-      version: "0.9.0",
-      default_model: "gpt-5",
-      available_models: [
-        {
-          id: "gpt-5",
-          display_name: "GPT-5",
-          provider: "openai",
-          brand: "openai",
-          context_window: 128000,
-          input_price_per_mtok: 2.5,
-          output_price_per_mtok: 10.0,
-          recommended: true,
-        },
-        {
-          id: "o4-mini",
-          display_name: "o4-mini",
-          provider: "openai",
-          brand: "openai",
-          context_window: 200000,
-          input_price_per_mtok: 1.1,
-          output_price_per_mtok: 4.4,
-        },
-      ],
-      setup_steps: buildSteps("codex", "codex", "OPENAI_API_KEY"),
-      docs_url: "",
-      env_var_name: "OPENAI_API_KEY",
-    },
-    {
-      tool_id: "gemini_cli",
-      display_name: "Gemini CLI",
-      brand: "gemini_cli",
-      binary_names: ["gemini"],
-      installed: false,
-      resolved_path: null,
-      version: null,
-      default_model: "gemini-2.5-flash",
-      available_models: [
-        {
-          id: "gemini-2.5-flash",
-          display_name: "Gemini 2.5 Flash",
-          provider: "gemini",
-          brand: "gemini",
-          context_window: 1000000,
-          input_price_per_mtok: 0.15,
-          output_price_per_mtok: 0.6,
-        },
-      ],
-      setup_steps: buildSteps("gemini_cli", "gemini", "GEMINI_API_KEY"),
-      docs_url: "",
-      env_var_name: "GEMINI_API_KEY",
-    },
-    {
-      tool_id: "aider",
-      display_name: "Aider",
-      brand: "aider",
-      binary_names: ["aider"],
-      installed: false,
-      resolved_path: null,
-      version: null,
-      default_model: "deepseek-r1",
-      available_models: [
-        {
-          id: "deepseek-r1",
-          display_name: "DeepSeek R1",
-          provider: "deepseek",
-          brand: "deepseek",
-          context_window: 128000,
-          input_price_per_mtok: 0.55,
-          output_price_per_mtok: 2.19,
-        },
-      ],
-      setup_steps: buildSteps("aider", "aider", "DEEPSEEK_API_KEY"),
-      docs_url: "",
-      env_var_name: "DEEPSEEK_API_KEY",
-    },
-  ];
-}
 
 describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => {
   beforeEach(() => {
@@ -1347,290 +928,6 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-  });
-
-  it("renders Coding CLI catalog, selects tool & priced model, runs 5-step verify and saves config", async () => {
-    const tools = makeCliToolCatalog();
-    vi.spyOn(workersApi, "catalog").mockResolvedValue({
-      tools,
-      synced_at: "2026-11-14T18:00:00Z",
-    });
-    vi.spyOn(workersApi, "getProjectConfig").mockResolvedValue({
-      project_id: "p1",
-      active_tool_id: "claude_code",
-      active_model_id: "claude-sonnet-4-5",
-      auto_sync_models: true,
-    });
-    const codexTool = tools.find((t) => t.tool_id === "codex")!;
-    const verifySpy = vi.spyOn(workersApi, "verifyTool").mockResolvedValue({
-      tool: codexTool,
-      ready: true,
-      diagnostic: "codex 0.9.0 ready at C:/tools/codex.cmd",
-    });
-    const updateCfgSpy = vi.spyOn(workersApi, "updateProjectConfig").mockResolvedValue({
-      project_id: "p1",
-      active_tool_id: "codex",
-      active_model_id: "o4-mini",
-      auto_sync_models: true,
-    });
-    const writeSpy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
-
-    expect(screen.getByRole("dialog")).toHaveClass("max-w-[920px]");
-
-    await waitFor(() => {
-      expect(screen.getByTestId("cli-tool-card-codex")).toBeInTheDocument();
-    });
-    for (const tid of [
-      "opencode",
-      "claude_code",
-      "antigravity",
-      "codex",
-      "gemini_cli",
-      "aider",
-    ]) {
-      expect(screen.getByTestId(`cli-tool-card-${tid}`)).toBeInTheDocument();
-    }
-
-    fireEvent.click(screen.getByTestId("cli-tool-card-codex"));
-
-    const modelSelect = screen.getByTestId("cli-tool-model-select");
-    expect(modelSelect).toHaveTextContent("$2.50 / $10.00 per 1M tokens");
-    expect(modelSelect).toHaveTextContent("128k");
-
-    fireEvent.change(modelSelect, { target: { value: "o4-mini" } });
-    expect(screen.getByTestId("cli-selected-model-meta")).toHaveTextContent(
-      "$1.10 / $4.40 per 1M tokens",
-    );
-
-    const stepsContainer = screen.getByTestId("cli-setup-steps");
-    for (let step = 1; step <= 5; step += 1) {
-      expect(
-        within(stepsContainer).getByTestId(`cli-setup-step-${step}`),
-      ).toBeInTheDocument();
-    }
-
-    fireEvent.click(screen.getByTestId("cli-step-copy-1"));
-    await waitFor(() => {
-      expect(writeSpy).toHaveBeenCalledWith("node --version");
-    });
-
-    fireEvent.click(screen.getByTestId("cli-tool-verify-btn"));
-    await waitFor(() => {
-      expect(verifySpy).toHaveBeenCalledWith("codex");
-      expect(screen.getByTestId("cli-tool-verify-result")).toHaveTextContent(
-        "codex 0.9.0 ready at C:/tools/codex.cmd",
-      );
-    });
-
-    fireEvent.click(screen.getByTestId("cli-tool-save-btn"));
-    await waitFor(() => {
-      expect(updateCfgSpy).toHaveBeenCalledWith("p1", {
-        active_tool_id: "codex",
-        active_model_id: "o4-mini",
-        auto_sync_models: true,
-      });
-      expect(screen.getByTestId("cli-tool-save-status")).toHaveTextContent(
-        "CLI configuration saved",
-      );
-    });
-  });
-
-  it("collapses Setup Guide on click and dispatches Connect & Verify with Agent in agent mode", async () => {
-    const tools = makeCliToolCatalog();
-    vi.spyOn(workersApi, "catalog").mockResolvedValue({
-      tools,
-      synced_at: "2026-11-15T01:00:00Z",
-    });
-    vi.spyOn(workersApi, "getProjectConfig").mockResolvedValue({
-      project_id: "p1",
-      active_tool_id: "claude_code",
-      active_model_id: "claude-sonnet-4-5",
-      auto_sync_models: true,
-    });
-    const codexTool = tools.find((t) => t.tool_id === "codex")!;
-    const verifySpy = vi.spyOn(workersApi, "verifyTool").mockResolvedValue({
-      tool: { ...codexTool, installed: true, resolved_path: "C:/tools/codex.cmd" },
-      ready: true,
-      diagnostic: "codex verified ready",
-    });
-    const sendSpy = vi.fn().mockResolvedValue(undefined);
-    useChatsStore.setState({
-      byProject: {
-        p1: {
-          sessions: [
-            {
-              id: "chat-1",
-              title: "Setup Session",
-              provider: null,
-              model: null,
-              created_at: "2026-11-15T00:00:00Z",
-              updated_at: "2026-11-15T00:00:00Z",
-            },
-          ],
-          activeId: "chat-1",
-          messages: { "chat-1": [] },
-          hasMore: { "chat-1": false },
-          sending: false,
-          sendStartedAtByChatId: {},
-          error: null,
-        },
-      },
-      send: sendSpy,
-    });
-
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("cli-setup-guide-toggle")).toBeInTheDocument();
-    });
-
-    expect(screen.getByTestId("cli-setup-steps")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("cli-setup-guide-toggle"));
-    expect(screen.queryByTestId("cli-setup-steps")).toBeNull();
-    fireEvent.click(screen.getByTestId("cli-setup-guide-toggle"));
-    expect(screen.getByTestId("cli-setup-steps")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("cli-connect-agent-codex"));
-    await waitFor(() => {
-      expect(verifySpy).toHaveBeenCalledWith("codex");
-      expect(sendSpy).toHaveBeenCalledWith(
-        "p1",
-        "chat-1",
-        expect.stringContaining("OpenAI Codex"),
-        "agent",
-      );
-      expect(screen.getByTestId("cli-agent-status-codex")).toHaveTextContent("Ready");
-    });
-  });
-
-  it("loads and saves project permissions, safety modes, and 4-stage model routing via PATCH /api/projects/{id}", async () => {
-    const tools = makeCliToolCatalog();
-    const baseCatalog = makeCatalog();
-    useSettingsStore.setState({
-      catalog: {
-        ...baseCatalog,
-        brands: baseCatalog.brands.map((b) =>
-          b.id === "openai" ? { ...b, key_set: true } : b,
-        ),
-      },
-    });
-    vi.spyOn(workersApi, "catalog").mockResolvedValue({
-      tools,
-      synced_at: "2026-11-15T01:00:00Z",
-    });
-    const getSafetySpy = vi.spyOn(projectsApi, "getSafety").mockResolvedValue({
-      mutation_mode: "warn",
-      red_team: "advisory",
-      visual_gate: "auto",
-      strict_mode: true,
-    });
-    const globalTiers = {
-      tier1_architect: { provider: "anthropic", model: "anthropic-large" },
-      tier2_coder: { provider: "openai", model: "openai-large" },
-      tier3_reviewer: { provider: "gemini", model: "gemini-large" },
-      tier4_fast: { provider: "openai", model: "openai-mini" },
-    };
-    vi.spyOn(llmApi, "getProjectTiers").mockResolvedValue({
-      project_id: "p1",
-      use_global_models: true,
-      overrides: {},
-      effective: globalTiers,
-      global_profile: globalTiers,
-      inherited_tiers: ["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"],
-    });
-    const putProjectTiersSpy = vi
-      .spyOn(llmApi, "putProjectTiers")
-      .mockImplementation((pid, body) =>
-        Promise.resolve({
-          project_id: pid,
-          use_global_models: body.use_global_models,
-          overrides: body.tiers ?? {},
-          effective: globalTiers,
-          global_profile: globalTiers,
-          inherited_tiers: body.use_global_models
-            ? ["tier1_architect", "tier2_coder", "tier3_reviewer", "tier4_fast"]
-            : ["tier2_coder", "tier3_reviewer", "tier4_fast"],
-        }),
-      );
-    const patchSpy = vi.spyOn(projectsApi, "update").mockResolvedValue({
-      id: "p1",
-      name: "test-proj",
-      repo_path: "C:/test",
-      base_branch: "master",
-      created_at: "2026-11-08",
-      auto_pilot: true,
-      execution_policy: "turbo",
-    });
-
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="project" />);
-
-    await waitFor(() => {
-      expect(getSafetySpy).toHaveBeenCalledWith("p1");
-      expect(screen.getByTestId("project-4tier-profile-card")).toBeInTheDocument();
-    });
-
-    // Default: Use Global Model Preferences is checked and tier selectors are disabled
-    const useGlobalCheckbox = screen.getByTestId<HTMLInputElement>(
-      "project-use-global-models-checkbox",
-    );
-    expect(useGlobalCheckbox.checked).toBe(true);
-    expect(screen.getByTestId("project-tier-provider-tier1_architect")).toBeDisabled();
-
-    fireEvent.click(screen.getByTestId("project-policy-turbo"));
-    fireEvent.change(screen.getByTestId("perm-workspace-scope"), {
-      target: { value: "repo_and_docs" },
-    });
-    fireEvent.click(screen.getByTestId("perm-external-dirs"));
-    fireEvent.change(screen.getByLabelText("Mutation mode"), {
-      target: { value: "block" },
-    });
-    fireEvent.change(screen.getByLabelText("Red team"), {
-      target: { value: "block_high" },
-    });
-    fireEvent.click(screen.getByLabelText("Strict mode"));
-
-    // Uncheck Use Global Model Preferences -> enables per-tier customization
-    fireEvent.click(useGlobalCheckbox);
-    expect(screen.getByTestId("project-tier-provider-tier1_architect")).not.toBeDisabled();
-    fireEvent.change(screen.getByTestId("project-tier-provider-tier1_architect"), {
-      target: { value: "openai" },
-    });
-
-    fireEvent.click(screen.getByTestId("project-settings-save-btn"));
-
-    await waitFor(() => {
-      expect(patchSpy).toHaveBeenCalledWith("p1", {
-        execution_policy: "turbo",
-        auto_pilot: true,
-        permissions: {
-          workspace_scope: "repo_and_docs",
-          allow_external_dirs: false,
-          terminal_sandbox: "unrestricted",
-          network_access: true,
-          enforce_git_hooks: true,
-        },
-        safety: {
-          mutation_mode: "block",
-          red_team: "block_high",
-          visual_gate: "auto",
-          strict_mode: false,
-        },
-      });
-      expect(putProjectTiersSpy).toHaveBeenCalledWith("p1", {
-        use_global_models: false,
-        tiers: {
-          tier1_architect: {
-            provider: "openai",
-            model: "openai-large",
-          },
-        },
-      });
-      expect(screen.getByTestId("project-settings-save-status")).toHaveTextContent(
-        "Project settings saved",
-      );
-    });
   });
 
   it("registers a custom endpoint via POST /api/llm/endpoints and refreshes catalog", async () => {
@@ -1676,190 +973,6 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
     });
   });
 
-  it("renders antigravity_cli session-quota badges without API key controls", () => {
-    const base = makeCatalog();
-    useSettingsStore.setState({
-      catalog: {
-        brands: [
-          ...base.brands,
-          {
-            id: "antigravity_cli",
-            label: "Antigravity · Session Quota",
-            keyless: true,
-            local: false,
-            key_set: true,
-            models: 2,
-            status: "ok",
-            fetched_at: "2026-11-15T00:00:00Z",
-          },
-        ],
-        models: [
-          ...base.models,
-          {
-            id: "gemini-3.8-flash-high",
-            provider: "antigravity_cli",
-            context_window: 1_000_000,
-            input_price_per_mtok: 0,
-            output_price_per_mtok: 0,
-            tags: ["coding"],
-          },
-          {
-            id: "claude-sonnet-5-5-high",
-            provider: "antigravity_cli",
-            context_window: 200_000,
-            input_price_per_mtok: 0,
-            output_price_per_mtok: 0,
-            tags: ["reasoning"],
-          },
-        ],
-      },
-      routes: {
-        plan: { provider: "antigravity_cli", model: "gemini-3.8-flash-high" },
-        red_team: { provider: "antigravity_cli", model: "claude-sonnet-5-5-high" },
-      },
-    });
-
-    const { rerender } = render(
-      <SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />,
-    );
-    const agyRow = screen.getByTestId("provider-row-antigravity_cli");
-    expect(within(agyRow).getByTestId("provider-auth-badge-antigravity_cli")).toHaveTextContent(
-      "Session Quota",
-    );
-    expect(within(agyRow).getByTestId("key-state-antigravity_cli")).toHaveTextContent(
-      "Session Quota · Ready",
-    );
-    expect(within(agyRow).queryByRole("button", { name: "Set key" })).not.toBeInTheDocument();
-    expect(within(agyRow).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
-    expect(within(agyRow).getByRole("button", { name: "Test connection" })).toBeInTheDocument();
-
-    rerender(<SettingsModal open={true} onClose={vi.fn()} defaultTab="models" />);
-    expect(screen.getByTestId("antigravity-routing-banner")).toHaveTextContent(
-      "Session Quota · Included",
-    );
-    expect(screen.getByTestId("brand-row-antigravity_cli")).toHaveTextContent(
-      "Session Quota · Ready",
-    );
-  });
-
-  it("supports session-quota CLI auth badge, live model sync, and independent G6/G6R reviewer save", async () => {
-    const tools = makeCliToolCatalog();
-    const agyTool: CliToolEntry = {
-      tool_id: "antigravity",
-      display_name: "Antigravity CLI",
-      brand: "antigravity",
-      binary_names: ["agy"],
-      installed: true,
-      resolved_path: "C:/Users/operator/AppData/Local/agy/bin/agy.exe",
-      version: "1.5.9",
-      default_model: "gemini-3.8-flash-high",
-      available_models: [
-        {
-          id: "gemini-3.8-flash-high",
-          display_name: "Gemini 3.8 Flash (High)",
-          provider: "antigravity_cli",
-          brand: "antigravity_cli",
-          context_window: 1_000_000,
-          input_price_per_mtok: 0,
-          output_price_per_mtok: 0,
-          recommended: true,
-        },
-        {
-          id: "claude-sonnet-5-5-high",
-          display_name: "Claude Sonnet 5.5 (High)",
-          provider: "antigravity_cli",
-          brand: "antigravity_cli",
-          context_window: 200_000,
-          input_price_per_mtok: 0,
-          output_price_per_mtok: 0,
-        },
-      ],
-      setup_steps: (tools[0]?.setup_steps ?? []).map((s) => ({
-        ...s,
-        command: s.step_number === 3 ? "agy models" : s.command,
-      })),
-      docs_url: "https://antigravity.google/docs/cli",
-      env_var_name: "",
-      auth_mode: "session_quota",
-      requires_api_key: false,
-    };
-
-    vi.spyOn(workersApi, "catalog").mockResolvedValue({
-      tools: [agyTool, ...tools.filter((t) => t.tool_id !== "antigravity")],
-      synced_at: "2026-11-15T00:00:00Z",
-    });
-    vi.spyOn(workersApi, "getProjectConfig").mockResolvedValue({
-      project_id: "p1",
-      active_tool_id: "antigravity",
-      active_model_id: "gemini-3.8-flash-high",
-      auto_sync_models: true,
-      reviewer_tool_id: null,
-      reviewer_model_id: null,
-    });
-    const syncSpy = vi.spyOn(workersApi, "syncModels").mockResolvedValue({
-      tool_id: "antigravity",
-      sync_source: "live_cli",
-      models: [
-        ...agyTool.available_models,
-        {
-          id: "gpt-oss-120b-medium",
-          display_name: "GPT-OSS 120B (Medium)",
-          provider: "antigravity_cli",
-          brand: "antigravity_cli",
-          context_window: 128_000,
-          input_price_per_mtok: 0,
-          output_price_per_mtok: 0,
-        },
-      ],
-      synced_at: "2026-11-15T01:00:00Z",
-    });
-    const updateCfgSpy = vi.spyOn(workersApi, "updateProjectConfig").mockResolvedValue({
-      project_id: "p1",
-      active_tool_id: "antigravity",
-      active_model_id: "gemini-3.8-flash-high",
-      auto_sync_models: true,
-      reviewer_tool_id: "antigravity",
-      reviewer_model_id: "claude-sonnet-5-5-high",
-    });
-
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="workers" />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("cli-tool-auth-badge")).toHaveTextContent(
-        "No API Key Required · Session Quota",
-      );
-    });
-    expect(screen.getByTestId("local-gates-free-badge")).toHaveTextContent(
-      "Local G0–G5 Build & Tests: Always Free ($0)",
-    );
-
-    fireEvent.click(screen.getByTestId("cli-tool-sync-models-btn"));
-    await waitFor(() => {
-      expect(syncSpy).toHaveBeenCalledWith("antigravity");
-      expect(screen.getByTestId("cli-tool-sync-status")).toHaveTextContent(
-        "Synced 3 models (live CLI)",
-      );
-    });
-
-    fireEvent.change(screen.getByTestId("cli-reviewer-tool-select"), {
-      target: { value: "antigravity" },
-    });
-    fireEvent.change(screen.getByTestId("cli-reviewer-model-select"), {
-      target: { value: "claude-sonnet-5-5-high" },
-    });
-    fireEvent.click(screen.getByTestId("cli-tool-save-btn"));
-
-    await waitFor(() => {
-      expect(updateCfgSpy).toHaveBeenCalledWith("p1", {
-        active_tool_id: "antigravity",
-        active_model_id: "gemini-3.8-flash-high",
-        auto_sync_models: true,
-        reviewer_tool_id: "antigravity",
-        reviewer_model_id: "claude-sonnet-5-5-high",
-      });
-    });
-  });
-
   it("deleteKey resolves canonical llm.<provider> vault name when deleting a provider key", async () => {
     const delSpy = vi.spyOn(vaultApi, "delete").mockResolvedValue({ ok: true });
     useSettingsStore.setState({
@@ -1875,59 +988,5 @@ describe("M15 Coding CLI Setup Wizard & End-to-End Settings Persistence", () => 
     expect(useSettingsStore.getState().vaultKeys).toEqual([
       { name: "webhook.123", hasValue: true },
     ]);
-  });
-});
-
-
-
-describe("Antigravity & Google Gemini default visibility + optional security", () => {
-  it("hides non-Antigravity and non-Google providers by default until toggled on", () => {
-    useSettingsStore.setState({
-      showExtraProviders: false,
-      enabledProviders: ["antigravity_cli", "gemini"],
-      securityGatesEnabled: false,
-      advancedWorkspaceEnabled: false,
-      catalog: null,
-    });
-
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="providers" />);
-
-    expect(screen.getByTestId("provider-row-antigravity_cli")).toBeInTheDocument();
-    expect(screen.getByTestId("provider-row-gemini")).toBeInTheDocument();
-    expect(screen.getByTestId("provider-row-codex_cli")).toBeInTheDocument();
-    expect(screen.getByTestId("provider-switch-antigravity_cli")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("provider-switch-gemini")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("provider-switch-codex_cli")).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByTestId("provider-switch-openai")).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByTestId("provider-switch-groq")).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByTestId("provider-switch-anthropic")).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByTestId("settings-nav-doctor")).toBeNull();
-
-    // Toggle ChatGPT Pro · Codex CLI ON, then OFF
-    fireEvent.click(screen.getByTestId("provider-switch-codex_cli"));
-    expect(screen.getByTestId("provider-switch-codex_cli")).toHaveAttribute("aria-checked", "true");
-    expect(useSettingsStore.getState().enabledProviders).toContain("codex_cli");
-
-    fireEvent.click(screen.getByTestId("provider-switch-codex_cli"));
-    expect(screen.getByTestId("provider-switch-codex_cli")).toHaveAttribute("aria-checked", "false");
-    expect(useSettingsStore.getState().enabledProviders).not.toContain("codex_cli");
-  });
-
-  it("renders the Google API tab with the 3 free-tier quota and embedding toggles", () => {
-    cleanup();
-    useSettingsStore.setState({
-      geminiQuotaOnlyModels: true,
-      geminiAutoRotateQuota: true,
-      geminiEmbeddingsEnabled: false,
-    });
-
-    render(<SettingsModal open={true} onClose={vi.fn()} defaultTab="general" />);
-
-    fireEvent.click(screen.getByTestId("settings-nav-google_pro"));
-    expect(screen.getByTestId("tab-google-pro")).toBeInTheDocument();
-    expect(screen.getByTestId("toggle-gemini-quota-only")).toBeChecked();
-    expect(screen.getByTestId("toggle-gemini-auto-rotate")).toBeChecked();
-    expect(screen.getByTestId("toggle-gemini-embeddings")).not.toBeChecked();
-    expect(screen.queryByTestId("toggle-gemini-search-grounding")).toBeNull();
   });
 });

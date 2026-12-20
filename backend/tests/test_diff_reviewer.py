@@ -7,20 +7,17 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from app.harness.diff_reviewer import (
+import pytest
+
+from app.audit.diff_applier import (
     CrossModelDiffReviewer,
     DiffReviewPolicy,
     ReviewCandidateModel,
+    apply_approved_patch,
     assess_diff_risk,
-)
-from app.harness.verify_loop import (
-    PatchAttemptOutput,
-    PatchAttemptRequest,
-    VerifyLoop,
-    VerifyLoopConfig,
+    preview_unified_diff,
 )
 from app.llm.types import CompletionResponse, LLMMessage, Usage
-from app.patcher.adaptive import FilePatch
 
 
 class _FakeReviewClient:
@@ -170,8 +167,8 @@ def test_diff_reviewer_handles_single_provider_honestly() -> None:
     assert verdict.blocking_issues[0].severity == "critical"
 
 
-def test_assess_diff_risk_boundaries_and_verify_loop_review_feedback(tmp_path: Path) -> None:
-    """Verify deleted-assertion HIGH risk, API-schema MEDIUM risk, and VerifyLoop review remediation."""
+def test_assess_diff_risk_and_approval_gated_patch_applier(tmp_path: Path) -> None:
+    """Verify deleted-assertion HIGH risk, preview_unified_diff, and approval-gated apply."""
     del_test_diff = (
         "--- a/backend/tests/test_calc.py\n"
         "+++ b/backend/tests/test_calc.py\n"
@@ -191,85 +188,44 @@ def test_assess_diff_risk_boundaries_and_verify_loop_review_feedback(tmp_path: P
     )
     assert assess_diff_risk(med_diff).risk_level == "MEDIUM"
 
-    # End-to-end: VerifyLoop feeds blocking review issue back into attempt 2 and passes!
     repo = tmp_path / "repo"
     (repo / "auth").mkdir(parents=True)
-    (repo / "auth" / "guard.py").write_text(
-        "def allow(tok: str) -> bool:\n    return True\n",
-        encoding="utf-8",
+    target = repo / "auth" / "guard.py"
+    target.write_text("def allow(tok: str) -> bool:\n    return True\n", encoding="utf-8")
+
+    diff = (
+        "--- a/auth/guard.py\n"
+        "+++ b/auth/guard.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " def allow(tok: str) -> bool:\n"
+        "-    return True\n"
+        "+    return bool(tok)\n"
     )
+    preview = preview_unified_diff(diff)
+    assert preview.files_touched == ["auth/guard.py"]
 
-    review_client = _FakeReviewClient(
-        [
-            {
-                "approved": False,
-                "blocking_issues": [
-                    {
-                        "file": "auth/guard.py",
-                        "line": 2,
-                        "severity": "critical",
-                        "message": "Constant-time comparison required; empty token accepted.",
-                        "suggested_fix": "Use hmac.compare_digest and reject empty tokens.",
-                    }
-                ],
-                "non_blocking_notes": [],
-            },
-            {
-                "approved": True,
-                "blocking_issues": [],
-                "non_blocking_notes": ["Fixed cleanly."],
-            },
-        ]
+    from app.core.errors import GladronError, ValidationFailure
+
+    patch_block = (
+        '<<<FILE path="auth/guard.py" mode="search_replace">>>\n'
+        "<<<SEARCH>>>\n"
+        "    return True\n"
+        "<<<REPLACE>>>\n"
+        "    return bool(tok)\n"
+        "<<<END_PATCH>>>\n"
     )
-    reviewer = CrossModelDiffReviewer(review_client)
+    with pytest.raises(ValidationFailure):
+        apply_approved_patch(repo, patch_block, approved=False)
+    assert "return True" in target.read_text(encoding="utf-8")
 
-    class _ReviewRespondingProducer:
-        def __init__(self) -> None:
-            self.feedbacks: list[str | None] = []
-
-        async def produce_patch(self, request: PatchAttemptRequest) -> PatchAttemptOutput:
-            self.feedbacks.append(request.previous_error_slice)
-            safe_code = (
-                "import hmac\n"
-                "def allow(tok: str) -> bool:\n"
-                "    return bool(tok) and hmac.compare_digest(tok, 'secret')\n"
-            )
-            code = (
-                "def allow(tok: str) -> bool:\n    return tok == 'secret'\n"
-                if request.attempt == 1
-                else safe_code
-            )
-            return PatchAttemptOutput(
-                patches=[FilePatch(path="auth/guard.py", mode="full", content=code)],
-                author_provider="anthropic",
-                author_model="claude-sonnet-4-5",
-            )
-
-    async def fake_diff(_root: Path) -> str:
-        return (
-            "--- a/auth/guard.py\n"
-            "+++ b/auth/guard.py\n"
-            "@@ -1,2 +1,2 @@\n"
-            "-    return True\n"
-            "+    return bool(tok)\n"
-        )
-
-    producer = _ReviewRespondingProducer()
-    loop = VerifyLoop(
-        repo_root=repo,
-        config=VerifyLoopConfig(max_attempts=3),
-        diff_reviewer=reviewer,
-        review_models=[
-            ReviewCandidateModel(provider="anthropic", model="claude-sonnet-4-5"),
-            ReviewCandidateModel(provider="gemini", model="gemini-2.5-pro"),
-        ],
-        diff_provider=fake_diff,
+    traversal_patch = (
+        '<<<FILE path="../escape.py" mode="full">>>\n'
+        "bad = True\n"
+        "<<<END_PATCH>>>\n"
     )
-    report = asyncio.run(loop.run(producer, task_criteria="Verify auth token securely."))
-    assert report.passed is True
-    assert report.attempts == 2
-    assert report.review_verdict is not None
-    assert report.review_verdict.approved is True
-    assert report.review_verdict.cross_family is True
-    assert producer.feedbacks[1] is not None
-    assert "Constant-time comparison required" in producer.feedbacks[1]
+    with pytest.raises(GladronError):
+        apply_approved_patch(repo, traversal_patch, approved=True)
+
+    applied = apply_approved_patch(repo, patch_block, approved=True)
+    assert applied.applied is True
+    assert "return bool(tok)" in target.read_text(encoding="utf-8")

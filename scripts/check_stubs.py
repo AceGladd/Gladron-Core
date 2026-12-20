@@ -18,7 +18,7 @@ SKIP_DIR_NAMES: frozenset[str] = frozenset(
     {
         ".git", ".venv", ".venv-spikes", "venv", "node_modules", "__pycache__", ".mypy_cache",
         ".pytest_cache", ".ruff_cache", "graphify-out", ".gladron", "dist", "dist.staging",
-        "dist.prev", "webview_profile", "build", "fixtures", "out", "reference",
+        "dist.prev", "webview_profile", "build", "fixtures", "out", "reference", "target", ".devbrain",
     }
 )
 SKIP_REL_PATHS: tuple[tuple[str, ...], ...] = (

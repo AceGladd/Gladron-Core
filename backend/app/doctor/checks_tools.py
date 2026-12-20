@@ -160,18 +160,7 @@ def check_tools_sca(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
 
 
 def check_tools_sbom(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
-    """Verify SBOM generation capabilities (built-in g8_sbom gate and optional cyclonedx tool)."""
-    try:
-        import app.pipeline.gates.g8_sbom  # noqa: F401
-    except Exception as exc:
-        return CheckResult(
-            id="tools.sbom",
-            title="SBOM generation tool",
-            group="tools",
-            status=CheckStatus.WARN,
-            cause=f"built-in g8_sbom gate import failed: {type(exc).__name__}",
-        )
-
+    """Verify SBOM generation capabilities (optional cyclonedx CLI tool)."""
     lock = deps.tech_lock_loader()
     comp = lock.get("cyclonedx-bom") or lock.get("cyclonedx-py")
     if comp is not None:
@@ -220,18 +209,7 @@ def check_tools_playwright(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
 
 
 def check_tools_mutation(ctx: DoctorContext, deps: ToolDeps) -> CheckResult:
-    """Verify AST mutation testing capabilities."""
-    try:
-        import app.pipeline.mutation  # noqa: F401
-    except Exception as exc:
-        return CheckResult(
-            id="tools.mutation",
-            title="AST mutation testing tool",
-            group="tools",
-            status=CheckStatus.WARN,
-            cause=f"mutation tool missing; mutation gate will be SKIPPED_DEGRADED ({type(exc).__name__})",
-        )
-
+    """Verify optional external AST mutation testing CLI capabilities."""
     lock = deps.tech_lock_loader()
     comp = lock.get("mutmut") or lock.get("cosmic-ray")
     if comp is not None:

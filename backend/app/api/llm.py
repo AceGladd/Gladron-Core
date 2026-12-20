@@ -21,21 +21,17 @@ from app.core.config import DEFAULT_EXECUTION_MODE, ExecutionMode, Settings
 from app.core.errors import GladronError, NotFoundError, ValidationFailure
 from app.core.middleware import make_auth_dependency
 from app.core.security import SecretVault
-from app.core.task_economics import ProjectEconomicsSummary, summarize_project_economics
 from app.core.types import FrozenModel, ProbeResult
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
 from app.db.session import session_scope
-from app.llm.execution_mode import (
-    build_cli_mode_routes,
-    configured_api_brands,
-    evaluate_execution_mode_preflight,
-    list_available_cli_providers,
-    normalize_execution_mode,
-    resolve_mode_default_routes,
-    resolve_project_execution_mode,
+from app.llm.cli_backends import ClaudeCliProvider, CodexCliProvider
+from app.llm.factory import (
+    PROVIDER_BRANDS,
+    VAULT_KEY_NAMES,
+    _build_default_routes_for_provider,
+    _resolve_mode_default_routes,
 )
-from app.llm.factory import PROVIDER_BRANDS, VAULT_KEY_NAMES
 from app.llm.model_sync import (
     TIER_KEYS,
     ModelTiersProfile,
@@ -45,14 +41,15 @@ from app.llm.model_sync import (
     UnifiedModelProfile,
     apply_project_model_tiers,
     apply_unified_selection,
+    is_cli_provider_available,
     load_global_model_tiers,
     provider_for_tool_id,
+    resolve_project_execution_mode,
     resolve_project_model_tiers,
     resolve_unified_profile,
     save_global_model_tiers,
     tool_id_for_provider,
 )
-from app.llm.providers.codex_cli import CodexCliProvider
 from app.llm.registry import ModelRegistry
 from app.llm.router import LLMRouter, Route
 from app.llm.types import (
@@ -64,6 +61,44 @@ from app.llm.types import (
 )
 from app.memory.brain_store import BrainStore, validate_project_id
 from app.workers.cli_catalog import list_cli_catalog
+
+
+class ProjectEconomicsSummary(FrozenModel):
+    """Summary of project token usage and measured cost efficiency metrics."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    project_id: str
+    total_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: float = 0.0
+    cache_savings_usd: float = 0.0
+
+
+def _normalize_execution_mode(
+    raw: object,
+    default: ExecutionMode = DEFAULT_EXECUTION_MODE,
+) -> ExecutionMode:
+    if isinstance(raw, str) and raw in ("cli", "direct_api", "hybrid"):
+        return raw  # type: ignore[return-value]  # validated against literal set
+    return default
+
+
+def _configured_api_brands(
+    vault: SecretVault | None,
+    vault_key_names: Mapping[str, str],
+) -> list[str]:
+    if vault is None:
+        return []
+    return sorted(
+        brand_id for brand_id, vk in vault_key_names.items() if vault.has(vk) or vault.has(brand_id)
+    )
+
+
+def _list_available_cli_providers(providers: Mapping[str, ProviderClient]) -> list[str]:
+    return sorted(
+        name for name, client in providers.items() if is_cli_provider_available(client)
+    )
 
 
 class RefreshModelsRequest(FrozenModel):
@@ -198,22 +233,22 @@ def _is_key_set_for_brand(
 
 
 _CLI_MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
-CORE_LLM_PROVIDER_IDS: frozenset[str] = frozenset({"antigravity_cli", "gemini"})
+CORE_LLM_PROVIDER_IDS: frozenset[str] = frozenset({"gemini", "codex_cli", "claude_cli"})
 
 
 def _normalize_route_provider(provider: str) -> str:
-    """Normalize legacy/short CLI provider aliases to canonical provider identifiers."""
+    """Normalize short CLI provider aliases to canonical provider identifiers."""
     cleaned = provider.strip()
-    if cleaned == "antigravity":
-        return "antigravity_cli"
     if cleaned == "codex":
         return "codex_cli"
+    if cleaned == "claude_code":
+        return "claude_cli"
     return cleaned
 
 
 def _is_valid_cli_route_model(provider: str, model: str) -> bool:
     """Return True when a CLI provider carries a valid dynamic CLI model slug."""
-    if provider == "antigravity_cli" or provider.endswith("_cli"):
+    if provider.endswith("_cli"):
         return bool(_CLI_MODEL_SLUG_RE.match(model.strip()))
     return False
 
@@ -297,7 +332,7 @@ def build_llm_router(
     def _current_global_mode() -> ExecutionMode:
         if settings_store is not None:
             try:
-                return normalize_execution_mode(
+                return _normalize_execution_mode(
                     getattr(settings_store(), "execution_mode", DEFAULT_EXECUTION_MODE),
                     DEFAULT_EXECUTION_MODE,
                 )
@@ -356,10 +391,8 @@ def build_llm_router(
         return {
             "mode": mode,
             "available_modes": ["cli", "direct_api", "hybrid"],
-            "configured_api_providers": configured_api_brands(vault, VAULT_KEY_NAMES),
-            "available_cli_providers": list_available_cli_providers(
-                providers, brands=PROVIDER_BRANDS
-            ),
+            "configured_api_providers": _configured_api_brands(vault, VAULT_KEY_NAMES),
+            "available_cli_providers": _list_available_cli_providers(providers),
         }
 
     async def _project_execution_mode_payload(
@@ -373,24 +406,29 @@ def build_llm_router(
         )
         worker_probes = await _probe_workers_safe()
         installed_tools = await _installed_cli_tools_safe(worker_probes)
-        preflight = evaluate_execution_mode_preflight(
-            s_json=s_json,
-            global_mode=global_mode,
-            vault=vault,
-            providers=providers,
-            brands=PROVIDER_BRANDS,
-            vault_key_names=VAULT_KEY_NAMES,
-            worker_probes=worker_probes,
-            installed_cli_tools=installed_tools,
-            tool_aliases=getattr(worker_registry, "_aliases", None),
+        cli_ready = _list_available_cli_providers(providers)
+        api_ready = _configured_api_brands(vault, VAULT_KEY_NAMES)
+        active_cli = cli_provider if cli_provider in cli_ready else (cli_ready[0] if cli_ready else "")
+        ready = (
+            bool(cli_ready)
+            if mode == "cli"
+            else (bool(api_ready) if mode == "direct_api" else bool(cli_ready or api_ready))
         )
+        preflight_dict: dict[str, Any] = {
+            "ready": ready,
+            "mode": mode,
+            "active_cli_provider": active_cli,
+            "available_cli_providers": cli_ready,
+            "configured_api_providers": api_ready,
+            "installed_cli_tools": installed_tools,
+        }
         return {
             "project_id": project_id,
             "mode": mode,
             "global_mode": global_mode,
             "source": source,
-            "cli_provider": cli_provider or preflight.active_cli_provider,
-            "preflight": preflight.model_dump(),
+            "cli_provider": active_cli or cli_provider,
+            "preflight": preflight_dict,
         }
 
     def _build_brands_list() -> list[dict[str, object]]:
@@ -477,6 +515,14 @@ def build_llm_router(
                     brand["status"] = "error"
                 brand["models"] = len(live_models)
                 models.extend(live_models)
+        claude = providers.get("claude_cli")
+        if isinstance(claude, ClaudeCliProvider):
+            models = [model for model in models if model.provider != claude.name]
+            c_brand = next((row for row in brands if row["id"] == claude.name), None)
+            if c_brand is not None:
+                c_models = await claude.list_models()
+                c_brand["models"] = len(c_models)
+                models.extend(c_models)
         return {"brands": brands, "models": [model.model_dump() for model in models]}
 
     @api_router.get("/api/llm/models")
@@ -549,7 +595,7 @@ def build_llm_router(
                 "latency_ms": 0,
             }
 
-        if isinstance(provider_client, CodexCliProvider):
+        if isinstance(provider_client, (CodexCliProvider, ClaudeCliProvider)):
             ready = await provider_client.health_check()
             return {
                 "ok": ready,
@@ -603,15 +649,17 @@ def build_llm_router(
                 global_mode=_current_global_mode(),
             )
             if not routes:
-                resolved, resolved_source = resolve_mode_default_routes(
-                    s_json=s_json,
-                    vault=vault,
-                    providers=providers,
-                    brands=PROVIDER_BRANDS,
-                    vault_key_names=VAULT_KEY_NAMES,
-                    models=registry.list(),
-                    global_mode=_current_global_mode(),
-                )
+                resolved: dict[str, Route] = {}
+                resolved_source = "unset"
+                if vault is not None:
+                    resolved, resolved_source = _resolve_mode_default_routes(
+                        s_json=s_json,
+                        vault=vault,
+                        providers=providers,
+                        vault_key_names=VAULT_KEY_NAMES,
+                        models=registry.list(),
+                        global_mode=_current_global_mode(),
+                    )
                 if resolved:
                     default_source = resolved_source
                     for purpose, route in resolved.items():
@@ -645,7 +693,7 @@ def build_llm_router(
 
                 recommended: dict[str, Route] = {}
                 if seed_provider and valid_by_provider.get(seed_provider):
-                    recommended = build_cli_mode_routes(seed_provider, all_models)
+                    recommended = _build_default_routes_for_provider(seed_provider, all_models)
 
                 if recommended:
                     for purpose_key in ("default", *PURPOSES):
@@ -1061,7 +1109,7 @@ def build_llm_router(
                     details={"project_id": valid_id},
                 )
             s_json = dict(proj.settings_json) if isinstance(proj.settings_json, dict) else {}
-        global_mode = normalize_execution_mode(
+        global_mode = _normalize_execution_mode(
             getattr(settings_store(), "execution_mode", DEFAULT_EXECUTION_MODE)
             if settings_store is not None
             else DEFAULT_EXECUTION_MODE
@@ -1103,7 +1151,7 @@ def build_llm_router(
                 small_task_model=body.small_task_model,
             )
             proj.settings_json = updated
-        global_mode = normalize_execution_mode(
+        global_mode = _normalize_execution_mode(
             getattr(settings_store(), "execution_mode", DEFAULT_EXECUTION_MODE)
             if settings_store is not None
             else DEFAULT_EXECUTION_MODE
@@ -1232,10 +1280,25 @@ def build_llm_router(
         response_model=ProjectEconomicsSummary,
     )
     async def get_project_economics_summary(project_id: str) -> ProjectEconomicsSummary:
-        """Return measured cost-per-verified-green-task and token efficiency metrics."""
+        """Return measured token usage and cost totals from CostLedger."""
         valid_id = validate_project_id(project_id)
-        if brain_for is None:
-            return ProjectEconomicsSummary(project_id=valid_id)
-        return summarize_project_economics(brain_for(valid_id), valid_id)
+        _ = brain_for
+        with session_factory() as session:
+            stmt = select(
+                func.count(CostLedger.id),
+                func.coalesce(func.sum(CostLedger.tokens_in), 0),
+                func.coalesce(func.sum(CostLedger.tokens_out), 0),
+                func.coalesce(func.sum(CostLedger.estimated_cost_usd), 0.0),
+                func.coalesce(func.sum(CostLedger.cache_savings_usd), 0.0),
+            ).where(CostLedger.project_id == valid_id)
+            row = session.execute(stmt).one()
+        return ProjectEconomicsSummary(
+            project_id=valid_id,
+            total_calls=int(row[0] or 0),
+            tokens_in=int(row[1] or 0),
+            tokens_out=int(row[2] or 0),
+            total_cost_usd=float(row[3] or 0.0),
+            cache_savings_usd=float(row[4] or 0.0),
+        )
 
     return api_router

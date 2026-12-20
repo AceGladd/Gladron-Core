@@ -8,17 +8,11 @@ import secrets
 import sys
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
-from starlette.testclient import TestClient
 
-from app.__main__ import build_app
-from app.core.auth import RateLimiter, TicketStore, TokenAuth
 from app.core.config import (
-    Settings,
     default_data_dir,
     ensure_data_dirs,
     load_policy,
@@ -26,37 +20,30 @@ from app.core.config import (
     render_settings_toml,
     write_default_settings,
 )
-from app.core.enums import ModuleKind, RunState
+from app.core.enums import ModuleKind
 from app.core.errors import (
     AuthError,
     ExecError,
     ExecTimeoutError,
-    IllegalTransition,
     NotFoundError,
     PathEscapeError,
     PolicyViolation,
     SecretNotFoundError,
     SecurityError,
-    StaleStateError,
     ValidationFailure,
     VaultUnavailableError,
 )
-from app.core.event_log import BusItem, EventBus, EventLog
-from app.core.fsm_store import FsmStore
 from app.core.git_guard import assert_clean_staging, check_staged, iter_added_lines, list_staged_files
 from app.core.ids import new_id, sha256_hex, to_iso_z, utcnow
-from app.core.logging_setup import configure_logging, get_logger
 from app.core.paths import is_reserved_windows_name, resolve_within
 from app.core.redactor import Redactor, high_entropy_tokens, shannon_entropy
 from app.core.safe_exec import build_env, safe_run, safe_run_async, truncate_head_tail
 from app.core.security import MASK, SecretVault, mask_secret
-from app.core.state_machine import allowed_targets, is_halted, is_terminal, validate_transition
 from app.core.winapi import JobObject, get_idle_seconds
 from app.db import models_core, models_ext
-from app.db.base import Base, UTCDateTime
+from app.db.base import Base
 from app.db.migrate import alembic_config, current_revision, run_migrations
 from app.db.session import make_engine, make_session_factory, session_scope
-from app.main import create_app
 from app.memory.actor import UserActor, require_user
 from app.memory.brain_store import (
     DEFAULT_CORE_MD,
@@ -675,127 +662,3 @@ def test_brain_store_coverage_support(tmp_path: Path) -> None:
         s.add(adr)
         s.commit()
     Base.metadata.create_all(engine)
-
-    # EventLog and FsmStore coverage
-    bus = EventBus()
-    received_items: list[BusItem] = []
-    unsub = bus.subscribe(received_items.append)
-    elog = EventLog(jsonl_dir=tmp_path / "cov_jsonl", redactor=red, bus=bus)
-    fsm = FsmStore(session_factory=factory, event_log=elog)
-    res = fsm.transition(proj.id, RunState.PREPARING, expected_version=0, reason="init")
-    assert res.version == 1
-    st, v = fsm.get_state(proj.id)
-    assert st == RunState.PREPARING
-    assert v == 1
-    assert len(received_items) == 1
-    assert bus.recent()
-    with pytest.raises(StaleStateError):
-        fsm.transition(proj.id, RunState.DISPATCHED, expected_version=99, reason="stale")
-    with pytest.raises(NotFoundError):
-        fsm.get_state("nonexistent_id")
-
-    with session_scope(factory) as s:
-        evt_app = elog.append(s, project_id=proj.id, type="step_done", payload={"detail": "ok"})
-        assert evt_app.seq == 2
-        v_db = elog.verify_chain(s, proj.id)
-        assert v_db.ok is True
-    v_jl = elog.verify_jsonl(proj.id)
-    assert v_jl.ok is True
-    unsub()
-    engine.dispose()
-
-    # state machine coverage
-    assert allowed_targets(RunState.IDLE)
-    assert allowed_targets(RunState.PAUSED, RunState.WORKING)
-    assert allowed_targets(RunState.AWAITING_DECISION, RunState.WORKING)
-    assert not is_terminal(RunState.IDLE)
-    assert not is_halted(RunState.IDLE)
-    assert is_terminal(RunState.COMPLETED)
-    assert is_halted(RunState.HALTED_POLICY)
-    validate_transition(RunState.IDLE, RunState.INCEPTION)
-    with pytest.raises(IllegalTransition):
-        validate_transition(RunState.IDLE, RunState.WORKING)
-
-    # base coverage
-    mock_dialect = MagicMock()
-    dt_type = UTCDateTime()
-    assert dt_type.process_bind_param(None, mock_dialect) is None
-    assert dt_type.process_result_value(None, mock_dialect) is None
-    with pytest.raises(ValueError):
-        dt_type.process_bind_param("not-a-datetime", mock_dialect)  # type: ignore[arg-type]  # testing invalid datetime
-    with pytest.raises(ValueError):
-        dt_type.process_bind_param(datetime.now(), mock_dialect)  # naive datetime
-
-    # logging setup coverage
-    logs_dir = tmp_path / "logs_cov"
-    configure_logging(logs_dir, console=True)
-    cov_log = get_logger("cov_test")
-    cov_log.info("Coverage log message")
-    log_file = logs_dir / "gladron.log"
-    assert log_file.is_file()
-
-    # auth primitives coverage
-    ta = TokenAuth()
-    assert ta.verify(ta.token) is True
-    assert ta.verify_header(f"Bearer {ta.token}") is True
-    assert ta.verify_header("InvalidHeader") is False
-    assert ta.verify(None) is False
-    ts = TicketStore(ttl_s=10.0, max_tickets=2)
-    tick = ts.issue()
-    assert ts.consume(tick) is True
-    assert ts.consume("nonexistent_ticket") is False
-    ts.issue()
-    ts.issue()
-    with pytest.raises(AuthError):
-        ts.issue()
-    rl = RateLimiter(rate_per_s=5.0, burst=2)
-    assert rl.allow("test_ip") is True
-    assert rl.allow("test_ip") is True
-    assert rl.allow("test_ip") is False
-    assert rl.retry_after_s("test_ip") > 0.0
-
-    # API app test client coverage with extra router
-    from fastapi import APIRouter
-    extra_router = APIRouter()
-
-    @extra_router.get("/api/test-boom")
-    def boom_route() -> None:
-        raise RuntimeError("boom")
-
-    app_test = create_app(settings=Settings(), token_auth=ta, event_bus=bus, routers=[extra_router])
-    client_test = TestClient(app_test, base_url="http://127.0.0.1:8420", raise_server_exceptions=False)
-    h_res = client_test.get("/api/health")
-    assert h_res.status_code == 200
-
-    # Exception handler coverage
-    boom_res = client_test.get("/api/test-boom")
-    assert boom_res.status_code == 500
-    assert boom_res.json()["error"]["code"] == "INTERNAL_ERROR"
-
-    # OpenAPI requires auth
-    res_no_auth = client_test.get("/api/openapi.json")
-    assert res_no_auth.status_code == 401
-    res_auth = client_test.get("/api/openapi.json", headers={"authorization": f"Bearer {ta.token}"})
-    assert res_auth.status_code == 200
-    assert res_auth.json()["info"]["title"] == "gladron_core"
-
-    # 404 handler
-    res_404 = client_test.get("/api/nonexistent")
-    assert res_404.status_code == 404
-
-    # Host rejection
-    res_bad_host = client_test.get("/api/health", headers={"host": "evil.org"})
-    assert res_bad_host.status_code == 400
-
-    t_res = client_test.post("/api/ws-ticket", headers={"Authorization": f"Bearer {ta.token}"})
-    assert t_res.status_code == 200
-    issued_ticket = t_res.json()["ticket"]
-    ws_url = f"/ws/stream?ticket={issued_ticket}"
-    with client_test.websocket_connect(ws_url, headers={"host": "127.0.0.1:8420"}) as ws:
-        msg = ws.receive_text()
-        assert "seq" in msg
-
-    # main runner coverage
-    app_built, auth_built = build_app(Settings(), dirs)
-    assert app_built is not None
-    assert auth_built is not None

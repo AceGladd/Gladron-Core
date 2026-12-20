@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -858,22 +857,13 @@ def test_launcher_exit_on_stdin_eof_runs_lifespan_without_cross_loop_error(
             return ""
 
     monkeypatch.setattr(sys, "stdin", _PipeReader())
-    orig_stop_loops: list[asyncio.AbstractEventLoop] = []
 
     def _prod_factory(settings: Settings, dirs: DataDirs) -> tuple[Runtime, FastAPI]:
-        rt, prod_app = create_production_app(
+        return create_production_app(
             settings,
             dirs,
             overrides=RuntimeOverrides(frontend_dist=dist_dir),
         )
-        orig_stop_all = rt.orchestrator.stop_all
-
-        async def _checked_stop_all() -> None:
-            orig_stop_loops.append(asyncio.get_running_loop())
-            await orig_stop_all()
-
-        monkeypatch.setattr(rt.orchestrator, "stop_all", _checked_stop_all)
-        return rt, prod_app
 
     with caplog.at_level(logging.WARNING):
         exit_code = run(
@@ -883,7 +873,6 @@ def test_launcher_exit_on_stdin_eof_runs_lifespan_without_cross_loop_error(
         )
 
     assert exit_code == 0
-    assert len(orig_stop_loops) == 1
     assert "attached to a different loop" not in caplog.text
     report_md = data_dir / "logs" / "last-session-report.md"
     assert report_md.is_file()
@@ -1024,75 +1013,6 @@ def test_static_logo_ico_routes_and_zed_stage_skip(tmp_path: Path) -> None:
     )
     assert manifest == {"themes": [], "icons": []}
     assert (staged_zed / "manifest.json").is_file()
-
-
-def test_launcher_runtime_shutdown_handles_closed_loop_orchestrator_tasks(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """_runtime_shutdown cancels orchestrator tasks across loops without cross-loop RuntimeError."""
-    import contextlib
-    from types import SimpleNamespace
-
-    from fastapi import FastAPI
-
-    from app.core.orchestrator import Orchestrator
-    from app.launcher import resolve_mutex_name
-
-    # Isolated GLADRON_DATA_DIR & explicit GLADRON_SINGLE_INSTANCE_MUTEX override
-    assert resolve_mutex_name({"GLADRON_SINGLE_INSTANCE_MUTEX": r"Local\Custom_1"}) == r"Local\Custom_1"
-    data_mutex = resolve_mutex_name({"GLADRON_DATA_DIR": str(tmp_path / "isolated_data")})
-    assert data_mutex.startswith(r"Local\GladronCoreSingleInstance_")
-
-    other_loop = asyncio.new_event_loop()
-
-    async def _sleep_forever() -> None:
-        await asyncio.sleep(60.0)
-
-    async def _spawn_task() -> asyncio.Task[None]:
-        return asyncio.create_task(_sleep_forever())
-
-    created_task = other_loop.run_until_complete(_spawn_task())
-    try:
-        fake_services = cast(Any, SimpleNamespace())
-        fake_halt = cast(Any, SimpleNamespace())
-        orch = Orchestrator(fake_services, fake_halt)
-        runner = orch.runner("p1")
-        runner._task = created_task
-
-        class _FakeServer:
-            def __init__(self, _config: object) -> None:
-                self.should_exit = False
-                self.servers: list[object] = []
-
-            def run(self) -> None:
-                return None
-
-        fake_app = FastAPI()
-        fake_app.state._lifespan_shutdown_done = False
-        fake_rt = SimpleNamespace(orchestrator=orch, token_auth=TokenAuth("t" * 32))
-
-        done_evt = threading.Event()
-        done_evt.set()
-        data_dir = tmp_path / "launcher_data"
-        monkeypatch.setenv("GLADRON_DATA_DIR", str(data_dir))
-        monkeypatch.setattr("app.launcher.uvicorn.Server", _FakeServer)
-        monkeypatch.setattr("app.launcher._check_health", lambda _p: True)
-
-        code = run(
-            ["--port", "0", "--no-browser", "--no-tray"],
-            runtime_factory=lambda _s, _d: cast(tuple[Runtime, FastAPI], (fake_rt, fake_app)),
-            mutex_factory=lambda _: _FakeMutex(True),
-            exit_event=done_evt,
-        )
-        assert code == 0
-        assert runner._task is None
-    finally:
-        if not created_task.done():
-            created_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            other_loop.run_until_complete(created_task)
-        other_loop.close()
 
 
 def test_launcher_early_stdin_shutdown_aborts_health_wait_cleanly(

@@ -257,10 +257,10 @@ function lastSyncLabel(brands: ProviderBrand[]): string {
 }
 
 const DEFAULT_FALLBACK_TIERS: ModelTiersProfile = {
-  tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-xhigh" },
-  tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-  tier3_reviewer: { provider: "antigravity_cli", model: "gemini-4-neon-xhigh" },
-  tier4_fast: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
+  tier1_architect: { provider: "codex_cli", model: "gpt-6.3-astra" },
+  tier2_coder: { provider: "claude_cli", model: "claude-sonnet-5-5" },
+  tier3_reviewer: { provider: "gemini", model: "gemini-4-neon" },
+  tier4_fast: { provider: "gemini", model: "gemini-3.5-flash-lite" },
 };
 
 export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactElement {
@@ -298,7 +298,7 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
   const effectiveTiers: ModelTiersProfile =
     draftTiers ??
     globalModelTiers ??
-    computeOptimal4Tiers(models, activeBrandId || "antigravity_cli") ??
+    computeOptimal4Tiers(models, activeBrandId || "codex_cli") ??
     DEFAULT_FALLBACK_TIERS;
 
   useEffect(() => {
@@ -344,9 +344,11 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
   const handleAutoSelectOptimal = (): void => {
     const preferredProvider =
       effectiveTiers.tier2_coder.provider ||
-      (brands.some((b) => b.id === "antigravity_cli" && b.key_set)
-        ? "antigravity_cli"
-        : activeBrandId || "antigravity_cli");
+      (brands.some((b) => b.id === "codex_cli" && b.key_set)
+        ? "codex_cli"
+        : brands.some((b) => b.id === "claude_cli" && b.key_set)
+          ? "claude_cli"
+          : activeBrandId || "codex_cli");
     const ready = new Set(selectableProviders(brands, models, false).map(({ id }) => id));
     const workers = new Set(selectableProviders(brands, models, true).map(({ id }) => id));
     const optimal = computeOptimal4Tiers(models.filter(({ provider }) => ready.has(provider)), preferredProvider);
@@ -451,19 +453,6 @@ export function ModelsPanel({ projectId, className }: ModelsPanelProps): ReactEl
         }
       >
         <div className="space-y-3" data-testid="global-4tier-list">
-          {(brands.some((b) => b.id === "antigravity_cli" && b.key_set) ||
-            effectiveTiers.tier2_coder.provider === "antigravity_cli") && (
-            <div
-              data-testid="antigravity-routing-banner"
-              className="flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-800/70 bg-emerald-950/30 px-3 py-2 text-[0.6875rem] text-emerald-200"
-            >
-              <span className="font-medium">
-                Brain &amp; Coding: Antigravity Session Quota (No API Key Required)
-              </span>
-              <Badge tone="success">Session Quota · Included</Badge>
-            </div>
-          )}
-
           {advancedWorkspaceEnabled
             ? TIER_METADATA.map((tier) => {
                 const slot = effectiveTiers[tier.key];

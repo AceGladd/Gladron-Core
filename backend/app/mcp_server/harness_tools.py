@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
+from mcp.types import ToolAnnotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -16,10 +19,16 @@ if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer as FastMCP
 else:
     try:
-        from mcp.server.fastmcp import FastMCP
-    except (ImportError, ModuleNotFoundError):
         from mcp.server.mcpserver import MCPServer as FastMCP
+    except (ImportError, ModuleNotFoundError):
+        from mcp.server.fastmcp import FastMCP
 
+from app.audit.diff_applier import (
+    CrossModelDiffReviewer,
+    DiffReviewPolicy,
+    ReviewCandidateModel,
+    assess_diff_risk,
+)
 from app.codemap.context_packer import pack_task_context
 from app.codemap.hybrid_retriever import RETRIEVAL_INDEX_DB, HybridRetriever
 from app.codemap.lsp_bridge import LspBridge
@@ -27,31 +36,146 @@ from app.codemap.provider import CodeGraph
 from app.codemap.repomap import build_focus_repo_map, build_repo_map
 from app.codemap.symbol_tools import extract_symbol_slice, search_text
 from app.core.auth import RateLimiter
-from app.core.errors import NotFoundError, PathEscapeError, ValidationFailure
+from app.core.errors import ExecError, NotFoundError, PathEscapeError, ValidationFailure
 from app.core.paths import resolve_within
 from app.core.redactor import get_redactor
+from app.core.safe_exec import safe_run_async
 from app.db.models_ext import CostLedger
 from app.db.session import session_scope
-from app.harness.diff_reviewer import (
-    CrossModelDiffReviewer,
-    DiffReviewPolicy,
-    ReviewCandidateModel,
-    assess_diff_risk,
-)
-from app.harness.verify_loop import (
-    StageCommand,
-    StageOutcome,
-    StageRunnerFn,
-    _default_stage_runner,
-    run_builtin_stage0,
-)
 from app.patcher.adaptive import (
     PatchApplyError,
     PatchBatchResult,
     SyntaxValidationError,
     apply_patch_text,
 )
-from app.pipeline.log_slicer import DEFAULT_MAX_SLICED_TOKENS, slice_verification_log
+
+DEFAULT_MAX_SLICED_TOKENS: Final[int] = 1_200
+StageName = Literal[
+    "stage_0_syntax_stubs",
+    "stage_1_lint_type",
+    "stage_2_targeted_tests",
+    "stage_3_security",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class StageCommand:
+    """Verification stage command definition executed by MCP harness verify tools."""
+
+    stage: StageName
+    tool: str
+    args: tuple[str, ...]
+    timeout_s: float = 120.0
+
+
+@dataclass(frozen=True, slots=True)
+class StageOutcome:
+    """Captured result from executing a single verification stage."""
+
+    stage: StageName
+    tool: str
+    passed: bool
+    raw_output: str
+    returncode: int | None = 0
+
+
+StageRunnerFn = Callable[[StageCommand, Path], Awaitable[StageOutcome]]
+
+
+@dataclass(frozen=True, slots=True)
+class SlicedLog:
+    """Compact bounded verification diagnostic snippet."""
+
+    tool: str
+    rendered: str
+    truncated: bool
+
+
+def slice_verification_log(
+    raw_output: str,
+    *,
+    tool: str = "generic",
+    max_tokens: int = DEFAULT_MAX_SLICED_TOKENS,
+) -> SlicedLog:
+    """Return a bounded diagnostic slice prioritizing error/failure lines."""
+    max_chars = max(200, max_tokens * 4)
+    cleaned = raw_output.strip()
+    if len(cleaned) <= max_chars:
+        return SlicedLog(tool=tool, rendered=cleaned, truncated=False)
+    lines = cleaned.splitlines()
+    hit_lines = [
+        ln
+        for ln in lines
+        if any(tok in ln.lower() for tok in ("error", "fail", "exception", "traceback", "assert"))
+    ]
+    chosen = "\n".join(hit_lines) if hit_lines else cleaned
+    if len(chosen) > max_chars:
+        head = chosen[: max_chars // 2]
+        tail = chosen[-(max_chars // 2) :]
+        return SlicedLog(tool=tool, rendered=f"{head}\n...[truncated]...\n{tail}", truncated=True)
+    return SlicedLog(tool=tool, rendered=chosen, truncated=True)
+
+
+async def _default_stage_runner(cmd: StageCommand, repo_root: Path) -> StageOutcome:
+    try:
+        res = await safe_run_async(list(cmd.args), cwd=repo_root, timeout_s=cmd.timeout_s)
+    except ExecError as exc:
+        return StageOutcome(
+            stage=cmd.stage,
+            tool=cmd.tool,
+            passed=False,
+            raw_output=str(exc),
+            returncode=None,
+        )
+    combined = f"{res.stdout}\n{res.stderr}".strip()
+    return StageOutcome(
+        stage=cmd.stage,
+        tool=cmd.tool,
+        passed=(res.returncode == 0 and not res.timed_out),
+        raw_output=combined,
+        returncode=res.returncode,
+    )
+
+
+def run_builtin_stage0(repo_root: Path, rel_paths: Sequence[str]) -> StageOutcome:
+    """Fast local syntax check on touched Python/JSON files."""
+    errors: list[str] = []
+    for rel in rel_paths:
+        target = repo_root / rel
+        if not target.is_file():
+            continue
+        suffix = target.suffix.lower()
+        try:
+            text = target.read_text(encoding="utf-8-sig")
+            if suffix == ".py":
+                ast.parse(text, filename=rel)
+            elif suffix == ".json":
+                json.loads(text)
+        except (OSError, SyntaxError, ValueError) as exc:
+            errors.append(f"{rel}: {exc}")
+    if errors:
+        return StageOutcome(
+            stage="stage_0_syntax_stubs",
+            tool="syntax",
+            passed=False,
+            raw_output="\n".join(errors),
+            returncode=1,
+        )
+    return StageOutcome(
+        stage="stage_0_syntax_stubs",
+        tool="syntax",
+        passed=True,
+        raw_output="",
+        returncode=0,
+    )
+
+
+_HARNESS_RO_ANNOT = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+_HARNESS_EDIT_ANNOT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
+)
 
 _MAX_QUERY_CHARS: Final[int] = 500
 _MAX_PATCH_PAYLOAD_CHARS: Final[int] = 500_000
@@ -291,7 +415,7 @@ def render_mcp_client_config(
         "env": {
             "GLADRON_PROJECT_ID": project_id,
             "GLADRON_REPO_ROOT": resolved_repo,
-            "GLADRON_MCP_TOKEN": "${GLADRON_MCP_TOKEN}",
+            "GLADRON_MCP_TOKEN": "${GLADRON_MCP_TOKEN}",  # nosec B105
         },
     }
     payload: dict[str, object] = {
@@ -344,7 +468,7 @@ def register_harness_tools(
             return None
         return graph_provider()
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_repomap(
         focus_files: list[str] | None = None,
         token_budget: int = 2000,
@@ -376,7 +500,7 @@ def register_harness_tools(
         except Exception as exc:
             return f"error: repomap failed: {exc}"
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_symbol_context(
         query_or_symbol: str,
         token_budget: int = 2500,
@@ -439,7 +563,7 @@ def register_harness_tools(
         except (NotFoundError, ValidationFailure) as exc:
             return f"error: context packing failed: {exc}"
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_EDIT_ANNOT)
     async def gladron_apply_and_verify(
         patches_payload: str,
         run_gates: bool = True,
@@ -496,7 +620,7 @@ def register_harness_tools(
 
         return f"VERIFIED OK: files={touched_files} stages_passed={stages_passed}"
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_review_diff(
         unified_diff: str,
         task_summary: str,
@@ -566,7 +690,7 @@ def register_harness_tools(
             indent=2,
         )
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_cpac_report(project_id: str | None = None) -> str:
         """Return real CostLedger CPAC, cache hit %, and net USD savings summary."""
         err = _guard()
@@ -588,7 +712,7 @@ def register_harness_tools(
                     "cache_savings_usd": 0.0,
                     "cache_hit_ratio": 0.0,
                     "cache_hit_pct": 0.0,
-                    "first_pass_rate": 0.0,
+                    "first_pass_rate": 0.0,  # nosec B105
                 },
                 indent=2,
             )
@@ -600,7 +724,7 @@ def register_harness_tools(
 
         return json.dumps(report, indent=2)
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_find(
         query: str,
         top_k: int = 6,
@@ -648,7 +772,7 @@ def register_harness_tools(
         except Exception as exc:
             return f"error: gladron_find failed: {exc}"
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_slice(
         target: str,
         max_tokens: int = 500,
@@ -693,7 +817,7 @@ def register_harness_tools(
         except Exception as exc:
             return f"error: gladron_slice failed: {exc}"
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_callers(
         symbol: str,
         depth: int = 1,
@@ -754,7 +878,7 @@ def register_harness_tools(
         except Exception as exc:
             return f"error: gladron_callers failed: {exc}"
 
-    @server.tool()
+    @server.tool(annotations=_HARNESS_RO_ANNOT)
     async def gladron_verify(
         files: list[str] | None = None,
         project_id: str | None = None,

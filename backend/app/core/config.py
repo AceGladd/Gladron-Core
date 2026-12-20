@@ -90,14 +90,14 @@ RedTeamMode = Literal["off", "advisory", "block_high"]
 UiVisual = Literal["off", "auto", "on"]
 
 DEFAULT_EXECUTION_MODE: ExecutionMode = "hybrid"
-DEFAULT_ENABLED_PROVIDERS: tuple[str, ...] = ("antigravity_cli", "gemini")
+DEFAULT_ENABLED_PROVIDERS: tuple[str, ...] = ("gemini", "codex_cli", "claude_cli")
 
 DEFAULT_COMPLETION_SIGNALS: tuple[CompletionSignal, ...] = ("commit", "handoff", "adapter")
 DEFAULT_WORKER_PRIORITY: tuple[WorkerPriority, ...] = (
-    "agy_headless",
-    "mcp_file",
-    "gui_cdp",
-    "gui_uia",
+    "codex",
+    "claude_code",
+    "opencode",
+    "aider",
 )
 DEFAULT_NOTIFY: tuple[NotificationChannel, ...] = ("toast",)
 DEFAULT_PROTECTED_PATHS: tuple[str, ...] = (

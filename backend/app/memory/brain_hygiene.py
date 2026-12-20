@@ -13,7 +13,7 @@ from typing import Any, Final
 
 from app.core.ids import sha256_hex
 from app.core.redactor import get_redactor
-from app.memory.actor import UserActor
+from app.memory.actor import analyzer_actor
 from app.memory.brain_store import BrainStore
 from app.memory.context_builder import ROOT_RULES_MAX_TOKENS, estimate_tokens
 
@@ -262,7 +262,7 @@ def check_brain_hygiene_notices(brain: BrainStore) -> list[str]:
 
 def prune_brain_files(brain: BrainStore) -> dict[str, int]:
     """Enforce strict token ceilings on Brain memory files; returns final token counts."""
-    actor = UserActor(name="brain-hygiene", channel="api")
+    actor = analyzer_actor("brain-hygiene")
     counts: dict[str, int] = {}
     for rel_path, cap in BRAIN_TOKEN_CAPS.items():
         if not brain.exists(rel_path):
@@ -376,7 +376,7 @@ def decay_stale_rules(brain: BrainStore, *, max_idle_tasks: int = 25) -> int:
 
     brain.write_text(LESSON_COUNTS_FILE, json.dumps(updated_map, indent=2, sort_keys=True) + "\n")
     if evicted_fps and brain.exists("Rules.md"):
-        actor = UserActor(name="brain-hygiene", channel="api")
+        actor = analyzer_actor("brain-hygiene")
         lines = brain.read_text("Rules.md").splitlines()
         kept = [ln for ln in lines if not any(f"fp:{fp}" in ln for fp in evicted_fps)]
         if len(kept) != len(lines):
@@ -539,7 +539,7 @@ def record_verified_lesson(
                     globs=[path_glob],
                 )
             else:
-                actor = UserActor(name="brain-auto-learner", channel="api")
+                actor = analyzer_actor("brain-auto-learner")
                 rules_raw = brain.read_text("Rules.md") if brain.exists("Rules.md") else "# Rules\n"
                 bullet = f"- {rule_text}"
                 if bullet.lower() not in rules_raw.lower():

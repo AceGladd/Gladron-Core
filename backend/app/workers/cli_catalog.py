@@ -16,8 +16,7 @@ from pydantic import Field
 from app.core.errors import GladronError, NotFoundError
 from app.core.safe_exec import safe_run
 from app.core.types import FrozenModel
-from app.llm.providers.antigravity_cli import parse_agy_models_output, resolve_agy_binary
-from app.llm.providers.codex_cli import resolve_codex_binary
+from app.llm.cli_backends import resolve_claude_binary, resolve_codex_binary
 from app.llm.registry import ModelRegistry
 from app.llm.types import ModelInfo
 from app.workers.generic_cli import CliManifest
@@ -92,14 +91,14 @@ _CLI_TOOL_SPECS: Final[tuple[_CliToolSpec, ...]] = (
         display_name="OpenCode CLI",
         brand="opencode",
         binary_names=("opencode",),
-        default_model="claude-sonnet-4-5",
+        default_model="claude-sonnet-5-5",
         env_var_name="OPENAI_API_KEY",
         docs_url="https://opencode.ai/docs",
         install_command="npm install -g opencode-ai",
         prereq_command="node --version",
         prereq_hint="Prints v20.x or newer for Node.js LTS.",
         compatible_providers=frozenset(
-            {"gemini", "anthropic", "openai", "deepseek", "xai", "ollama"}
+            {"gemini", "anthropic", "openai", "deepseek", "zhipu", "xai", "ollama"}
         ),
     ),
     _CliToolSpec(
@@ -107,26 +106,13 @@ _CLI_TOOL_SPECS: Final[tuple[_CliToolSpec, ...]] = (
         display_name="Claude Code CLI",
         brand="claude",
         binary_names=("claude",),
-        default_model="claude-sonnet-4-5",
-        env_var_name="ANTHROPIC_API_KEY",
+        default_model="claude-opus-5-5",
+        env_var_name="",
         docs_url="https://docs.anthropic.com/en/docs/claude-code",
         install_command="npm install -g @anthropic-ai/claude-code",
         prereq_command="node --version",
         prereq_hint="Prints v20.x or newer for Node.js LTS.",
-        compatible_providers=frozenset({"anthropic"}),
-    ),
-    _CliToolSpec(
-        tool_id="antigravity",
-        display_name="Antigravity CLI",
-        brand="gemini",
-        binary_names=("agy",),
-        default_model="gemini-3.8-flash-high",
-        env_var_name="",
-        docs_url="https://antigravity.google/docs",
-        install_command="irm https://antigravity.google/cli/install.ps1 | iex",
-        prereq_command="agy --version",
-        prereq_hint="Prints the installed Antigravity CLI version (for example 1.5.9).",
-        compatible_providers=frozenset({"antigravity_cli", "gemini", "anthropic", "openai"}),
+        compatible_providers=frozenset({"claude_cli", "anthropic"}),
         auth_mode="session_quota",
         requires_api_key=False,
     ),
@@ -135,7 +121,7 @@ _CLI_TOOL_SPECS: Final[tuple[_CliToolSpec, ...]] = (
         display_name="ChatGPT Pro · Codex CLI",
         brand="codex",
         binary_names=("codex",),
-        default_model="gpt-5.3-codex",
+        default_model="gpt-6.2-sol",
         env_var_name="",
         docs_url="https://developers.openai.com/codex/cli/",
         install_command="npm install -g @openai/codex",
@@ -147,30 +133,30 @@ _CLI_TOOL_SPECS: Final[tuple[_CliToolSpec, ...]] = (
     ),
     _CliToolSpec(
         tool_id="gemini_cli",
-        display_name="Gemini CLI",
+        display_name="Gemini CLI (API Key)",
         brand="gemini",
         binary_names=("gemini",),
-        default_model="gemini-2.5-pro",
+        default_model="gemini-4-neon",
         env_var_name="GEMINI_API_KEY",
         docs_url="https://ai.google.dev/gemini-api/docs",
         install_command="npm install -g @google/gemini-cli",
         prereq_command="node --version",
         prereq_hint="Prints v20.x or newer for Node.js LTS.",
-        compatible_providers=frozenset({"gemini", "anthropic", "openai"}),
+        compatible_providers=frozenset({"gemini"}),
     ),
     _CliToolSpec(
         tool_id="aider",
         display_name="Aider Coding CLI",
         brand="meta",
         binary_names=("aider",),
-        default_model="claude-sonnet-4-5",
+        default_model="claude-sonnet-5-5",
         env_var_name="OPENAI_API_KEY",
         docs_url="https://aider.chat/docs/",
         install_command="uv tool install aider-chat",
         prereq_command="uv --version",
         prereq_hint="Prints the installed uv version (for example uv 0.5+).",
         compatible_providers=frozenset(
-            {"gemini", "anthropic", "openai", "deepseek", "xai", "ollama"}
+            {"gemini", "anthropic", "openai", "deepseek", "zhipu", "xai", "ollama"}
         ),
     ),
 )
@@ -181,7 +167,7 @@ _CLI_TOOL_SPEC_MAP: Final[dict[str, _CliToolSpec]] = {
 SUPPORTED_CLI_TOOL_IDS: Final[tuple[str, ...]] = tuple(
     spec.tool_id for spec in _CLI_TOOL_SPECS
 )
-CORE_CLI_TOOL_IDS: Final[frozenset[str]] = frozenset({"antigravity", "gemini_cli"})
+CORE_CLI_TOOL_IDS: Final[frozenset[str]] = frozenset({"codex", "claude_code"})
 
 
 def _build_setup_steps(spec: _CliToolSpec) -> list[CliSetupStep]:
@@ -204,14 +190,14 @@ def _build_setup_steps(spec: _CliToolSpec) -> list[CliSetupStep]:
         else:
             step3 = CliSetupStep(
                 step_number=3,
-                title="Verify Session Quota Login",
+                title="Sign In with Claude Code",
                 description=(
-                    f"{spec.display_name} runs on your active Antigravity session quota "
-                    "— no paid API key is required."
+                    f"{spec.display_name} runs read-only plan audits using your local "
+                    "Claude Code subscription login."
                 ),
-                command=f"{spec.binary_names[0]} models",
+                command="claude login",
                 verification_hint=(
-                    "Lists your Antigravity session quota models without API key prompts."
+                    "Opens your browser for Claude login without storing API keys in Gladron."
                 ),
             )
     else:
@@ -291,7 +277,7 @@ def _compatible_models(
     ]
     options.sort(
         key=lambda opt: (
-            opt.provider not in ("antigravity_cli", "codex_cli"),
+            opt.provider not in ("codex_cli", "claude_cli"),
             not opt.recommended,
             opt.provider,
             opt.id,
@@ -305,10 +291,10 @@ def _resolve_binary(binary_names: tuple[str, ...]) -> str | None:
         resolved = shutil.which(binary)
         if resolved is not None:
             return str(Path(resolved))
-    if any(Path(name.strip()).stem.lower() in ("agy", "antigravity") for name in binary_names):
-        return resolve_agy_binary(binary_names)
     if any(Path(name.strip()).stem.lower() == "codex" for name in binary_names):
         return resolve_codex_binary()
+    if any(Path(name.strip()).stem.lower() == "claude" for name in binary_names):
+        return resolve_claude_binary()
     return None
 
 
@@ -486,28 +472,13 @@ def probe_cli_tool(
     )
 
 
-def _fetch_live_agy_models(resolved_path: str) -> list[ModelInfo]:
-    """Query `agy models` with bounded timeout and return parsed ModelInfo entries."""
-    try:
-        res = safe_run(
-            [str(Path(resolved_path)), "models"],
-            cwd=Path.cwd(),
-            timeout_s=15.0,
-        )
-    except (GladronError, OSError):
-        return []
-    if res.timed_out or res.returncode != 0:
-        return []
-    return parse_agy_models_output(res.stdout)
-
-
 def sync_cli_tool_models(
     tool_id: str,
     registry: ModelRegistry,
     *,
     custom_manifests: Sequence[CliManifest] = (),
 ) -> tuple[CliToolEntry, str]:
-    """Refresh available models for a coding CLI tool using live CLI query when supported."""
+    """Refresh available models for a coding CLI tool from the registry cache."""
     spec = _CLI_TOOL_SPEC_MAP.get(tool_id)
     if spec is None:
         custom_map = {m.name: m for m in custom_manifests}
@@ -527,18 +498,6 @@ def sync_cli_tool_models(
     version = _probe_binary_version(resolved_path) if resolved_path is not None else None
     all_models = list(registry.list())
     sync_source = "registry_cache"
-
-    if tool_id == "antigravity" and resolved_path is not None:
-        live_models = _fetch_live_agy_models(resolved_path)
-        if live_models:
-            sync_source = "live_cli"
-            seen_live = {m.id for m in live_models}
-            remaining = [
-                m
-                for m in all_models
-                if not (m.provider == "antigravity_cli" and m.id in seen_live)
-            ]
-            all_models = [*live_models, *remaining]
 
     entry = CliToolEntry(
         tool_id=spec.tool_id,

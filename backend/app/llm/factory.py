@@ -17,40 +17,97 @@ from app.core.errors import ValidationFailure
 from app.core.ids import utcnow
 from app.core.security import SecretVault
 from app.db.models_core import Project
-from app.llm.execution_mode import (
-    build_cli_mode_routes,
-    pick_cli_default_models,
-    resolve_mode_default_routes,
-)
-from app.llm.execution_mode import (
-    has_any_configured_api_key as _has_any_api_key,
-)
+from app.llm.cli_backends import ClaudeCliProvider, CodexCliProvider
 from app.llm.model_sync import (
     global_model_tiers_path,
+    is_cli_provider_available,
     load_global_model_tiers,
     resolve_project_model_tiers,
     tiers_to_legacy_routes,
 )
 from app.llm.providers.anthropic import AnthropicProvider
-from app.llm.providers.antigravity_cli import AntigravityCliProvider
-from app.llm.providers.codex_cli import CodexCliProvider
 from app.llm.providers.gemini import GeminiProvider
 from app.llm.providers.openai_compat import PRESETS, OpenAICompatProvider
-from app.llm.registry import DEFAULT_OVERRIDES_PATH, ModelRegistry, load_overrides
+from app.llm.registry import (
+    DEFAULT_OVERRIDES_PATH,
+    ModelRegistry,
+    load_overrides,
+    seed_models_for_provider,
+)
 from app.llm.router import LLMRouter, Route, RouterSettings
-from app.llm.types import PURPOSES, ProviderClient, infer_model_family
+from app.llm.types import PURPOSES, ModelInfo, ProviderClient, infer_model_family
 
 _SEED_MODELS, _ = load_overrides(DEFAULT_OVERRIDES_PATH)
 _BUILTIN_CLI_PROVIDER_FACTORIES: Final[dict[str, Callable[[], ProviderClient]]] = {
-    "antigravity_cli": AntigravityCliProvider,
     "codex_cli": CodexCliProvider,
+    "claude_cli": ClaudeCliProvider,
 }
 
-(
-    DEFAULT_ANTIGRAVITY_MODEL,
-    DEFAULT_ANTIGRAVITY_REVIEWER_MODEL,
-    DEFAULT_ANTIGRAVITY_ALT_REVIEWER_MODEL,
-) = pick_cli_default_models("antigravity_cli", _SEED_MODELS)
+_CODEX_SEED: Final[tuple[ModelInfo, ...]] = seed_models_for_provider("codex_cli")
+_CLAUDE_SEED: Final[tuple[ModelInfo, ...]] = seed_models_for_provider("claude_cli")
+DEFAULT_CLI_CODER_MODEL: Final[str] = (
+    _CODEX_SEED[1].id if len(_CODEX_SEED) > 1 else (_CODEX_SEED[0].id if _CODEX_SEED else "")
+)
+DEFAULT_CLI_REVIEWER_MODEL: Final[str] = _CLAUDE_SEED[0].id if _CLAUDE_SEED else ""
+
+
+def _pick_cli_default_models(
+    provider_id: str,
+    models: Sequence[ModelInfo],
+    *,
+    coder_model: str | None = None,
+) -> tuple[str, str]:
+    same = [m for m in models if m.provider == provider_id]
+    coder = coder_model.strip() if coder_model and coder_model.strip() else ""
+    if not coder:
+        coder = same[0].id if same else DEFAULT_CLI_CODER_MODEL
+    coder_fam = infer_model_family(provider_id, coder)
+    cross = [m for m in models if infer_model_family(m.provider, m.id) != coder_fam]
+    reviewer = cross[0].id if cross else DEFAULT_CLI_REVIEWER_MODEL
+    return coder, reviewer
+
+
+def _build_default_routes_for_provider(
+    provider_id: str,
+    models: Sequence[ModelInfo],
+    *,
+    coder_model: str | None = None,
+    reviewer_model: str | None = None,
+) -> dict[str, Route]:
+    coder, auto_rev = _pick_cli_default_models(provider_id, models, coder_model=coder_model)
+    rev_model = reviewer_model.strip() if reviewer_model and reviewer_model.strip() else auto_rev
+    rev_prov = "claude_cli" if provider_id == "codex_cli" else "codex_cli"
+    routes: dict[str, Route] = {}
+    for purpose in PURPOSES:
+        if purpose in ("audit", "red_team"):
+            routes[purpose] = Route(provider=rev_prov, model=rev_model)
+        else:
+            routes[purpose] = Route(provider=provider_id, model=coder)
+    return routes
+
+
+def _resolve_mode_default_routes(
+    *,
+    s_json: Mapping[str, object],
+    vault: SecretVault,
+    providers: Mapping[str, ProviderClient],
+    vault_key_names: Mapping[str, str],
+    models: Sequence[ModelInfo],
+    global_mode: ExecutionMode = DEFAULT_EXECUTION_MODE,
+) -> tuple[dict[str, Route], str]:
+    _ = s_json
+    if global_mode in ("cli", "hybrid"):
+        for cli_id in ("codex_cli", "claude_cli"):
+            client = providers.get(cli_id)
+            if client is not None and is_cli_provider_available(client):
+                return _build_default_routes_for_provider(cli_id, models), cli_id
+    for brand_id, vk in vault_key_names.items():
+        if vault.has(vk) or vault.has(brand_id):
+            brand_models = [m for m in models if m.provider == brand_id]
+            if brand_models:
+                chosen = brand_models[0].id
+                return {p: Route(provider=brand_id, model=chosen) for p in PURPOSES}, brand_id
+    return _build_default_routes_for_provider("codex_cli", models), "seed_default"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +145,13 @@ PROVIDER_BRANDS: Final[tuple[ProviderBrand, ...]] = (
         id="deepseek",
         label="DeepSeek",
         vault_key="llm.deepseek",
+        keyless=False,
+        local=False,
+    ),
+    ProviderBrand(
+        id="zhipu",
+        label="Zhipu · GLM",
+        vault_key="llm.zhipu",
         keyless=False,
         local=False,
     ),
@@ -134,15 +198,15 @@ PROVIDER_BRANDS: Final[tuple[ProviderBrand, ...]] = (
         local=True,
     ),
     ProviderBrand(
-        id="antigravity_cli",
-        label="Antigravity · Session Quota",
+        id="codex_cli",
+        label="ChatGPT Pro · Codex CLI",
         vault_key=None,
         keyless=True,
         local=False,
     ),
     ProviderBrand(
-        id="codex_cli",
-        label="ChatGPT Pro · Codex CLI",
+        id="claude_cli",
+        label="Claude Code · Plan CLI",
         vault_key=None,
         keyless=True,
         local=False,
@@ -273,17 +337,7 @@ def build_providers(
 
 def has_any_configured_api_key(vault: SecretVault) -> bool:
     """Return True when at least one keyed LLM brand has a stored key in the vault."""
-    return _has_any_api_key(vault, VAULT_KEY_NAMES)
-
-
-def pick_cross_family_antigravity_model(coder_model: str) -> str:
-    """Select an Antigravity session model from a distinct family for independent review."""
-    _coder, reviewer, _alt = pick_cli_default_models(
-        "antigravity_cli",
-        _SEED_MODELS,
-        coder_model=coder_model,
-    )
-    return reviewer
+    return any(vault.has(vk) or vault.has(brand_id) for brand_id, vk in VAULT_KEY_NAMES.items())
 
 
 def build_zero_key_default_routes(
@@ -291,9 +345,9 @@ def build_zero_key_default_routes(
     coder_model: str | None = None,
     reviewer_model: str | None = None,
 ) -> dict[str, Route]:
-    """Build default all-purpose routes backed by CLI session quota."""
-    return build_cli_mode_routes(
-        "antigravity_cli",
+    """Build default all-purpose routes backed by read-only CLI subscription quota."""
+    return _build_default_routes_for_provider(
+        "codex_cli",
         _SEED_MODELS,
         coder_model=coder_model,
         reviewer_model=reviewer_model,
@@ -310,11 +364,10 @@ def resolve_project_zero_key_routes(
 ) -> dict[str, Route]:
     """Resolve CLI default routes according to execution mode and Vault keys."""
     models = registry.list() if registry is not None else _SEED_MODELS
-    routes, _source = resolve_mode_default_routes(
+    routes, _source = _resolve_mode_default_routes(
         s_json=s_json,
         vault=vault,
         providers=providers,
-        brands=PROVIDER_BRANDS,
         vault_key_names=VAULT_KEY_NAMES,
         models=models,
         global_mode=global_mode,
@@ -339,11 +392,10 @@ def make_execution_mode_default_routes_fn(
                 return {}
             s_json = proj.settings_json if isinstance(proj.settings_json, dict) else {}
             models = registry.list() if registry is not None else _SEED_MODELS
-            routes, _source = resolve_mode_default_routes(
+            routes, _source = _resolve_mode_default_routes(
                 s_json=s_json,
                 vault=vault,
                 providers=providers,
-                brands=PROVIDER_BRANDS,
                 vault_key_names=VAULT_KEY_NAMES,
                 models=models,
                 global_mode=global_mode_getter(),
@@ -351,20 +403,6 @@ def make_execution_mode_default_routes_fn(
             return routes
 
     return _resolve
-
-
-def make_antigravity_default_routes_fn(
-    *,
-    session_factory: sessionmaker[Session],
-    vault: SecretVault,
-    providers: Mapping[str, ProviderClient],
-) -> Callable[[str], Mapping[str, Route]]:
-    """Backwards-compatible alias for make_execution_mode_default_routes_fn."""
-    return make_execution_mode_default_routes_fn(
-        session_factory=session_factory,
-        vault=vault,
-        providers=providers,
-    )
 
 
 def load_routes_from_db(
@@ -474,9 +512,11 @@ def load_settings_from_db(
             cli_tool = cli_cfg.get("active_tool_id")
             cli_model = cli_cfg.get("active_model_id")
             if isinstance(cli_model, str) and cli_model.strip():
-                worker_fam = infer_model_family("antigravity_cli", cli_model.strip())
-            elif cli_tool == "antigravity":
-                worker_fam = infer_model_family("antigravity_cli", DEFAULT_ANTIGRAVITY_MODEL)
+                worker_fam = infer_model_family("codex_cli", cli_model.strip())
+            elif cli_tool == "codex":
+                worker_fam = infer_model_family("codex_cli", DEFAULT_CLI_CODER_MODEL)
+            elif cli_tool == "claude_code":
+                worker_fam = infer_model_family("claude_cli", DEFAULT_CLI_REVIEWER_MODEL)
         return RouterSettings(
             daily_budget_usd=daily_budget_usd,
             local_only=local_only,
@@ -511,10 +551,11 @@ def build_router(
     )
     fallback_routes = default_routes_for
     if fallback_routes is None and auto_zero_key_defaults:
-        fallback_routes = make_antigravity_default_routes_fn(
+        fallback_routes = make_execution_mode_default_routes_fn(
             session_factory=session_factory,
             vault=vault,
             providers=providers,
+            registry=registry,
         )
     r_for = (
         routes_for

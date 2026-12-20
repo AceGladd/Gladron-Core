@@ -108,19 +108,109 @@ def _parse_overrides_file(
                     tags.append(t)
 
             cw = entry.get("context_window")
-            context_window = int(cw) if isinstance(cw, (int, float)) else None
+            context_window = (
+                int(cw) if isinstance(cw, (int, float)) and not isinstance(cw, bool) else None
+            )
+
+            max_out_raw = entry.get("max_output_tokens")
+            if max_out_raw is not None and (
+                isinstance(max_out_raw, bool)
+                or not isinstance(max_out_raw, int)
+                or max_out_raw <= 0
+            ):
+                raise ValidationFailure(
+                    f"max_output_tokens must be a positive int in {prov_clean}/{mid_clean}"
+                )
+            max_output_tokens = max_out_raw if isinstance(max_out_raw, int) else None
 
             in_p = entry.get("input_price_per_mtok")
-            input_price = float(in_p) if isinstance(in_p, (int, float)) else None
+            input_price = (
+                float(in_p) if isinstance(in_p, (int, float)) and not isinstance(in_p, bool) else None
+            )
 
             out_p = entry.get("output_price_per_mtok")
-            output_price = float(out_p) if isinstance(out_p, (int, float)) else None
+            output_price = (
+                float(out_p)
+                if isinstance(out_p, (int, float)) and not isinstance(out_p, bool)
+                else None
+            )
 
             cr_p = entry.get("cache_read_price_per_mtok")
-            cache_read_price = float(cr_p) if isinstance(cr_p, (int, float)) else None
+            cache_read_price = (
+                float(cr_p) if isinstance(cr_p, (int, float)) and not isinstance(cr_p, bool) else None
+            )
 
             cw_p = entry.get("cache_write_price_per_mtok")
-            cache_write_price = float(cw_p) if isinstance(cw_p, (int, float)) else None
+            cache_write_price = (
+                float(cw_p) if isinstance(cw_p, (int, float)) and not isinstance(cw_p, bool) else None
+            )
+
+            zdr_raw = entry.get("zdr_supported", False)
+            if not isinstance(zdr_raw, bool):
+                raise ValidationFailure(
+                    f"zdr_supported must be a bool in {prov_clean}/{mid_clean}"
+                )
+
+            ret_warn_raw = entry.get("retention_warning")
+            if ret_warn_raw is not None and not isinstance(ret_warn_raw, str):
+                raise ValidationFailure(
+                    f"retention_warning must be a string in {prov_clean}/{mid_clean}"
+                )
+            retention_warning = (
+                ret_warn_raw.strip()
+                if isinstance(ret_warn_raw, str) and ret_warn_raw.strip()
+                else None
+            )
+
+            cliff_tok_raw = entry.get("price_cliff_tokens")
+            if cliff_tok_raw is not None and (
+                isinstance(cliff_tok_raw, bool)
+                or not isinstance(cliff_tok_raw, int)
+                or cliff_tok_raw <= 0
+            ):
+                raise ValidationFailure(
+                    f"price_cliff_tokens must be a positive int in {prov_clean}/{mid_clean}"
+                )
+            price_cliff_tokens = cliff_tok_raw if isinstance(cliff_tok_raw, int) else None
+
+            cliff_mult_raw = entry.get("price_cliff_multiplier")
+            if cliff_mult_raw is not None and (
+                isinstance(cliff_mult_raw, bool)
+                or not isinstance(cliff_mult_raw, (int, float))
+                or float(cliff_mult_raw) < 1.0
+            ):
+                raise ValidationFailure(
+                    f"price_cliff_multiplier must be >= 1.0 in {prov_clean}/{mid_clean}"
+                )
+            price_cliff_multiplier = (
+                float(cliff_mult_raw) if isinstance(cliff_mult_raw, (int, float)) else None
+            )
+
+            strip_raw = entry.get("strip_sampling_params", False)
+            if not isinstance(strip_raw, bool):
+                raise ValidationFailure(
+                    f"strip_sampling_params must be a bool in {prov_clean}/{mid_clean}"
+                )
+
+            num_ctx_raw = entry.get("default_num_ctx")
+            if num_ctx_raw is not None and (
+                isinstance(num_ctx_raw, bool)
+                or not isinstance(num_ctx_raw, int)
+                or num_ctx_raw < 1024
+            ):
+                raise ValidationFailure(
+                    f"default_num_ctx must be an int >= 1024 in {prov_clean}/{mid_clean}"
+                )
+            default_num_ctx = num_ctx_raw if isinstance(num_ctx_raw, int) else None
+
+            effort_raw = entry.get("effort_tiers", [])
+            if not isinstance(effort_raw, list) or not all(
+                isinstance(e, str) and e.strip() for e in effort_raw
+            ):
+                raise ValidationFailure(
+                    f"effort_tiers must be a list of non-empty strings in {prov_clean}/{mid_clean}"
+                )
+            effort_tiers = [e.strip() for e in effort_raw]
 
             src_raw = entry.get("source")
             if src_raw is not None and not isinstance(src_raw, str):
@@ -145,10 +235,18 @@ def _parse_overrides_file(
                     id=mid_clean,
                     provider=prov_clean,
                     context_window=context_window,
+                    max_output_tokens=max_output_tokens,
                     input_price_per_mtok=input_price,
                     output_price_per_mtok=output_price,
                     cache_read_price_per_mtok=cache_read_price,
                     cache_write_price_per_mtok=cache_write_price,
+                    zdr_supported=zdr_raw,
+                    retention_warning=retention_warning,
+                    price_cliff_tokens=price_cliff_tokens,
+                    price_cliff_multiplier=price_cliff_multiplier,
+                    strip_sampling_params=strip_raw,
+                    default_num_ctx=default_num_ctx,
+                    effort_tiers=effort_tiers,
                     tags=tags,
                 )
             )
@@ -307,6 +405,11 @@ def _merge_live_model_info(existing: ModelInfo, incoming: ModelInfo) -> ModelInf
             if incoming.context_window is not None
             else existing.context_window
         ),
+        max_output_tokens=(
+            incoming.max_output_tokens
+            if incoming.max_output_tokens is not None
+            else existing.max_output_tokens
+        ),
         input_price_per_mtok=(
             incoming.input_price_per_mtok
             if incoming.input_price_per_mtok is not None
@@ -327,6 +430,25 @@ def _merge_live_model_info(existing: ModelInfo, incoming: ModelInfo) -> ModelInf
             if incoming.cache_write_price_per_mtok is not None
             else existing.cache_write_price_per_mtok
         ),
+        zdr_supported=incoming.zdr_supported or existing.zdr_supported,
+        retention_warning=incoming.retention_warning or existing.retention_warning,
+        price_cliff_tokens=(
+            incoming.price_cliff_tokens
+            if incoming.price_cliff_tokens is not None
+            else existing.price_cliff_tokens
+        ),
+        price_cliff_multiplier=(
+            incoming.price_cliff_multiplier
+            if incoming.price_cliff_multiplier is not None
+            else existing.price_cliff_multiplier
+        ),
+        strip_sampling_params=incoming.strip_sampling_params or existing.strip_sampling_params,
+        default_num_ctx=(
+            incoming.default_num_ctx
+            if incoming.default_num_ctx is not None
+            else existing.default_num_ctx
+        ),
+        effort_tiers=list(incoming.effort_tiers or existing.effort_tiers),
         tags=merged_tags,
     )
 
@@ -497,10 +619,36 @@ class ModelRegistry:
                     id=base_m.id,
                     provider=base_m.provider,
                     context_window=new_cw,
+                    max_output_tokens=(
+                        base_m.max_output_tokens
+                        if base_m.max_output_tokens is not None
+                        else ov.max_output_tokens
+                    ),
                     input_price_per_mtok=new_in_price,
                     output_price_per_mtok=new_out_price,
                     cache_read_price_per_mtok=new_cache_read_price,
                     cache_write_price_per_mtok=new_cache_write_price,
+                    zdr_supported=base_m.zdr_supported or ov.zdr_supported,
+                    retention_warning=ov.retention_warning or base_m.retention_warning,
+                    price_cliff_tokens=(
+                        ov.price_cliff_tokens
+                        if ov.price_cliff_tokens is not None
+                        else base_m.price_cliff_tokens
+                    ),
+                    price_cliff_multiplier=(
+                        ov.price_cliff_multiplier
+                        if ov.price_cliff_multiplier is not None
+                        else base_m.price_cliff_multiplier
+                    ),
+                    strip_sampling_params=(
+                        ov.strip_sampling_params or base_m.strip_sampling_params
+                    ),
+                    default_num_ctx=(
+                        ov.default_num_ctx
+                        if ov.default_num_ctx is not None
+                        else base_m.default_num_ctx
+                    ),
+                    effort_tiers=list(base_m.effort_tiers or ov.effort_tiers),
                     tags=combined_tags,
                 )
             else:
@@ -810,3 +958,156 @@ class ModelRegistry:
         if ts is None:
             return None
         return max(0.0, self.clock() - ts)
+
+
+async def discover_ollama_tags(
+    base_url: str = "http://localhost:11434",
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float = 5.0,
+) -> list[str]:
+    """Query local Ollama GET /api/tags and return sorted installed model names."""
+    url = f"{base_url.rstrip('/').removesuffix('/v1')}/api/tags"
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+            resp = await client.get(url)
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+    except (httpx.HTTPError, OSError, ValueError, TypeError):
+        return []
+    if not isinstance(payload, Mapping):
+        return []
+    models_raw = payload.get("models")
+    if not isinstance(models_raw, list):
+        return []
+    names: list[str] = []
+    for item in models_raw:
+        if isinstance(item, Mapping):
+            name = item.get("name")
+            if isinstance(name, str) and name.strip() and name.strip() not in names:
+                names.append(name.strip())
+    return sorted(names)
+
+
+async def inspect_ollama_ps(
+    base_url: str = "http://localhost:11434",
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float = 5.0,
+) -> list[dict[str, object]]:
+    """Query local Ollama GET /api/ps and return active loaded model runtime entries."""
+    url = f"{base_url.rstrip('/').removesuffix('/v1')}/api/ps"
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+            resp = await client.get(url)
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+    except (httpx.HTTPError, OSError, ValueError, TypeError):
+        return []
+    if not isinstance(payload, Mapping):
+        return []
+    models_raw = payload.get("models")
+    if not isinstance(models_raw, list):
+        return []
+    return [dict(item) for item in models_raw if isinstance(item, Mapping)]
+
+
+async def discover_provider_models(
+    provider_name: str,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float = 10.0,
+) -> list[str]:
+    """Dynamically discover models via Ollama /api/tags or keyed /v1/models endpoints."""
+    prov = provider_name.strip().lower()
+    if prov == "ollama":
+        return await discover_ollama_tags(
+            base_url or "http://localhost:11434",
+            transport=transport,
+            timeout_s=min(timeout_s, 5.0),
+        )
+    if not api_key or not api_key.strip():
+        return []
+    if prov == "anthropic":
+        url = f"{(base_url or 'https://api.anthropic.com/v1').rstrip('/')}/models"
+        headers = {"x-api-key": api_key.strip(), "anthropic-version": "2023-06-01"}
+    elif prov == "openai":
+        url = f"{(base_url or 'https://api.openai.com/v1').rstrip('/')}/models"
+        headers = {"Authorization": f"Bearer {api_key.strip()}"}
+    else:
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+    except (httpx.HTTPError, OSError, ValueError, TypeError):
+        return []
+    if not isinstance(payload, Mapping):
+        return []
+    items = payload.get("data")
+    if not isinstance(items, list):
+        return []
+    ids: list[str] = []
+    for item in items:
+        if isinstance(item, Mapping):
+            mid = item.get("id")
+            if isinstance(mid, str) and mid.strip() and mid.strip() not in ids:
+                ids.append(mid.strip())
+    return sorted(ids)
+
+
+_SEED_CACHE: list[ModelInfo] | None = None
+
+
+def _all_seed_models() -> list[ModelInfo]:
+    global _SEED_CACHE
+    if _SEED_CACHE is None:
+        models, _, _ = _parse_overrides_file(DEFAULT_OVERRIDES_PATH)
+        _SEED_CACHE = models
+    return list(_SEED_CACHE)
+
+
+def seed_models_for_provider(provider: str) -> tuple[ModelInfo, ...]:
+    """Return curated seed ModelInfo entries from models.toml for one provider."""
+    target = provider.strip().lower()
+    return tuple(m for m in _all_seed_models() if m.provider.lower() == target)
+
+
+def seed_strip_sampling_models() -> frozenset[str]:
+    """Return lowercase model IDs from models.toml requiring temperature/top_p stripping."""
+    return frozenset(m.id.strip().lower() for m in _all_seed_models() if m.strip_sampling_params)
+
+
+def seed_flat_rate_recommendations() -> tuple[str, ...]:
+    """Return flat-rate >=1M context models without a price cliff (Google + Anthropic ZDR)."""
+    models = _all_seed_models()
+    flat = [
+        m
+        for m in models
+        if (m.context_window or 0) >= 1_000_000 and m.price_cliff_tokens is None
+    ]
+    gem = [
+        m.id
+        for m in sorted(
+            (m for m in flat if m.provider == "gemini" and "reasoning" in m.tags),
+            key=lambda x: x.input_price_per_mtok or 0.0,
+        )
+    ]
+    ant = [
+        m.id
+        for m in sorted(
+            (m for m in flat if m.provider == "anthropic" and m.zdr_supported),
+            key=lambda x: -(x.input_price_per_mtok or 0.0),
+        )
+    ]
+    ordered: list[str] = []
+    for mid in (*gem[:2], *ant[:1]):
+        if mid not in ordered:
+            ordered.append(mid)
+    return tuple(ordered)

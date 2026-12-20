@@ -17,8 +17,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.health import register_active_task_counter
@@ -32,14 +33,17 @@ from app.core.deep_analyzer import (
     SynthesisLLMRouter,
     ToolCheckRecord,
 )
+from app.core.enums import RunState
 from app.core.errors import (
     ExecError,
     ExecTimeoutError,
     GladronError,
     NotFoundError,
+    ValidationFailure,
 )
 from app.core.event_log import EventLog
-from app.core.ids import to_iso_z, utcnow
+from app.core.event_schema import ProjectCreated, emit
+from app.core.ids import new_id, to_iso_z, utcnow
 from app.core.middleware import make_auth_dependency
 from app.core.paths import resolve_within
 from app.core.safe_exec import ExecResult, safe_run
@@ -52,7 +56,7 @@ from app.core.workspace import (
     inspect_folder,
     is_skipped_dir,
 )
-from app.db import models_core
+from app.db import models_core, models_ext
 from app.db.session import session_scope
 from app.memory.actor import UserActor
 from app.memory.brain_store import BrainStore
@@ -65,14 +69,150 @@ __all__ = [
     "AnalysisStatusResponse",
     "ApproveAnalysisRequest",
     "ApproveAnalysisResponse",
+    "CreateProjectRequest",
+    "DeleteProjectResponse",
     "FolderInspectionResponse",
     "InspectRequest",
     "MapBuilder",
+    "PatchProjectRequest",
     "PickFolderResponse",
     "PrepareProjectRequest",
     "PrepareProjectStatusResponse",
+    "ProjectItemResponse",
+    "ProjectPermissionsPayload",
     "build_workspace_router",
 ]
+
+_ALLOWED_STAGE_KEYS: Final[frozenset[str]] = frozenset({"planning", "coder", "tester", "reviewer"})
+
+
+class ProjectPermissionsPayload(FrozenModel):
+    """Per-project workspace access and execution sandbox permissions."""
+
+    workspace_scope: Literal["repo_only", "repo_and_docs", "custom"] = "custom"
+    allow_external_dirs: bool = True
+    terminal_sandbox: Literal["workspace_write", "read_only", "unrestricted"] = "unrestricted"
+    network_access: bool = True
+    enforce_git_hooks: bool = True
+
+
+class CreateProjectRequest(FrozenModel):
+    name: str = Field(min_length=1, max_length=200)
+    repo_path: str = Field(min_length=1)
+    base_branch: str = Field(default="main", min_length=1)
+
+
+class ProjectItemResponse(FrozenModel):
+    id: str
+    name: str
+    repo_path: str
+    base_branch: str
+    created_at: str
+    onboarding_status: str = "ready"
+    is_existing_codebase: bool = False
+    auto_pilot: bool = False
+    execution_policy: Literal["turbo", "manual"] = "manual"
+    is_prepared: bool = False
+    model_preference: str | None = None
+    reviewer_preference: str | None = None
+    stage_models: dict[str, str] = Field(default_factory=dict)
+    permissions: ProjectPermissionsPayload = Field(default_factory=ProjectPermissionsPayload)
+
+
+class DeleteProjectResponse(FrozenModel):
+    deleted: bool
+    project_id: str
+
+
+class PatchProjectRequest(FrozenModel):
+    """Partial update payload for project permissions, policy, and stage model routing."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    auto_pilot: bool | None = None
+    execution_policy: Literal["turbo", "manual"] | None = None
+    model_preference: str | None = None
+    reviewer_preference: str | None = None
+    stage_models: dict[str, str] | None = None
+    permissions: ProjectPermissionsPayload | None = None
+
+
+def _onboarding_summary(project: models_core.Project) -> tuple[str, bool]:
+    raw = project.settings_json or {}
+    block = raw.get("onboarding")
+    if not isinstance(block, dict):
+        return ("ready", False)
+    status = block.get("status")
+    onboarding_status = status if isinstance(status, str) else "ready"
+    is_existing = block.get("is_existing_codebase") is True
+    return (onboarding_status, is_existing)
+
+
+def _is_project_prepared(project: models_core.Project) -> bool:
+    settings_map = project.settings_json if isinstance(project.settings_json, dict) else {}
+    raw_prepared = settings_map.get("prepared")
+    if isinstance(raw_prepared, bool):
+        return raw_prepared
+    onboarding = settings_map.get("onboarding")
+    return bool(
+        isinstance(onboarding, Mapping)
+        and onboarding.get("status") == "ready"
+        and onboarding.get("analyzed_at")
+    )
+
+
+def _project_to_item_response(project: models_core.Project) -> ProjectItemResponse:
+    onboarding_status, is_existing = _onboarding_summary(project)
+    settings_map = project.settings_json if isinstance(project.settings_json, dict) else {}
+
+    raw_policy = settings_map.get("execution_policy")
+    execution_policy: Literal["turbo", "manual"] = (
+        "turbo"
+        if raw_policy == "turbo" or (raw_policy is None and bool(project.auto_pilot))
+        else "manual"
+    )
+
+    raw_model_pref = settings_map.get("model_preference")
+    model_preference = (
+        raw_model_pref.strip() if isinstance(raw_model_pref, str) and raw_model_pref.strip() else None
+    )
+    raw_reviewer_pref = settings_map.get("reviewer_preference")
+    reviewer_preference = (
+        raw_reviewer_pref.strip()
+        if isinstance(raw_reviewer_pref, str) and raw_reviewer_pref.strip()
+        else None
+    )
+
+    raw_stage_models = settings_map.get("stage_models")
+    stage_models: dict[str, str] = {}
+    if isinstance(raw_stage_models, Mapping):
+        for k, v in raw_stage_models.items():
+            if isinstance(k, str) and k in _ALLOWED_STAGE_KEYS and isinstance(v, str) and v.strip():
+                stage_models[k] = v.strip()
+
+    permissions = ProjectPermissionsPayload()
+    raw_perms = settings_map.get("permissions")
+    if isinstance(raw_perms, Mapping):
+        try:
+            permissions = ProjectPermissionsPayload.model_validate(dict(raw_perms))
+        except Exception as exc:
+            logger.debug("Ignoring invalid permissions metadata for %s: %s", project.id, exc)
+
+    return ProjectItemResponse(
+        id=project.id,
+        name=project.name,
+        repo_path=str(project.target_repo_path),
+        base_branch=project.base_branch,
+        created_at=to_iso_z(project.created_at),
+        onboarding_status=onboarding_status,
+        is_existing_codebase=is_existing,
+        auto_pilot=bool(project.auto_pilot),
+        execution_policy=execution_policy,
+        is_prepared=_is_project_prepared(project),
+        model_preference=model_preference,
+        reviewer_preference=reviewer_preference,
+        stage_models=stage_models,
+        permissions=permissions,
+    )
 
 ANALYSIS_FILE: Final[str] = "PROJECT_ANALYSIS.md"
 BRAIN_DIR_NAME: Final[str] = ".gladron_brain"
@@ -990,6 +1130,167 @@ def build_workspace_router(
         tags=["workspace"],
         dependencies=[Depends(make_auth_dependency(token_auth))],
     )
+
+    @router.get("/api/projects", response_model=list[ProjectItemResponse])
+    async def list_projects() -> list[ProjectItemResponse]:
+        with session_scope(session_factory) as session:
+            projects = session.scalars(
+                select(models_core.Project).order_by(models_core.Project.created_at.asc())
+            ).all()
+            return [_project_to_item_response(p) for p in projects]
+
+    @router.post("/api/projects", response_model=ProjectItemResponse)
+    async def create_project(body: CreateProjectRequest) -> ProjectItemResponse:
+        resolved = resolve_within(body.repo_path, roots, must_exist=False)
+        inspection = await asyncio.to_thread(inspect_folder, resolved)
+        existing_codebase = not inspection.is_empty
+        onboarding_status = "pending_approval" if existing_codebase else "ready"
+
+        if not existing_codebase:
+            resolved.mkdir(parents=True, exist_ok=True)
+            brain_dir = resolved / BRAIN_DIR_NAME
+            brain_dir.mkdir(parents=True, exist_ok=True)
+
+        onboarding: dict[str, object] = {
+            "status": onboarding_status,
+            "is_existing_codebase": existing_codebase,
+        }
+
+        pid = new_id()
+        with session_scope(session_factory) as session:
+            proj = models_core.Project(
+                id=pid,
+                name=body.name,
+                target_repo_path=str(resolved),
+                base_branch=body.base_branch,
+                run_state=RunState.IDLE,
+                run_version=1,
+                auto_pilot=False,
+                settings_json={"onboarding": onboarding, "prepared": False},
+            )
+            session.add(proj)
+            session.flush()
+
+            if event_log is not None:
+                record = emit(
+                    event_log,
+                    session,
+                    project_id=pid,
+                    model=ProjectCreated(
+                        project_id=pid,
+                        name=proj.name,
+                        repo_path=str(resolved),
+                        base_branch=proj.base_branch,
+                    ),
+                )
+                session.flush()
+                if record is not None:
+                    event_log.publish(record)
+
+            return _project_to_item_response(proj)
+
+    @router.patch("/api/projects/{pid}", response_model=ProjectItemResponse)
+    async def patch_project(pid: str, body: PatchProjectRequest) -> ProjectItemResponse:
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, pid)
+            if project is None:
+                raise NotFoundError(f"project '{pid}' not found")
+
+            s_json: dict[str, object] = (
+                dict(project.settings_json)
+                if isinstance(project.settings_json, dict)
+                else {}
+            )
+
+            if body.name is not None:
+                project.name = body.name.strip()
+
+            if body.execution_policy is not None:
+                project.auto_pilot = body.execution_policy == "turbo"
+                s_json["execution_policy"] = body.execution_policy
+            elif body.auto_pilot is not None:
+                project.auto_pilot = body.auto_pilot
+                s_json["execution_policy"] = "turbo" if body.auto_pilot else "manual"
+
+            if body.stage_models is not None:
+                sanitized_stages: dict[str, str] = {}
+                for stage_key, route_val in body.stage_models.items():
+                    clean_key = stage_key.strip()
+                    if clean_key not in _ALLOWED_STAGE_KEYS:
+                        raise ValidationFailure(
+                            f"Unsupported stage key '{stage_key}'",
+                            details={
+                                "stage": stage_key,
+                                "allowed": sorted(_ALLOWED_STAGE_KEYS),
+                            },
+                        )
+                    clean_val = route_val.strip()
+                    if clean_val:
+                        sanitized_stages[clean_key] = clean_val
+                s_json["stage_models"] = sanitized_stages
+
+            if "model_preference" in body.model_fields_set:
+                pref = body.model_preference.strip() if body.model_preference else ""
+                if pref:
+                    s_json["model_preference"] = pref
+                else:
+                    s_json.pop("model_preference", None)
+
+            if "reviewer_preference" in body.model_fields_set:
+                rev_pref = body.reviewer_preference.strip() if body.reviewer_preference else ""
+                if rev_pref:
+                    s_json["reviewer_preference"] = rev_pref
+                else:
+                    s_json.pop("reviewer_preference", None)
+
+            if body.permissions is not None:
+                s_json["permissions"] = body.permissions.model_dump()
+
+            project.settings_json = s_json
+            session.flush()
+            return _project_to_item_response(project)
+
+    @router.delete("/api/projects/{pid}", response_model=DeleteProjectResponse)
+    async def delete_project(pid: str) -> DeleteProjectResponse:
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, pid)
+            if project is None:
+                raise NotFoundError(f"project '{pid}' not found")
+            session.delete(project)
+        return DeleteProjectResponse(deleted=True, project_id=pid)
+
+    @router.get("/api/projects/{pid}/events")
+    async def get_project_events(
+        pid: str,
+        since_seq: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[dict[str, object]]:
+        clamped_limit = min(limit, 500)
+        with session_scope(session_factory) as session:
+            project = session.get(models_core.Project, pid)
+            if project is None:
+                raise NotFoundError(f"project '{pid}' not found")
+
+            events = session.scalars(
+                select(models_ext.Event)
+                .where(models_ext.Event.project_id == pid, models_ext.Event.seq > since_seq)
+                .order_by(models_ext.Event.seq.asc())
+                .limit(clamped_limit)
+            ).all()
+
+            return [
+                {
+                    "id": e.id,
+                    "project_id": e.project_id,
+                    "seq": e.seq,
+                    "event_seq": e.seq,
+                    "type": e.type,
+                    "payload": e.payload_json,
+                    "hash": e.hash,
+                    "created_at": to_iso_z(e.created_at),
+                }
+                for e in events
+            ]
 
     @router.post("/api/workspace/pick-folder", response_model=PickFolderResponse)
     async def pick_folder() -> PickFolderResponse:

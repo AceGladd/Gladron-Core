@@ -9,7 +9,6 @@ from pathlib import Path
 from app.codemap.lsp_bridge import LspBridge
 from app.core.edit_engine import apply_edit, line_tag, render_hashlines, select_edit_strategy
 from app.core.output_externalizer import OutputExternalizer
-from app.core.verify_hardening import scan_diff_secrets
 from app.mcp_server.config_writer import write_workspace_mcp_config
 from app.mcp_server.server import build_v8_core_server
 from app.memory.context_builder import estimate_tokens
@@ -148,28 +147,3 @@ def test_mcp_5_tool_eager_budget_wired_lsp_bridge_and_config_writer(tmp_path: Pa
     parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
     assert "gladron" in parsed["mcpServers"]
     assert "--repo-root" in parsed["mcpServers"]["gladron"]["args"]
-
-
-def test_two_tier_secret_scanner_hard_vs_soft() -> None:
-    # HARD tier: fake AWS key & private key block -> blocked=True
-    hard_diff = (
-        "--- a/backend/app/config.py\n"
-        "+++ b/backend/app/config.py\n"
-        "@@ -1,2 +1,3 @@\n"
-        "+AWS_KEY = 'AKIA1234567890ABCDEF'\n"
-        "+PRIV = '-----BEGIN PRIVATE KEY-----'\n"
-    )
-    hard_res = scan_diff_secrets(hard_diff, changed_files=["backend/app/config.py"])
-    assert hard_res.blocked is True
-    assert len(hard_res.hard_findings) == 2
-
-    # SOFT tier: generic dummy key in tests/test_auth.py -> blocked=False with soft_warnings
-    soft_diff = (
-        "--- a/tests/test_auth.py\n"
-        "+++ b/tests/test_auth.py\n"
-        "@@ -1,1 +1,2 @@\n"
-        '+api_key = "test-dummy-key-123"\n'
-    )
-    soft_res = scan_diff_secrets(soft_diff, changed_files=["tests/test_auth.py"])
-    assert soft_res.blocked is False
-    assert len(soft_res.soft_warnings) == 1

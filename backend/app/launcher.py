@@ -13,7 +13,6 @@ is accepted and documented in docs/SECURITY.md (by milestone M12.7).
 from __future__ import annotations
 
 import argparse
-import asyncio
 import contextlib
 import hashlib
 import json
@@ -30,20 +29,18 @@ import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Final
 
 import uvicorn
 from PIL import Image
 
 from app.__main__ import assert_loopback
-from app.api.chats import cancel_chat_jobs
 from app.bootstrap import create_production_app
 from app.core.config import default_data_dir, ensure_data_dirs, load_settings
 from app.core.enums import RunState
 from app.core.errors import ExecError, GladronError, ValidationFailure
 from app.core.logging_setup import configure_logging
 from app.core.redactor import get_redactor
-from app.core.state_machine import is_terminal
 from app.core.winapi import (
     NamedMutex,
     find_top_window,
@@ -396,7 +393,7 @@ def _run_impl(
     if port > 0 and port != settings.api_port:
         settings = settings.model_copy(update={"api_port": port})
 
-    # 3. Create production app & runtime
+    # 3. Create production app & runtime (bootstrap honors GLADRON_SESSION_TOKEN)
     app_factory = runtime_factory or create_production_app
     runtime, app = app_factory(settings, dirs)
     token = runtime.token_auth.token
@@ -438,74 +435,28 @@ def _run_impl(
         ):
             with contextlib.suppress(Exception):
                 tech_radar.request_cancel()
-        with contextlib.suppress(Exception):
-            cancel_chat_jobs()
         server.should_exit = True
         if server_thread.is_alive():
             server_thread.join(timeout=8.0)
-
-    @runtime_checkable
-    class _StoppableOrchestrator(Protocol):
-        async def stop_all(self) -> None: ...
-
-    def _stop_orchestrator_safe(orchestrator: _StoppableOrchestrator) -> None:
-        running_loops: list[asyncio.AbstractEventLoop] = []
-        runners_dict = getattr(orchestrator, "_runners", None)
-        if isinstance(runners_dict, dict):
-            for runner in list(runners_dict.values()):
-                task = getattr(runner, "_task", None)
-                if task is not None and hasattr(task, "get_loop"):
-                    task_loop = task.get_loop()
-                    if (
-                        isinstance(task_loop, asyncio.AbstractEventLoop)
-                        and task_loop.is_running()
-                        and task_loop not in running_loops
-                    ):
-                        running_loops.append(task_loop)
-
-        if len(running_loops) == 1:
-            fut = asyncio.run_coroutine_threadsafe(orchestrator.stop_all(), running_loops[0])
-            fut.result(timeout=5.0)
-            return
-
-        try:
-            current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
-        except RuntimeError:
-            current_loop = None
-
-        if current_loop is not None and current_loop.is_running():
-            fut = asyncio.run_coroutine_threadsafe(orchestrator.stop_all(), current_loop)
-            fut.result(timeout=5.0)
-        else:
-            asyncio.run(orchestrator.stop_all())
 
     def _runtime_shutdown() -> None:
         lifespan_done = bool(getattr(getattr(app, "state", None), "_lifespan_shutdown_done", False))
         try:
             if hasattr(runtime, "shutdown") and callable(runtime.shutdown):
                 runtime.shutdown()
-            elif not lifespan_done:
-                orch = getattr(runtime, "orchestrator", None)
-                if isinstance(orch, _StoppableOrchestrator):
+            elif not lifespan_done and hasattr(runtime, "services") and hasattr(
+                runtime.services, "event_log"
+            ):
+                el = runtime.services.event_log
+                if hasattr(el, "flush") and callable(el.flush):
                     try:
-                        _stop_orchestrator_safe(orch)
-                    except (GladronError, OSError, RuntimeError, TimeoutError) as exc:
+                        el.flush()
+                    except (GladronError, OSError, RuntimeError) as exc:
                         logger.warning(
-                            "Shutdown error in orchestrator stop (%s): %s",
+                            "Shutdown error in event log flush (%s): %s",
                             exc.__class__.__name__,
                             exc,
                         )
-                if hasattr(runtime, "services") and hasattr(runtime.services, "event_log"):
-                    el = runtime.services.event_log
-                    if hasattr(el, "flush") and callable(el.flush):
-                        try:
-                            el.flush()
-                        except (GladronError, OSError, RuntimeError) as exc:
-                            logger.warning(
-                                "Shutdown error in event log flush (%s): %s",
-                                exc.__class__.__name__,
-                                exc,
-                            )
         finally:
             if not lifespan_done:
                 flight_recorder = getattr(app.state, "flight_recorder", None)
@@ -614,44 +565,11 @@ def _run_impl(
             return []
 
         def _pause_all() -> None:
-            if hasattr(runtime, "session_factory") and hasattr(runtime, "services"):
-                with runtime.session_factory() as session:
-                    for p in session.query(Project).all():
-                        cancel_chat_jobs(p.id)
-                        if not is_terminal(p.run_state) and p.run_state != RunState.PAUSED:
-                            try:
-                                runtime.services.fsm.transition(
-                                    p.id,
-                                    RunState.PAUSED,
-                                    expected_version=p.run_version,
-                                    reason="tray_pause_all",
-                                )
-                            except Exception as exc:
-                                logger.warning(
-                                    "Tray pause failed (%s): %s",
-                                    exc.__class__.__name__,
-                                    exc,
-                                )
+            logger.info("Tray pause requested; studio v2 operates without background FSM jobs")
 
         def _stop_all() -> None:
-            if hasattr(runtime, "session_factory") and hasattr(runtime, "services"):
-                with runtime.session_factory() as session:
-                    for p in session.query(Project).all():
-                        cancel_chat_jobs(p.id)
-                        if not is_terminal(p.run_state):
-                            try:
-                                runtime.services.fsm.transition(
-                                    p.id,
-                                    RunState.ABORTED,
-                                    expected_version=p.run_version,
-                                    reason="emergency_stop",
-                                )
-                            except Exception as exc:
-                                logger.warning(
-                                    "Emergency stop failed (%s): %s",
-                                    exc.__class__.__name__,
-                                    exc,
-                                )
+            logger.info("Tray stop requested; shutting down server")
+            coordinator.run()
 
         def _open_mini(path: str = "/mini") -> None:
             mini_url = build_panel_url(actual_port, token, path)

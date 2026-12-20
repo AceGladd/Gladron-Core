@@ -8,7 +8,7 @@ import os
 import platform
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import tempfile
 import threading
 import time
@@ -38,6 +38,7 @@ from app.llm.types import (
 __all__ = [
     "DEFAULT_CODEX_HEALTH_TIMEOUT_S",
     "DEFAULT_CODEX_TIMEOUT_S",
+    "INTERNAL_AUDIT_ENV",
     "CodexCliProvider",
     "build_codex_command",
     "read_codex_configured_model",
@@ -46,6 +47,7 @@ __all__ = [
 
 DEFAULT_CODEX_TIMEOUT_S: Final[float] = 300.0
 DEFAULT_CODEX_HEALTH_TIMEOUT_S: Final[float] = 10.0
+INTERNAL_AUDIT_ENV: Final[dict[str, str]] = {"GLADRON_INTERNAL_AUDIT": "1"}
 
 _CODEX_ENV_ALLOWLIST: Final[tuple[str, ...]] = (
     *DEFAULT_ENV_ALLOWLIST,
@@ -268,30 +270,35 @@ def build_codex_command(
     *,
     binary: str,
     output_file: Path,
+    prompt: str | None = None,
+    schema_path: Path | None = None,
     model: str | None = None,
     cwd: Path | None = None,
     effort: str | None = None,
-    mode: Literal["readonly", "full-auto"] = "readonly",
+    mode: Literal["readonly"] = "readonly",
 ) -> list[str]:
-    """Build a non-interactive `codex exec` command reading the prompt from stdin (`-`)."""
+    """Build a read-only ephemeral `codex exec` command with DEVNULL stdin (`-o` output file)."""
+    _ = mode
     argv: list[str] = [
         binary,
         "exec",
+        "--ephemeral",
         "--skip-git-repo-check",
-        "--output-last-message",
-        str(output_file),
+        "--sandbox",
+        "read-only",
     ]
+    if schema_path is not None:
+        argv.extend(["--output-schema", str(schema_path)])
+    argv.extend(["-o", str(output_file)])
     if model and model.strip():
         argv.extend(["--model", model.strip()])
     if effort is not None:
         argv.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
     if cwd is not None:
         argv.extend(["-C", str(cwd)])
-    if mode == "full-auto":
-        argv.extend(["--sandbox", "workspace-write"])
-    else:
-        argv.extend(["--sandbox", "read-only"])
-    argv.append("-")
+    argv.append("--json")
+    if prompt is not None:
+        argv.append(prompt)
     return argv
 
 
@@ -413,6 +420,7 @@ class CodexCliProvider(ProviderClient):
                     cwd=self._working_dir(),
                     timeout_s=DEFAULT_CODEX_HEALTH_TIMEOUT_S,
                     env_allowlist=_CODEX_ENV_ALLOWLIST,
+                    extra_env=INTERNAL_AUDIT_ENV,
                 )
             except ExecError:
                 ready = False
@@ -439,25 +447,38 @@ class CodexCliProvider(ProviderClient):
         cwd = req.cwd or self._working_dir()
         timeout_s = max(10.0, float(req.timeout_s or self._timeout_s))
         choice = req.model.strip()
-        model, effort = _split_model_choice(choice) if choice else (None, None)
+        model, parsed_effort = _split_model_choice(choice) if choice else (None, None)
+        effort = req.effort or parsed_effort
 
-        def _run_sync() -> tuple[str, str, int | None, bool, float]:
+        def _run_sync() -> tuple[str, str, str, int | None, bool, float]:
             with tempfile.TemporaryDirectory(prefix="gladron_codex_") as tmp_dir:
-                out_file = Path(tmp_dir) / "last_message.txt"
+                tmp_root = Path(tmp_dir)
+                out_file = tmp_root / "last_message.json"
+                schema_path: Path | None = None
+                if req.json_schema is not None:
+                    schema_path = tmp_root / "schema.json"
+                    schema_path.write_text(
+                        json.dumps(req.json_schema, indent=2),
+                        encoding="utf-8",
+                        newline="\n",
+                    )
                 cmd = build_codex_command(
                     binary=binary,
                     output_file=out_file,
+                    prompt=prompt,
+                    schema_path=schema_path,
                     model=model,
                     cwd=cwd,
                     effort=effort,
-                    mode="full-auto" if req.execution_mode == "accept-edits" else "readonly",
+                    mode="readonly",
                 )
                 result = safe_run(
                     cmd,
                     cwd=cwd,
                     timeout_s=timeout_s,
                     env_allowlist=_CODEX_ENV_ALLOWLIST,
-                    stdin_text=prompt,
+                    extra_env=INTERNAL_AUDIT_ENV,
+                    stdin_text=None,
                 )
                 last_msg = ""
                 if out_file.is_file():
@@ -465,18 +486,28 @@ class CodexCliProvider(ProviderClient):
                         last_msg = out_file.read_text(encoding="utf-8").strip()
                     except OSError:
                         last_msg = ""
-                text = last_msg or result.stdout.strip()
-                return (text, result.stderr, result.returncode, result.timed_out, result.duration_s)
+                return (
+                    last_msg,
+                    result.stdout,
+                    result.stderr,
+                    result.returncode,
+                    result.timed_out,
+                    result.duration_s,
+                )
 
         try:
-            text, stderr, returncode, timed_out, _duration_s = await asyncio.to_thread(_run_sync)
+            text, stdout, stderr, returncode, timed_out, _duration_s = await asyncio.to_thread(
+                _run_sync
+            )
         except ExecError as exc:
             raise LLMProviderDown("Failed to launch Codex CLI.") from exc
 
         if timed_out:
             raise LLMTimeout(f"Codex CLI timed out after {timeout_s:.1f}s.")
         if returncode != 0:
-            _classify_codex_failure(returncode, text, stderr)
+            _classify_codex_failure(returncode, stdout or text, stderr)
+        if not text:
+            raise LLMProviderDown("Codex CLI completed without writing its output file.")
 
         in_tokens = max(1, len(prompt) // 4)
         out_tokens = max(1, len(text) // 4) if text else 0

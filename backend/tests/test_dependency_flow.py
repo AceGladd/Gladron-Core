@@ -238,9 +238,9 @@ def make_initial_lock(path: Path) -> TechLock:
 
 
 @pytest.fixture
-def db_session_factory() -> Iterator[sessionmaker[Session]]:
+def db_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
     _ = Project
-    engine = make_engine()
+    engine = make_engine(tmp_path / "dep_flow.sqlite3")
     Base.metadata.create_all(engine)
     factory = make_session_factory(engine)
     with factory() as session:

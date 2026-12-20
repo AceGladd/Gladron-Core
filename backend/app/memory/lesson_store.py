@@ -21,6 +21,7 @@ from pydantic import ConfigDict, Field, ValidationError
 from app.core.errors import GladronError, ValidationFailure
 from app.core.ids import sha256_hex, to_iso_z
 from app.core.redactor import get_redactor
+from app.core.sqlite_wal import connect_readonly, connect_wal, write_transaction
 from app.core.types import FrozenModel
 from app.memory.brain_store import BrainStore
 
@@ -318,10 +319,10 @@ class LessonStore:
         return self._db_path
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=5.0, isolation_level=None)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        return conn
+        return connect_wal(self._db_path)
+
+    def _connect_ro(self) -> sqlite3.Connection:
+        return connect_readonly(self._db_path)
 
     def _canonical_repo_str(self) -> str:
         return str(self._repo_root).lower() if sys.platform == "win32" else str(self._repo_root)
@@ -331,59 +332,70 @@ class LessonStore:
         with _advisory_lock(self._lock_path):
             conn = self._connect()
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.executescript(
-                    """
-                    CREATE TABLE IF NOT EXISTS vault_meta (
-                        key TEXT PRIMARY KEY,
-                        value TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS lessons (
-                        id TEXT PRIMARY KEY,
-                        slug TEXT NOT NULL UNIQUE,
-                        text TEXT NOT NULL,
-                        scope_globs TEXT NOT NULL,
-                        ast_anchors_json TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        distinct_sessions_seen TEXT NOT NULL,
-                        source_sha256 TEXT NOT NULL,
-                        anchor_stale INTEGER NOT NULL DEFAULT 0,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS note_usage (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        item_id TEXT NOT NULL,
-                        event TEXT NOT NULL,
-                        detail TEXT NOT NULL DEFAULT '',
-                        ts_utc TEXT NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_note_usage_item_ts ON note_usage(item_id, ts_utc);
-                    CREATE TABLE IF NOT EXISTS audit_events (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        event_type TEXT NOT NULL,
-                        item_id TEXT NOT NULL,
-                        payload_json TEXT NOT NULL,
-                        ts_utc TEXT NOT NULL
-                    );
-                    """
-                )
-                row = conn.execute("SELECT value FROM vault_meta WHERE key = 'repo_root'").fetchone()
-                if row is None:
+                with write_transaction(conn):
                     conn.execute(
-                        "INSERT INTO vault_meta(key, value) VALUES ('repo_root', ?)",
-                        (canonical,),
-                    )
-                    conn.commit()
-                else:
-                    bound = str(row[0])
-                    if bound != canonical:
-                        conn.rollback()
-                        raise VaultMismatchError(
-                            f"LessonStore at {self._db_path} is bound to {bound!r}, "
-                            f"refusing open for {canonical!r}."
+                        """
+                        CREATE TABLE IF NOT EXISTS vault_meta (
+                            key TEXT PRIMARY KEY,
+                            value TEXT NOT NULL
                         )
-                    conn.commit()
+                        """
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS lessons (
+                            id TEXT PRIMARY KEY,
+                            slug TEXT NOT NULL UNIQUE,
+                            text TEXT NOT NULL,
+                            scope_globs TEXT NOT NULL,
+                            ast_anchors_json TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            distinct_sessions_seen TEXT NOT NULL,
+                            source_sha256 TEXT NOT NULL,
+                            anchor_stale INTEGER NOT NULL DEFAULT 0,
+                            created_at TEXT NOT NULL,
+                            updated_at TEXT NOT NULL
+                        )
+                        """
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS note_usage (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            item_id TEXT NOT NULL,
+                            event TEXT NOT NULL,
+                            detail TEXT NOT NULL DEFAULT '',
+                            ts_utc TEXT NOT NULL
+                        )
+                        """
+                    )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_note_usage_item_ts ON note_usage(item_id, ts_utc)"
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS audit_events (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            event_type TEXT NOT NULL,
+                            item_id TEXT NOT NULL,
+                            payload_json TEXT NOT NULL,
+                            ts_utc TEXT NOT NULL
+                        )
+                        """
+                    )
+                    row = conn.execute("SELECT value FROM vault_meta WHERE key = 'repo_root'").fetchone()
+                    if row is None:
+                        conn.execute(
+                            "INSERT INTO vault_meta(key, value) VALUES ('repo_root', ?)",
+                            (canonical,),
+                        )
+                    else:
+                        bound = str(row[0])
+                        if bound != canonical:
+                            raise VaultMismatchError(
+                                f"LessonStore at {self._db_path} is bound to {bound!r}, "
+                                f"refusing open for {canonical!r}."
+                            )
             finally:
                 conn.close()
 
@@ -441,101 +453,110 @@ class LessonStore:
         with _advisory_lock(self._lock_path):
             conn = self._connect()
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                existing = conn.execute(
-                    """
-                    SELECT id, slug, text, scope_globs, ast_anchors_json, status,
-                           distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
-                    FROM lessons WHERE slug = ?
-                    """,
-                    (clean_slug,),
-                ).fetchone()
+                with write_transaction(conn):
+                    existing = conn.execute(
+                        """
+                        SELECT id, slug, text, scope_globs, ast_anchors_json, status,
+                               distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
+                        FROM lessons WHERE slug = ?
+                        """,
+                        (clean_slug,),
+                    ).fetchone()
 
-                if existing is None:
-                    lesson_id = f"les_{uuid.uuid4().hex[:12]}"
-                    sessions = [session_id] if session_id else []
-                    status: LessonStatus = "confirmed" if len(set(sessions)) >= 3 else "candidate"
-                    conn.execute(
-                        """
-                        INSERT INTO lessons
-                            (id, slug, text, scope_globs, ast_anchors_json, status,
-                             distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-                        """,
-                        (
-                            lesson_id,
-                            clean_slug,
-                            text.strip(),
-                            json.dumps(list(scope_globs)),
-                            json.dumps([a.model_dump(mode="json") for a in ast_anchors]),
-                            status,
-                            json.dumps(sessions),
-                            src_sha,
-                            now,
-                            now,
-                        ),
-                    )
-                    conn.execute(
-                        "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
-                        "VALUES (?, ?, ?, ?)",
-                        ("lesson_staged", lesson_id, json.dumps({"slug": clean_slug, "status": status}), now),
-                    )
-                else:
-                    lesson_id = str(existing[0])
-                    prev_sessions = list(json.loads(str(existing[6])))
-                    if session_id and session_id not in prev_sessions:
-                        prev_sessions.append(session_id)
-                    prev_status = self._parse_status(str(existing[5]))
-                    new_status: LessonStatus = (
-                        "confirmed"
-                        if (prev_status == "candidate" and len(set(prev_sessions)) >= 3)
-                        else prev_status
-                    )
-                    conn.execute(
-                        """
-                        UPDATE lessons
-                        SET text = ?, scope_globs = ?, ast_anchors_json = ?, status = ?,
-                            distinct_sessions_seen = ?, source_sha256 = ?, anchor_stale = 0, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            text.strip(),
-                            json.dumps(list(scope_globs)) if scope_globs else str(existing[3]),
+                    if existing is None:
+                        lesson_id = f"les_{uuid.uuid4().hex[:12]}"
+                        sessions = [session_id] if session_id else []
+                        status: LessonStatus = "confirmed" if len(set(sessions)) >= 3 else "candidate"
+                        conn.execute(
+                            """
+                            INSERT INTO lessons
+                                (id, slug, text, scope_globs, ast_anchors_json, status,
+                                 distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                            """,
                             (
-                                json.dumps([a.model_dump(mode="json") for a in ast_anchors])
-                                if ast_anchors
-                                else str(existing[4])
+                                lesson_id,
+                                clean_slug,
+                                text.strip(),
+                                json.dumps(list(scope_globs)),
+                                json.dumps([a.model_dump(mode="json") for a in ast_anchors]),
+                                status,
+                                json.dumps(sessions),
+                                src_sha,
+                                now,
+                                now,
                             ),
-                            new_status,
-                            json.dumps(prev_sessions),
-                            src_sha,
-                            now,
-                            lesson_id,
-                        ),
-                    )
-                    if new_status != prev_status:
+                        )
                         conn.execute(
                             "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
                             "VALUES (?, ?, ?, ?)",
                             (
-                                "lesson_promoted",
+                                "lesson_staged",
                                 lesson_id,
-                                json.dumps(
-                                    {"from": prev_status, "to": new_status, "sessions": len(prev_sessions)}
-                                ),
+                                json.dumps({"slug": clean_slug, "status": status}),
                                 now,
                             ),
                         )
+                    else:
+                        lesson_id = str(existing[0])
+                        prev_sessions = list(json.loads(str(existing[6])))
+                        if session_id and session_id not in prev_sessions:
+                            prev_sessions.append(session_id)
+                        prev_status = self._parse_status(str(existing[5]))
+                        new_status: LessonStatus = (
+                            "confirmed"
+                            if (prev_status == "candidate" and len(set(prev_sessions)) >= 3)
+                            else prev_status
+                        )
+                        conn.execute(
+                            """
+                            UPDATE lessons
+                            SET text = ?, scope_globs = ?, ast_anchors_json = ?, status = ?,
+                                distinct_sessions_seen = ?, source_sha256 = ?,
+                                anchor_stale = 0, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                text.strip(),
+                                json.dumps(list(scope_globs)) if scope_globs else str(existing[3]),
+                                (
+                                    json.dumps([a.model_dump(mode="json") for a in ast_anchors])
+                                    if ast_anchors
+                                    else str(existing[4])
+                                ),
+                                new_status,
+                                json.dumps(prev_sessions),
+                                src_sha,
+                                now,
+                                lesson_id,
+                            ),
+                        )
+                        if new_status != prev_status:
+                            conn.execute(
+                                "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
+                                "VALUES (?, ?, ?, ?)",
+                                (
+                                    "lesson_promoted",
+                                    lesson_id,
+                                    json.dumps(
+                                        {
+                                            "from": prev_status,
+                                            "to": new_status,
+                                            "sessions": len(prev_sessions),
+                                        }
+                                    ),
+                                    now,
+                                ),
+                            )
 
-                row = conn.execute(
-                    """
-                    SELECT id, slug, text, scope_globs, ast_anchors_json, status,
-                           distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
-                    FROM lessons WHERE id = ?
-                    """,
-                    (lesson_id,),
-                ).fetchone()
-                conn.commit()
+                    row = conn.execute(
+                        """
+                        SELECT id, slug, text, scope_globs, ast_anchors_json, status,
+                               distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
+                        FROM lessons WHERE id = ?
+                        """,
+                        (lesson_id,),
+                    ).fetchone()
                 if row is None:
                     raise GladronError(f"Failed to reload staged lesson {lesson_id}")
                 return self._row_to_lesson(row)
@@ -548,39 +569,41 @@ class LessonStore:
         with _advisory_lock(self._lock_path):
             conn = self._connect()
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute(
-                    "SELECT id FROM lessons WHERE id = ? OR slug = ?",
-                    (slug_or_id, slug_or_id),
-                ).fetchone()
-                if row is None:
-                    conn.rollback()
-                    return None
-                lid = str(row[0])
-                conn.execute(
-                    "UPDATE lessons SET status = 'confirmed', anchor_stale = 0, updated_at = ? WHERE id = ?",
-                    (now, lid),
-                )
-                conn.execute(
-                    "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) VALUES (?, ?, ?, ?)",
-                    ("lesson_approved", lid, json.dumps({"status": "confirmed"}), now),
-                )
-                full = conn.execute(
-                    """
-                    SELECT id, slug, text, scope_globs, ast_anchors_json, status,
-                           distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
-                    FROM lessons WHERE id = ?
-                    """,
-                    (lid,),
-                ).fetchone()
-                conn.commit()
+                with write_transaction(conn):
+                    row = conn.execute(
+                        "SELECT id FROM lessons WHERE id = ? OR slug = ?",
+                        (slug_or_id, slug_or_id),
+                    ).fetchone()
+                    if row is None:
+                        return None
+                    lid = str(row[0])
+                    conn.execute(
+                        "UPDATE lessons SET status = 'confirmed', anchor_stale = 0, "
+                        "updated_at = ? WHERE id = ?",
+                        (now, lid),
+                    )
+                    conn.execute(
+                        "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
+                        "VALUES (?, ?, ?, ?)",
+                        ("lesson_approved", lid, json.dumps({"status": "confirmed"}), now),
+                    )
+                    full = conn.execute(
+                        """
+                        SELECT id, slug, text, scope_globs, ast_anchors_json, status,
+                               distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
+                        FROM lessons WHERE id = ?
+                        """,
+                        (lid,),
+                    ).fetchone()
                 return self._row_to_lesson(full) if full is not None else None
             finally:
                 conn.close()
 
     def list_lessons(self, *, status: LessonStatus | None = None) -> list[LessonRecord]:
         """List stored lessons optionally filtered by status."""
-        conn = self._connect()
+        if not self._db_path.is_file():
+            return []
+        conn = self._connect_ro()
         try:
             if status is not None:
                 rows = conn.execute(
@@ -626,18 +649,17 @@ class LessonStore:
             with _advisory_lock(self._lock_path):
                 conn = self._connect()
                 try:
-                    conn.execute("BEGIN IMMEDIATE")
-                    for lid in stale_ids:
-                        conn.execute(
-                            "UPDATE lessons SET anchor_stale = 1, updated_at = ? WHERE id = ?",
-                            (now, lid),
-                        )
-                        conn.execute(
-                            "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
-                            "VALUES (?, ?, ?, ?)",
-                            ("stale_anchor", lid, json.dumps({"anchor_stale": True}), now),
-                        )
-                    conn.commit()
+                    with write_transaction(conn):
+                        for lid in stale_ids:
+                            conn.execute(
+                                "UPDATE lessons SET anchor_stale = 1, updated_at = ? WHERE id = ?",
+                                (now, lid),
+                            )
+                            conn.execute(
+                                "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
+                                "VALUES (?, ?, ?, ?)",
+                                ("stale_anchor", lid, json.dumps({"anchor_stale": True}), now),
+                            )
                 finally:
                     conn.close()
         return stale_ids
@@ -648,32 +670,31 @@ class LessonStore:
         with _advisory_lock(self._lock_path):
             conn = self._connect()
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute(
-                    "SELECT id FROM lessons WHERE id = ? OR slug = ?",
-                    (slug_or_id, slug_or_id),
-                ).fetchone()
-                if row is None:
-                    conn.rollback()
-                    return None
-                lid = str(row[0])
-                conn.execute(
-                    "UPDATE lessons SET status = 'discarded', updated_at = ? WHERE id = ?",
-                    (now, lid),
-                )
-                conn.execute(
-                    "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) VALUES (?, ?, ?, ?)",
-                    ("lesson_rejected", lid, json.dumps({"reason": reason[:200]}), now),
-                )
-                full = conn.execute(
-                    """
-                    SELECT id, slug, text, scope_globs, ast_anchors_json, status,
-                           distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
-                    FROM lessons WHERE id = ?
-                    """,
-                    (lid,),
-                ).fetchone()
-                conn.commit()
+                with write_transaction(conn):
+                    row = conn.execute(
+                        "SELECT id FROM lessons WHERE id = ? OR slug = ?",
+                        (slug_or_id, slug_or_id),
+                    ).fetchone()
+                    if row is None:
+                        return None
+                    lid = str(row[0])
+                    conn.execute(
+                        "UPDATE lessons SET status = 'discarded', updated_at = ? WHERE id = ?",
+                        (now, lid),
+                    )
+                    conn.execute(
+                        "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
+                        "VALUES (?, ?, ?, ?)",
+                        ("lesson_rejected", lid, json.dumps({"reason": reason[:200]}), now),
+                    )
+                    full = conn.execute(
+                        """
+                        SELECT id, slug, text, scope_globs, ast_anchors_json, status,
+                               distinct_sessions_seen, source_sha256, anchor_stale, created_at, updated_at
+                        FROM lessons WHERE id = ?
+                        """,
+                        (lid,),
+                    ).fetchone()
                 return self._row_to_lesson(full) if full is not None else None
             finally:
                 conn.close()
@@ -707,7 +728,9 @@ class LessonStore:
     def usage_summary(self, *, window_days: int = 30) -> LessonUsageSummary:
         """Aggregate note/lesson usage counts and dead-weight count within `window_days` (V3.18/V3.22)."""
         cutoff = to_iso_z(datetime.now(UTC) - timedelta(days=max(1, window_days)))
-        conn = self._connect()
+        if not self._db_path.is_file():
+            return LessonUsageSummary()
+        conn = self._connect_ro()
         try:
             rows = conn.execute(
                 """
@@ -778,16 +801,16 @@ class LessonStore:
         with _advisory_lock(self._lock_path):
             conn = self._connect()
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute(
-                    "INSERT INTO note_usage(item_id, event, detail, ts_utc) VALUES (?, ?, ?, ?)",
-                    (item_id, event, detail[:200], now),
-                )
-                conn.execute(
-                    "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) VALUES (?, ?, ?, ?)",
-                    (f"usage_{event}", item_id, json.dumps({"detail": detail[:200]}), now),
-                )
-                conn.commit()
+                with write_transaction(conn):
+                    conn.execute(
+                        "INSERT INTO note_usage(item_id, event, detail, ts_utc) VALUES (?, ?, ?, ?)",
+                        (item_id, event, detail[:200], now),
+                    )
+                    conn.execute(
+                        "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
+                        "VALUES (?, ?, ?, ?)",
+                        (f"usage_{event}", item_id, json.dumps({"detail": detail[:200]}), now),
+                    )
             finally:
                 conn.close()
 
@@ -798,8 +821,10 @@ class LessonStore:
         min_injections: int = 10,
     ) -> list[DeadWeightItem]:
         """Return items injected >= min_injections times in window_days with 0 cited/ok verdicts."""
+        if not self._db_path.is_file():
+            return []
         cutoff = to_iso_z(datetime.now(UTC) - timedelta(days=window_days))
-        conn = self._connect()
+        conn = self._connect_ro()
         try:
             rows = conn.execute(
                 """
@@ -842,31 +867,30 @@ class LessonStore:
         with _advisory_lock(self._lock_path):
             conn = self._connect()
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                for item in dead:
-                    row = conn.execute(
-                        "SELECT id FROM lessons WHERE (id = ? OR slug = ?) AND status = 'confirmed'",
-                        (item.item_id, item.item_id),
-                    ).fetchone()
-                    if row is None:
-                        continue
-                    lid = str(row[0])
-                    conn.execute(
-                        "UPDATE lessons SET status = 'dormant', updated_at = ? WHERE id = ?",
-                        (now, lid),
-                    )
-                    conn.execute(
-                        "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
-                        "VALUES (?, ?, ?, ?)",
-                        (
-                            "dead_weight_demoted",
-                            lid,
-                            json.dumps({"injections": item.injections, "window_days": window_days}),
-                            now,
-                        ),
-                    )
-                    demoted.append(lid)
-                conn.commit()
+                with write_transaction(conn):
+                    for item in dead:
+                        row = conn.execute(
+                            "SELECT id FROM lessons WHERE (id = ? OR slug = ?) AND status = 'confirmed'",
+                            (item.item_id, item.item_id),
+                        ).fetchone()
+                        if row is None:
+                            continue
+                        lid = str(row[0])
+                        conn.execute(
+                            "UPDATE lessons SET status = 'dormant', updated_at = ? WHERE id = ?",
+                            (now, lid),
+                        )
+                        conn.execute(
+                            "INSERT INTO audit_events(event_type, item_id, payload_json, ts_utc) "
+                            "VALUES (?, ?, ?, ?)",
+                            (
+                                "dead_weight_demoted",
+                                lid,
+                                json.dumps({"injections": item.injections, "window_days": window_days}),
+                                now,
+                            ),
+                        )
+                        demoted.append(lid)
             finally:
                 conn.close()
         return demoted

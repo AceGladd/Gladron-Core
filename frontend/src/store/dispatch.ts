@@ -1,12 +1,10 @@
 /**
- * Central event dispatcher routing incoming WebSocket stream events to Zustand stores.
+ * Central event dispatcher routing incoming WebSocket stream events to v2 Zustand stores.
  */
 
 import type { StreamEvent } from "../api/events";
 import { useMemoryStore } from "./memory";
-import { usePlanningStore } from "./planning";
 import { useProjectsStore } from "./projects";
-import { useRunStore } from "./run";
 import { useSessionStore } from "./session";
 import { useTelemetryStore } from "./telemetry";
 
@@ -19,26 +17,15 @@ export function dispatchEvent(event: StreamEvent): void {
     void useProjectsStore.getState().load();
   }
 
-  // 3. Execution, verification, and module events
-  useRunStore.getState().applyEvent(event);
-
-  // 4. Telemetry logging and audit trail
+  // 3. Telemetry logging and audit trail
   useTelemetryStore.getState().applyEvent(event);
 
-  // 5. Memory proposals
+  // 4. Memory proposals
   if (event.type === "proposal_created" && event.project_id) {
     void useMemoryStore.getState().loadProposals(event.project_id);
-  }
-
-  // 6. Planning and slices
-  if (event.type === "slice_applied" && event.project_id) {
-    void usePlanningStore.getState().loadPlan(event.project_id);
   }
 }
 
 export async function resyncAll(): Promise<void> {
-  const activeProjectId = useProjectsStore.getState().activeProjectId;
-  if (activeProjectId) {
-    await useRunStore.getState().loadState(activeProjectId);
-  }
+  await useProjectsStore.getState().load();
 }

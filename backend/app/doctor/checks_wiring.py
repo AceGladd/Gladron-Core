@@ -28,10 +28,10 @@ _ENTRY_PREFIXES: Final[tuple[str, ...]] = (
     "app.launcher",
     "app.bootstrap",
     "app.cli",
-    "app.benchmark.cli",
     "app.api.",
     "app.mcp_server.server",
     "app.doctor.deep_scan",
+    "app.hygiene",
     "app.db.migrations.",
 )
 _TS_API_PATH_RE: Final[re.Pattern[str]] = re.compile(

@@ -13,7 +13,6 @@ import type {
   ProjectItem,
 } from "../../api/types";
 import { useProjectsStore } from "../../store/projects";
-import { useRunStore } from "../../store/run";
 import { AnalysisApproval } from "./AnalysisApproval";
 import { ProjectHub } from "./ProjectHub";
 
@@ -61,7 +60,6 @@ function makeProject(overrides: Partial<ProjectItem> = {}): ProjectItem {
 beforeEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.spyOn(useRunStore.getState(), "loadState").mockResolvedValue();
   useProjectsStore.getState().stopAnalysisPolling();
   useProjectsStore.setState({
     projects: [],

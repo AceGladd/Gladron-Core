@@ -30,26 +30,33 @@ def test_build_codex_command_readonly_and_full_auto(tmp_path: Path) -> None:
     cmd_ro = build_codex_command(
         binary="codex",
         output_file=out_file,
-        model="gpt-5.3-codex",
+        model="gpt-6.2-sol",
         cwd=tmp_path,
         mode="readonly",
     )
-    assert cmd_ro[:4] == ["codex", "exec", "--skip-git-repo-check", "--output-last-message"]
+    assert cmd_ro[:7] == [
+        "codex",
+        "exec",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-o",
+    ]
     assert "--model" in cmd_ro
-    assert "gpt-5.3-codex" in cmd_ro
-    assert "--sandbox" in cmd_ro
-    assert "read-only" in cmd_ro
-    assert cmd_ro[-1] == "-"
+    assert "gpt-6.2-sol" in cmd_ro
+    assert cmd_ro[-1] == "--json"
 
-    cmd_auto = build_codex_command(
+    cmd_prompt = build_codex_command(
         binary="codex",
         output_file=out_file,
+        prompt="hello",
         model=None,
         cwd=None,
-        mode="full-auto",
+        mode="readonly",
     )
-    assert cmd_auto[cmd_auto.index("--sandbox") + 1] == "workspace-write"
-    assert cmd_auto[-1] == "-"
+    assert cmd_prompt[cmd_prompt.index("--sandbox") + 1] == "read-only"
+    assert cmd_prompt[-1] == "hello"
 
 
 def test_read_configured_model(tmp_path: Path) -> None:
@@ -107,9 +114,10 @@ async def test_codex_provider_routes_model_effort_and_edit_sandbox(tmp_path: Pat
     def _fake_safe_run(args: list[str], **kwargs: object) -> ExecResult:
         assert args[args.index("--model") + 1] == "gpt-6.2-astra"
         assert args[args.index("-c") + 1] == 'model_reasoning_effort="high"'
-        assert args[args.index("--sandbox") + 1] == "workspace-write"
+        assert args[args.index("--sandbox") + 1] == "read-only"
+        assert "--ephemeral" in args
         assert kwargs["cwd"] == tmp_path
-        out_idx = args.index("--output-last-message") + 1
+        out_idx = args.index("-o") + 1
         Path(args[out_idx]).write_text("hello from codex pro", encoding="utf-8")
         return ExecResult(
             args=tuple(args),
@@ -175,7 +183,7 @@ def test_codex_registered_in_brands_and_cli_catalog(tmp_path: Path) -> None:
     codex_entry = next(e for e in entries if e.tool_id == "codex")
     assert codex_entry.auth_mode == "session_quota"
     assert codex_entry.requires_api_key is False
-    assert codex_entry.default_model == "gpt-5.3-codex"
+    assert codex_entry.default_model == "gpt-6.2-sol"
     assert any(m.provider == "codex_cli" for m in codex_entry.available_models)
 
 
@@ -202,20 +210,20 @@ def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
 
     r0 = client.get("/api/system/preferences", headers=headers)
     assert r0.status_code == 200
-    assert r0.json()["enabled_providers"] == ["antigravity_cli", "gemini"]
+    assert r0.json()["enabled_providers"] == ["gemini", "codex_cli", "claude_cli"]
 
     r1 = client.put(
         "/api/system/preferences",
         headers=headers,
-        json={"enabled_providers": ["antigravity_cli", "gemini", "codex_cli"]},
+        json={"enabled_providers": ["gemini", "codex_cli"]},
     )
     assert r1.status_code == 200
-    assert r1.json()["enabled_providers"] == ["antigravity_cli", "gemini", "codex_cli"]
+    assert r1.json()["enabled_providers"] == ["gemini", "codex_cli"]
 
     r2 = client.put(
         "/api/system/preferences",
         headers=headers,
-        json={"enabled_providers": ["antigravity_cli", "gemini"]},
+        json={"enabled_providers": ["gemini", "codex_cli", "claude_cli"]},
     )
     assert r2.status_code == 200
-    assert r2.json()["enabled_providers"] == ["antigravity_cli", "gemini"]
+    assert r2.json()["enabled_providers"] == ["gemini", "codex_cli", "claude_cli"]

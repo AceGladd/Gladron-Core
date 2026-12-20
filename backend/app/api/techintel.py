@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal
@@ -19,17 +19,55 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.auth import TokenAuth
 from app.core.deep_analyzer import discover_project_suites
 from app.core.enums import ProposalStatus
-from app.core.errors import ValidationFailure
+from app.core.errors import ExecError, ValidationFailure
 from app.core.middleware import make_auth_dependency
-from app.core.task_loop import AutonomousTaskLoop, GateCheckSummary, verify_workspace_changes
+from app.core.safe_exec import safe_run_async
 from app.core.types import FrozenModel
 from app.db.models_ext import DependencyProfile, TechComponent, UpdateProposal
 from app.memory.actor import UserActor
 from app.memory.brain_store import validate_project_id
-from app.memory.context_builder import BatchCompactionPolicy
 from app.techintel.flow import DependencyFlow
 from app.techintel.radar import TechRadar
 from app.techintel.tech_lock import load_lock
+
+
+class GateCheckSummary(FrozenModel):
+    """Deterministic verification suite summary recorded during update checks."""
+
+    gate: str
+    passed: bool
+    returncode: int | None = None
+    output_tail: str = ""
+
+
+async def _verify_workspace_suites(
+    repo_root: Path,
+    suites: Sequence[Any],
+) -> tuple[bool, list[GateCheckSummary], str, str]:
+    results: list[GateCheckSummary] = []
+    for suite in suites:
+        cmd_raw = getattr(suite, "verify_cmd", None) or getattr(suite, "command", None)
+        name = str(getattr(suite, "name", None) or getattr(suite, "id", "suite"))
+        if not cmd_raw:
+            continue
+        argv = list(cmd_raw) if isinstance(cmd_raw, (list, tuple)) else str(cmd_raw).split()
+        if not argv:
+            continue
+        try:
+            res = await safe_run_async(argv, cwd=repo_root, timeout_s=180.0)
+        except ExecError as exc:
+            tail = str(exc)[:600]
+            results.append(GateCheckSummary(gate=name, passed=False, returncode=None, output_tail=tail))
+            return False, results, name, tail
+        passed = res.returncode == 0 and not res.timed_out
+        combined = f"{res.stdout}\n{res.stderr}".strip()
+        tail = combined[-600:]
+        results.append(
+            GateCheckSummary(gate=name, passed=passed, returncode=res.returncode, output_tail=tail)
+        )
+        if not passed:
+            return False, results, name, tail
+    return True, results, "", ""
 
 logger = logging.getLogger(__name__)
 
@@ -212,7 +250,6 @@ def build_techintel_router(
     flow: DependencyFlow,
     lock_path_for: Callable[[str | None], Path],
     session_factory: sessionmaker[Session],
-    task_loop: AutonomousTaskLoop | None = None,
     repo_for: Callable[[str | None], Path] | None = None,
 ) -> APIRouter:
     """Build and configure the FastAPI router for technology intelligence endpoints."""
@@ -470,78 +507,42 @@ def build_techintel_router(
                 manifest.write_text(next_text, encoding="utf-8", newline="\n")
                 changed_rel_files.append(rel)
 
-        # Zero-token independent verification gates first
+        # Zero-token deterministic verification gates
         suites = await asyncio.to_thread(discover_project_suites, repo_root)
-        ok, gate_results, fail_gate, fail_slice, _raw_t, _sliced_t, _anti = (
-            await verify_workspace_changes(
-                repo_root=repo_root,
-                changed_files=changed_rel_files,
-                unified_diff="",
-                suites=suites,
-            )
+        ok, gate_results, fail_gate, fail_slice = await _verify_workspace_suites(
+            repo_root, suites
         )
+
+        if not ok:
+            _restore_file_snapshots(snapshots)
+            rolled_back = [
+                AppliedPackageOutcome(
+                    proposal_id=prop_id,
+                    component_id=comp_id,
+                    from_version=cur_ver,
+                    to_version=prop_ver,
+                    status="rolled_back",
+                    reason=f"Verification failed at {fail_gate}: {fail_slice[:220]}",
+                )
+                for prop_id, comp_id, cur_ver, prop_ver in eligible
+            ]
+            return ApplyAllProposalsResponse(
+                status="rolled_back",
+                skipped=skipped,
+                rolled_back=rolled_back,
+                gates=gate_results,
+                llm_tokens_used=0,
+                files_changed=[],
+                summary=(
+                    f"Verification failed at {fail_gate}; cleanly rolled back "
+                    f"{len(rolled_back)} package update(s)."
+                ),
+            )
 
         llm_tokens_used = 0
         final_status: Literal["verified_zero_token", "verified_self_healed", "rolled_back"] = (
             "verified_zero_token"
         )
-
-        if not ok:
-            healed = False
-            if task_loop is not None and valid_id is not None:
-                pkg_list = ", ".join(f"{c} -> {v}" for _, c, _, v in eligible)
-                fix_prompt = (
-                    f"Dependency update compatibility fix for: {pkg_list}.\n"
-                    f"Failed gate: `{fail_gate}`.\n"
-                    f"Sliced verification error:\n```\n{fail_slice[:2_000]}\n```\n"
-                    "Update only the affected callers/code for compatibility with the bumped "
-                    "package versions without reverting the version bumps."
-                )
-                try:
-                    loop_res = await task_loop.execute(
-                        project_id=valid_id,
-                        repo_root=repo_root,
-                        user_prompt=fix_prompt,
-                        history=[],
-                        compaction_state=None,
-                        compaction_policy=BatchCompactionPolicy(),
-                    )
-                    llm_tokens_used = loop_res.total_tokens_in + loop_res.total_tokens_out
-                    if loop_res.status == "verified_passed":
-                        healed = True
-                        gate_results = loop_res.gate_results
-                        changed_rel_files = sorted(
-                            set(changed_rel_files) | set(loop_res.files_changed)
-                        )
-                        final_status = "verified_self_healed"
-                except Exception as exc:
-                    logger.warning("Self-healing dependency update failed: %s", exc)
-
-            if not healed:
-                _restore_file_snapshots(snapshots)
-                rolled_back = [
-                    AppliedPackageOutcome(
-                        proposal_id=prop_id,
-                        component_id=comp_id,
-                        from_version=cur_ver,
-                        to_version=prop_ver,
-                        status="rolled_back",
-                        reason=f"Verification failed at {fail_gate}: {fail_slice[:220]}",
-                    )
-                    for prop_id, comp_id, cur_ver, prop_ver in eligible
-                ]
-                return ApplyAllProposalsResponse(
-                    status="rolled_back",
-                    skipped=skipped,
-                    rolled_back=rolled_back,
-                    gates=gate_results,
-                    llm_tokens_used=llm_tokens_used,
-                    files_changed=[],
-                    summary=(
-                        f"Verification failed at {fail_gate}; cleanly rolled back "
-                        f"{len(rolled_back)} package update(s)."
-                    ),
-                )
 
         # Mark applied proposals APPROVED in DB
         applied_ids = {prop_id for prop_id, _, _, _ in eligible}

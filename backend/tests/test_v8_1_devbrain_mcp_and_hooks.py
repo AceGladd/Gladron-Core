@@ -454,3 +454,72 @@ def test_ts_sql_outlines_hybrid_retriever_and_playwright_pgtap_filters(tmp_path:
     res_pnpm = cmd_filter.compress_command_output("pnpm test", pnpm_raw, "", exit_code=1)
     assert "PASS src/foo" not in res_pnpm.text
     assert "AssertionError" in res_pnpm.text
+
+
+def test_devbrain_hook_codex_hardening_git_c_push_patch_powershell_and_audit_bypass(
+    tmp_path: Path,
+    monkeypatch: object,
+) -> None:
+    import pytest
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    brain_dir = tmp_path / ".devbrain"
+    runtime_dir = brain_dir / ".runtime"
+    brain_dir.mkdir(parents=True)
+    (brain_dir / "Last-Session.md").write_text("# Last Session\nReady for M0.1.\n", encoding="utf-8")
+    (brain_dir / "policy.json").write_text(
+        json.dumps({"forbidden_paths": ["AI Content Filter Extension Architecture.md"]}),
+        encoding="utf-8",
+    )
+
+    for cmd in (
+        "git -C . push origin main",
+        "git --work-tree=. push",
+        "git --git-dir=.git push --tags",
+    ):
+        res = devbrain_hook.handle_pre_tool_use(
+            {"tool_name": "bash", "tool_input": {"command": cmd}},
+            brain_root=brain_dir,
+            client="codex",
+        )
+        hso = res.get("hookSpecificOutput")
+        assert isinstance(hso, dict) and hso.get("permissionDecision") == "deny", cmd
+
+    ps_deny = devbrain_hook.handle_pre_tool_use(
+        {
+            "tool_name": "powershell",
+            "tool_input": {"command": "Get-Content 'AI Content Filter Extension Architecture.md'"},
+        },
+        brain_root=brain_dir,
+        client="codex",
+    )
+    ps_hso = ps_deny.get("hookSpecificOutput")
+    assert isinstance(ps_hso, dict) and ps_hso.get("permissionDecision") == "deny"
+
+    patch_deny = devbrain_hook.handle_pre_tool_use(
+        {
+            "tool_name": "apply_patch",
+            "tool_input": {
+                "patch": "*** Update File: AI Content Filter Extension Architecture.md\n@@\n-a\n+b\n"
+            },
+        },
+        brain_root=brain_dir,
+        client="codex",
+    )
+    patch_hso = patch_deny.get("hookSpecificOutput")
+    assert isinstance(patch_hso, dict) and patch_hso.get("permissionDecision") == "deny"
+
+    monkeypatch.setenv("GLADRON_INTERNAL_AUDIT", "1")
+    bypass_start = devbrain_hook.handle_pre_invocation(
+        {"session_id": "audit-1"},
+        brain_root=brain_dir,
+        runtime_root=runtime_dir,
+        client="codex",
+    )
+    assert bypass_start == {}
+    bypass_tool = devbrain_hook.handle_pre_tool_use(
+        {"tool_name": "bash", "tool_input": {"command": "git -C . push origin main"}},
+        brain_root=brain_dir,
+        client="codex",
+    )
+    assert bypass_tool == {}

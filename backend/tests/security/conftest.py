@@ -79,10 +79,8 @@ def security_runtime_and_app(
     runtime, app = create_production_app(security_settings, security_dirs)
     yield runtime, app
     # Clean up database connection to prevent Windows file locking issues
-    if hasattr(runtime.services, "session_factory") and hasattr(
-        runtime.services.session_factory, "kw"
-    ):
-        engine = runtime.services.session_factory.kw.get("bind")
+    if hasattr(runtime.session_factory, "kw"):
+        engine = runtime.session_factory.kw.get("bind")
         if engine is not None and hasattr(engine, "dispose"):
             engine.dispose()
 

@@ -1,5 +1,3 @@
-"""Test support utilities and fake worker simulator."""
+"""Test support utilities."""
 
-from tests.support.fake_worker import main
-
-__all__ = ["main"]
+__all__: list[str] = []

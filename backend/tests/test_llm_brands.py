@@ -13,6 +13,7 @@ import pytest
 from keyring.backend import KeyringBackend
 
 from app.core.security import SecretVault
+from app.llm.cli_backends import ClaudeCliProvider
 from app.llm.factory import (
     BUILTIN_PROVIDERS,
     PROVIDER_BRANDS,
@@ -21,7 +22,6 @@ from app.llm.factory import (
     build_providers,
 )
 from app.llm.providers.anthropic import AnthropicProvider
-from app.llm.providers.antigravity_cli import AntigravityCliProvider
 from app.llm.providers.codex_cli import CodexCliProvider
 from app.llm.providers.gemini import GeminiProvider
 from app.llm.providers.openai_compat import PRESETS, OpenAICompatProvider
@@ -74,7 +74,7 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
         ),
         ProviderBrand(
             id="gemini",
-            label="Google · Gemini",
+            label="Google API",
             vault_key="llm.gemini",
             keyless=False,
             local=False,
@@ -83,6 +83,13 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
             id="deepseek",
             label="DeepSeek",
             vault_key="llm.deepseek",
+            keyless=False,
+            local=False,
+        ),
+        ProviderBrand(
+            id="zhipu",
+            label="Zhipu · GLM",
+            vault_key="llm.zhipu",
             keyless=False,
             local=False,
         ),
@@ -129,22 +136,22 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
             local=True,
         ),
         ProviderBrand(
-            id="antigravity_cli",
-            label="Antigravity · Session Quota",
-            vault_key=None,
-            keyless=True,
-            local=False,
-        ),
-        ProviderBrand(
             id="codex_cli",
             label="ChatGPT Pro · Codex CLI",
             vault_key=None,
             keyless=True,
             local=False,
         ),
+        ProviderBrand(
+            id="claude_cli",
+            label="Claude Code · Plan CLI",
+            vault_key=None,
+            keyless=True,
+            local=False,
+        ),
     )
 
-    assert len(PROVIDER_BRANDS) == 12
+    assert len(PROVIDER_BRANDS) == 13
     assert expected_brands == PROVIDER_BRANDS
 
     # Derived constants
@@ -156,9 +163,10 @@ def test_ten_provider_brands_display_order_and_derived_constants() -> None:
     assert "ollama" not in VAULT_KEY_NAMES
     assert "antigravity_cli" not in VAULT_KEY_NAMES
     assert "codex_cli" not in VAULT_KEY_NAMES
+    assert "claude_cli" not in VAULT_KEY_NAMES
 
-    # Presets registered for the new OpenAI-compatible cloud providers
-    for brand_id in ("deepseek", "xai", "mistral", "qwen", "openrouter"):
+    # Presets registered for the OpenAI-compatible cloud providers
+    for brand_id in ("deepseek", "zhipu", "xai", "mistral", "qwen", "openrouter"):
         assert brand_id in PRESETS
         preset_url = PRESETS[brand_id]
         assert preset_url.startswith("https://")
@@ -179,16 +187,15 @@ def test_every_keyed_brand_reads_llm_dot_id(tmp_path: Path) -> None:
                 AnthropicProvider,
                 GeminiProvider,
                 OpenAICompatProvider,
-                AntigravityCliProvider,
                 CodexCliProvider,
+                ClaudeCliProvider,
             ),
         )
         if brand.keyless:
-            assert brand.id in {"ollama", "antigravity_cli", "codex_cli"}
+            assert brand.id in {"ollama", "codex_cli", "claude_cli"}
             if isinstance(provider, OpenAICompatProvider):
                 assert provider.key_getter() is None
-            elif isinstance(provider, AntigravityCliProvider):
-                assert provider.name == "antigravity_cli"
+            elif isinstance(provider, (CodexCliProvider, ClaudeCliProvider)):
                 assert provider.keyless is True
         else:
             assert brand.vault_key == f"llm.{brand.id}"
@@ -416,8 +423,9 @@ def test_staged_zed_assets_manifest_integrity() -> None:
         "xai": "ai_x_ai.svg",
         "mistral": "ai_mistral.svg",
         "ollama": "ai_ollama.svg",
-        "antigravity_cli": "zed_agent.svg",
         "codex_cli": "ai_open_ai.svg",
+        "claude_cli": "ai_anthropic.svg",
+        "zhipu": "ai.svg",
         "openrouter": "ai_open_router.svg",
         "qwen": "ai.svg",
         "groq": "ai.svg",

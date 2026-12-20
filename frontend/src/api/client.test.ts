@@ -498,45 +498,7 @@ describe("API Client & Types", () => {
       // Projects
       await endpoints.projects.list();
       await endpoints.projects.create({ name: "p1", repo_path: "repo" });
-      await endpoints.projects.state("p1");
       await endpoints.projects.events("p1", 0, 10);
-      await endpoints.projects.diff("p1", "m1");
-      await endpoints.projects.haltReport("p1");
-
-      // Control
-      await endpoints.control.send("p1", "skip_module", { reason: "test" });
-
-      // Planning
-      await endpoints.planning.startInception("p1", { spec: "test spec" });
-      await endpoints.planning.inceptionStatus("p1");
-      await endpoints.planning.answerInception("p1", {
-        fork_id: "f1",
-        option_id: "o1",
-      });
-      await endpoints.planning.decompose("p1");
-      await endpoints.planning.getPlan("p1");
-      await endpoints.planning.putModule("p1", "m1", { title: "updated" });
-      await endpoints.planning.approvePlan("p1");
-      await endpoints.planning.listArrs("p1", "OPEN");
-      await endpoints.planning.createArr("p1", {
-        title: "arr1",
-        kind: "adr",
-        target: "docs",
-        justification: "test",
-        proposed_diff: "diff",
-      });
-      await endpoints.planning.approveArr("p1", "a1", { note: "ok" });
-      await endpoints.planning.rejectArr("p1", "a1", { note: "no" });
-      await endpoints.planning.proposeSlice("p1", "m1", { reason: "slice" });
-      await endpoints.planning.applySlice("p1", "m1", {
-        children: [],
-        reasons: [],
-      });
-      await endpoints.planning.previewPrompt("p1", "m1", 1, 1);
-      await endpoints.planning.contractTests("p1", "m1");
-      await endpoints.planning.generateContractTests("p1", "m1", {
-        stack: "python-pytest",
-      });
 
       // Memory
       await endpoints.memory.brainTree("p1");
@@ -592,34 +554,10 @@ describe("API Client & Types", () => {
       await endpoints.vault.put("SECRET_KEY", { value: "val" });
       await endpoints.vault.delete("SECRET_KEY");
 
-      // Workers
-      await endpoints.workers.probe();
-      await endpoints.workers.priority();
-      await endpoints.workers.putPriority({ priority: ["p1"] });
-      await endpoints.workers.catalog();
-      await endpoints.workers.verifyTool("antigravity");
-      await endpoints.workers.syncModels("antigravity");
-      await endpoints.workers.getProjectConfig("p1");
-      await endpoints.workers.updateProjectConfig("p1", {
-        active_tool_id: "antigravity",
-        active_model_id: "gemini-3.8-flash-high",
-        auto_sync_models: true,
-        reviewer_tool_id: "antigravity",
-        reviewer_model_id: "claude-sonnet-5-5-high",
-      });
-      await endpoints.workers.hooksStatus("p1");
-      await endpoints.workers.installHooks("p1");
-      await endpoints.workers.uninstallHooks("p1");
-
-      // Verification
-      await endpoints.verification.attempts("p1", "m1");
-      await endpoints.verification.gates("att1");
-      await endpoints.verification.report("att1");
-
       // Doctor (guarded if not present)
       await endpoints.doctor.diagnose();
 
-      expect(recordedCalls.length).toBeGreaterThan(50);
+      expect(recordedCalls.length).toBeGreaterThan(25);
 
       // 4. Helper to match an actual path to an openapi path template
       function findMatchingTemplate(actualPath: string): string | null {
@@ -759,50 +697,6 @@ describe("API Client & Types", () => {
       ]);
     });
 
-    it("hits exact methods, paths, query strings, and bodies for chat calls", async () => {
-      const calls = stubRecordingFetch([]);
-
-      await endpoints.chats.list("p1");
-      await endpoints.chats.create("p1", { title: "Planning" });
-      await endpoints.chats.create("p1");
-      await endpoints.chats.rename("p1", "c1", "Renamed");
-      await endpoints.chats.remove("p1", "c1");
-      await endpoints.chats.messages("p1", "c1", { before: "m9", limit: 25 });
-      await endpoints.chats.messages("p1", "c1");
-      await endpoints.chats.send("p1", "c1", "hello");
-
-      expect(calls).toEqual([
-        { method: "GET", path: "/api/projects/p1/chats", body: null },
-        {
-          method: "POST",
-          path: "/api/projects/p1/chats",
-          body: { title: "Planning" },
-        },
-        { method: "POST", path: "/api/projects/p1/chats", body: null },
-        {
-          method: "PATCH",
-          path: "/api/projects/p1/chats/c1",
-          body: { title: "Renamed" },
-        },
-        { method: "DELETE", path: "/api/projects/p1/chats/c1", body: null },
-        {
-          method: "GET",
-          path: "/api/projects/p1/chats/c1/messages?before=m9&limit=25",
-          body: null,
-        },
-        {
-          method: "GET",
-          path: "/api/projects/p1/chats/c1/messages",
-          body: null,
-        },
-        {
-          method: "POST",
-          path: "/api/projects/p1/chats/c1/messages",
-          body: { content: "hello", mode: "agent" },
-        },
-      ]);
-    });
-
     it("always derives llm.<provider> vault keys for provider secrets", async () => {
       const calls = stubRecordingFetch({});
 
@@ -842,21 +736,6 @@ describe("API Client & Types", () => {
     });
 
     describe("Backend Response Shape Contracts", () => {
-    it("unwraps GET /api/workers/priority object shape and handles malformed responses", async () => {
-      stubRecordingFetch({ priority: ["claude_code", "codex", "opencode"] });
-      expect(await endpoints.workers.priority()).toEqual([
-        "claude_code",
-        "codex",
-        "opencode",
-      ]);
-
-      stubRecordingFetch({ unexpected: true });
-      expect(await endpoints.workers.priority()).toEqual([]);
-
-      stubRecordingFetch(["aider", "codex"]);
-      expect(await endpoints.workers.priority()).toEqual(["aider", "codex"]);
-    });
-
     it("reads GET /api/projects/{id}/codemap/report as text/plain without JSON parse errors", async () => {
       vi.stubGlobal(
         "fetch",
@@ -888,39 +767,20 @@ describe("API Client & Types", () => {
       expect(jsonRes).toEqual({ report: "JSON fallback report" });
     });
 
-    it("preserves exact hooks array and git_initialized fields from GET hooks/status", async () => {
-      stubRecordingFetch({
-        hooks: [
-          { name: "pre-commit", installed: true, managed: true, has_backup: false },
-          { name: "post-checkout", installed: false, managed: false, has_backup: false },
-        ],
-        git_initialized: true,
-      });
-
-      const status = await endpoints.workers.hooksStatus("proj-1");
-      expect(status).toEqual({
-        hooks: [
-          { name: "pre-commit", installed: true, managed: true, has_backup: false },
-          { name: "post-checkout", installed: false, managed: false, has_backup: false },
-        ],
-        git_initialized: true,
-      });
-    });
-
     it("unwraps GET /api/projects/{id}/llm/routes envelope and effective_routes fallback", async () => {
       const effective = {
-        plan: { provider: "antigravity_cli", model: "gemini-3.8-flash-high" },
-        red_team: { provider: "antigravity_cli", model: "claude-sonnet-5-5-high" },
+        plan: { provider: "codex_cli", model: "gpt-6.3-astra" },
+        red_team: { provider: "claude_cli", model: "claude-sonnet-5-5" },
       };
       stubRecordingFetch({
         routes: {},
         effective_routes: effective,
-        default_source: "antigravity_cli",
+        default_source: "codex_cli",
       });
       expect(await endpoints.llm.routes("proj-1")).toEqual(effective);
 
       const explicit = {
-        plan: { provider: "openai", model: "gpt-4o" },
+        plan: { provider: "openai", model: "gpt-6.2-sol" },
       };
       stubRecordingFetch({ routes: explicit, effective_routes: explicit });
       expect(await endpoints.llm.routes("proj-1")).toEqual(explicit);
@@ -929,34 +789,12 @@ describe("API Client & Types", () => {
       expect(await endpoints.llm.routes("proj-1")).toEqual(explicit);
     });
 
-    it("posts POST /api/workers/{tool_id}/sync-models and returns typed response", async () => {
-      const payload = {
-        tool_id: "antigravity",
-        sync_source: "live_cli",
-        models: [
-          {
-            id: "gemini-3.8-flash-high",
-            display_name: "Gemini 3.8 Flash (High)",
-            provider: "antigravity_cli",
-            brand: "antigravity_cli",
-            context_window: 1000000,
-            input_price_per_mtok: 0,
-            output_price_per_mtok: 0,
-            recommended: true,
-          },
-        ],
-        synced_at: "2026-11-15T00:00:00Z",
-      };
-      stubRecordingFetch(payload);
-      expect(await endpoints.workers.syncModels("antigravity")).toEqual(payload);
-    });
-
-    it("supports execution-mode global/project/preflight and custom-cli endpoints", async () => {
+    it("supports execution-mode global/project/preflight endpoints", async () => {
       const globalModePayload = {
         mode: "cli" as const,
         available_modes: ["cli", "direct_api", "hybrid"] as const,
         configured_api_providers: [],
-        available_cli_providers: ["antigravity_cli"],
+        available_cli_providers: ["codex_cli"],
       };
       const calls1 = stubRecordingFetch(globalModePayload);
       expect(await endpoints.llm.globalExecutionMode()).toEqual(globalModePayload);
@@ -972,21 +810,21 @@ describe("API Client & Types", () => {
         source: "project" as const,
         ready: true,
         status: "ready" as const,
-        summary: "CLI mode ready via antigravity_cli (zero paid API keys required).",
+        summary: "CLI mode ready via codex_cli (read-only audit).",
         missing_requirements: [],
         configured_api_providers: [],
-        available_cli_providers: ["antigravity_cli"],
-        available_worker_adapters: ["agy_headless"],
-        active_cli_provider: "antigravity_cli",
-        active_coder_tool: "antigravity",
-        active_reviewer_tool: "antigravity",
+        available_cli_providers: ["codex_cli"],
+        available_worker_adapters: ["codex"],
+        active_cli_provider: "codex_cli",
+        active_coder_tool: "codex",
+        active_reviewer_tool: "claude_code",
       };
       const projectModePayload = {
         project_id: "proj-1",
         mode: "cli" as const,
         global_mode: "hybrid" as const,
         source: "project" as const,
-        cli_provider: "antigravity_cli",
+        cli_provider: "codex_cli",
         preflight,
       };
       const calls2 = stubRecordingFetch(projectModePayload);
@@ -1001,25 +839,9 @@ describe("API Client & Types", () => {
 
       stubRecordingFetch(preflight);
       expect(await endpoints.llm.executionModePreflight("proj-1")).toEqual(preflight);
-
-      const customList = { items: [], errors: [] };
-      const calls3 = stubRecordingFetch(customList);
-      expect(await endpoints.workers.customClis.list()).toEqual(customList);
-      await endpoints.workers.customClis.create({
-        name: "my_cli",
-        command: ["my-cli", "--prompt", "{prompt_file}"],
-      });
-      await endpoints.workers.customClis.test("my_cli");
-      await endpoints.workers.customClis.remove("my_cli");
-      expect(calls3.map((c) => `${c.method} ${c.path}`)).toEqual([
-        "GET /api/workers/custom-clis",
-        "POST /api/workers/custom-clis",
-        "POST /api/workers/custom-clis/my_cli/test",
-        "DELETE /api/workers/custom-clis/my_cli",
-      ]);
     });
 
-    it("uses 30s default timeout, uncapped timeout on agent chat sends, and 300s long timeout on ask/analysis/planning/workers", async () => {
+    it("uses 30s default timeout and 300s long timeout on analysis/codemap", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       vi.stubGlobal(
         "fetch",
@@ -1035,58 +857,12 @@ describe("API Client & Types", () => {
 
       await request("GET", "/api/health");
       expect(timeoutSpy).toHaveBeenLastCalledWith(30_000);
-      const countBeforeAgent = timeoutSpy.mock.calls.length;
-
-      await endpoints.chats.send("p1", "c1", "hello agent", "agent");
-      expect(timeoutSpy.mock.calls.length).toBe(countBeforeAgent);
-
-      await endpoints.chats.send("p1", "c1", "hello ask", "ask");
-      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
 
       await endpoints.analysis.approve("p1", { init_git: false, initial_commit: false });
       expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
 
-      await endpoints.planning.decompose("p1");
-      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
-
-      await endpoints.workers.syncModels("antigravity");
-      expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
-
       await endpoints.codemap.refresh("p1");
       expect(timeoutSpy).toHaveBeenLastCalledWith(300_000);
-    });
-
-    it("calls pause, emergencyStop, and chats.cancel endpoints cleanly", async () => {
-      const calls: Array<{ method: string; path: string }> = [];
-      vi.stubGlobal(
-        "fetch",
-        vi.fn((url: string | URL | Request, init?: RequestInit) => {
-          const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
-          calls.push({ method: init?.method ?? "GET", path: urlStr });
-          const payload = urlStr.endsWith("/cancel")
-            ? { cancelled: 1 }
-            : { ok: true, state: "IDLE", message: "Stopped" };
-          return Promise.resolve(
-            new Response(JSON.stringify(payload), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            }),
-          );
-        }),
-      );
-
-      const pauseRes = await endpoints.control.pause("p1");
-      const stopRes = await endpoints.control.emergencyStop("p1");
-      const cancelRes = await endpoints.chats.cancel("p1", "c1");
-
-      expect(pauseRes.ok).toBe(true);
-      expect(stopRes.ok).toBe(true);
-      expect(cancelRes.cancelled).toBe(1);
-      expect(calls).toEqual([
-        { method: "POST", path: "/api/projects/p1/pause" },
-        { method: "POST", path: "/api/projects/p1/emergency-stop" },
-        { method: "POST", path: "/api/projects/p1/chats/c1/cancel" },
-      ]);
     });
 
     it("normalizes GET /api/doctor and POST /api/doctor/fix payloads while staying compatible with legacy mocks", async () => {

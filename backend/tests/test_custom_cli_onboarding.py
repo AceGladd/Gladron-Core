@@ -1,4 +1,4 @@
-"""Tests for TOML custom CLI manifest store, safe probing, CRUD API, and routing."""
+"""Tests for TOML custom CLI manifest store, safe probing, catalog, and dispatch."""
 
 from __future__ import annotations
 
@@ -8,23 +8,18 @@ import sys
 from pathlib import Path
 
 import pytest
-from keyring.backend import KeyringBackend
-from sqlalchemy.orm import Session, sessionmaker
 from starlette.testclient import TestClient
 
-from app.api.workers import build_workers_router
 from app.bootstrap import RuntimeOverrides, create_production_app
-from app.core.auth import TokenAuth
 from app.core.config import Settings, ensure_data_dirs
 from app.core.errors import ValidationFailure
-from app.core.security import SecretVault
-from app.core.wiring import RealWorkerPort
-from app.db.base import Base
-from app.db.models_core import Project
-from app.db.session import make_engine, make_session_factory
 from app.llm.registry import ModelRegistry
-from app.main import create_app
 from app.workers.base import TaskPackage, WorkerState
+from app.workers.cli_catalog import (
+    list_cli_catalog,
+    probe_custom_cli_manifest,
+    sync_cli_tool_models,
+)
 from app.workers.custom_cli_store import (
     delete_custom_cli_manifest,
     load_custom_cli_manifests,
@@ -36,24 +31,6 @@ from app.workers.generic_cli import GenericCliAdapter, parse_manifest_mapping
 from app.workers.registry import AdapterRegistry
 
 PROJECT_ID = "0123456789abcdef0123456789abcdef"
-
-
-class InMemoryKeyring(KeyringBackend):
-    """Offline keyring backend."""
-
-    priority = 1
-
-    def __init__(self) -> None:
-        self._store: dict[tuple[str, str], str] = {}
-
-    def get_password(self, service: str, username: str) -> str | None:
-        return self._store.get((service, username))
-
-    def set_password(self, service: str, username: str, password: str) -> None:
-        self._store[(service, username)] = password
-
-    def delete_password(self, service: str, username: str) -> None:
-        self._store.pop((service, username), None)
 
 
 def _write_fake_cli_script(tmp_path: Path, version_banner: str = "acme-cli 3.4.5") -> Path:
@@ -153,60 +130,16 @@ def test_custom_cli_id_and_shell_validation_rules(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_custom_cli_crud_dry_run_config_and_live_dispatch(tmp_path: Path) -> None:
-    """Verify full API lifecycle, catalog visibility, coder/reviewer selection, and dispatch."""
+async def test_custom_cli_store_catalog_probe_and_live_dispatch(tmp_path: Path) -> None:
+    """Verify TOML store CRUD, cli_catalog probing/sync, GenericCliAdapter probe, and dispatch."""
     repo_dir = tmp_path / "repo"
     _init_repo(repo_dir)
     cli_script = _write_fake_cli_script(tmp_path)
-
-    engine = make_engine(tmp_path / "workers.db")
-    Base.metadata.create_all(engine)
-    session_factory: sessionmaker[Session] = make_session_factory(engine)
-    with session_factory() as session:
-        session.add(
-            Project(
-                id=PROJECT_ID,
-                name="Custom CLI Project",
-                target_repo_path=str(repo_dir),
-                base_branch="main",
-                settings_json={},
-            )
-        )
-        session.commit()
-
-    vault = SecretVault(
-        index_path=tmp_path / "vault.json",
-        backend=InMemoryKeyring(),
-        trusted_backend_names=frozenset({"InMemoryKeyring"}),
-    )
     custom_dir = tmp_path / "custom_clis"
-    registry = AdapterRegistry({}, priority=[])
-    saved_priorities: list[list[str]] = []
-    settings_obj = Settings()
-
     model_registry = ModelRegistry(cache_path=tmp_path / "models.json", providers={})
-    token_auth = TokenAuth()
-    headers = {"Authorization": f"Bearer {token_auth.token}"}
 
-    router = build_workers_router(
-        token_auth=token_auth,
-        registry=registry,
-        settings_store=lambda: settings_obj,
-        save_priority=lambda p: saved_priorities.append(list(p)),
-        vault=vault,
-        session_factory=session_factory,
-        model_registry=model_registry,
-        allowed_project_roots=[tmp_path],
-        custom_clis_dir=custom_dir,
-    )
-    app = create_app(settings=settings_obj, routers=[router], token_auth=token_auth)
-    client = TestClient(app, base_url="http://127.0.0.1:8420")
-
-    # 1) Create custom CLI manifest via API
-    create_res = client.post(
-        "/api/workers/custom-clis",
-        headers=headers,
-        json={
+    manifest = parse_manifest_mapping(
+        {
             "name": "acme_coder",
             "display_name": "Acme Coder CLI",
             "command": [sys.executable, str(cli_script), "--model", "{model}", "--prompt", "{prompt_file}"],
@@ -216,60 +149,38 @@ async def test_custom_cli_crud_dry_run_config_and_live_dispatch(tmp_path: Path) 
             "default_model": "acme-sonnet",
             "compatible_providers": ["anthropic"],
             "requires_api_key": False,
-        },
+        }
     )
-    assert create_res.status_code == 200
-    created_data = create_res.json()
-    assert created_data["created"] is True
-    assert created_data["item"]["tool_id"] == "acme_coder"
-    assert created_data["item"]["registered_in_registry"] is True
-    assert created_data["item"]["installed"] is True
-    assert "acme-cli 3.4.5" in str(created_data["item"]["version"])
-    assert (custom_dir / "acme_coder.toml").is_file()
+    saved_path = save_custom_cli_manifest(custom_dir, manifest)
+    assert saved_path.is_file()
 
-    # 2) Dry-run /test endpoint executes non-shell version probe cleanly
-    test_res = client.post("/api/workers/custom-clis/acme_coder/test", headers=headers)
-    assert test_res.status_code == 200
-    test_payload = test_res.json()
-    assert test_payload["ok"] is True
-    assert test_payload["tool_id"] == "acme_coder"
-    assert test_payload["version"] == "acme-cli 3.4.5"
+    loaded, errors = load_custom_cli_manifests(custom_dir)
+    assert errors == []
+    assert [m.name for m in loaded] == ["acme_coder"]
 
-    # 3) Catalog & list_custom_clis both expose it
-    list_res = client.get("/api/workers/custom-clis", headers=headers).json()
-    assert [item["tool_id"] for item in list_res["items"]] == ["acme_coder"]
-    cat_res = client.get("/api/workers/catalog", headers=headers).json()
-    custom_entries = [t for t in cat_res["tools"] if t["tool_id"] == "acme_coder"]
-    assert len(custom_entries) == 1
-    assert custom_entries[0]["is_custom"] is True
-    assert custom_entries[0]["installed"] is True
+    # Probe via cli_catalog and list_cli_catalog + sync_cli_tool_models
+    entry = probe_custom_cli_manifest(loaded[0], model_registry)
+    assert entry.tool_id == "acme_coder"
+    assert entry.is_custom is True
+    assert entry.installed is True
+    assert entry.version == "acme-cli 3.4.5"
 
-    # 4) Select custom CLI as BOTH coder and reviewer + persist priority
-    cfg_res = client.put(
-        f"/api/projects/{PROJECT_ID}/workers/config",
-        headers=headers,
-        json={
-            "active_tool_id": "acme_coder",
-            "active_model_id": "acme-sonnet",
-            "auto_sync_models": False,
-            "reviewer_tool_id": "acme_coder",
-            "reviewer_model_id": "acme-sonnet",
-        },
+    listed = list_cli_catalog(model_registry, custom_manifests=loaded, tool_ids=["acme_coder"])
+    assert [e.tool_id for e in listed] == ["acme_coder"]
+
+    synced_entry, sync_source = sync_cli_tool_models(
+        "acme_coder", model_registry, custom_manifests=loaded
     )
-    assert cfg_res.status_code == 200
-    cfg_json = cfg_res.json()
-    assert cfg_json["active_tool_id"] == "acme_coder"
-    assert cfg_json["reviewer_tool_id"] == "acme_coder"
+    assert synced_entry.tool_id == "acme_coder"
+    assert sync_source == "registry_cache"
 
-    prio_res = client.put(
-        "/api/workers/priority",
-        headers=headers,
-        json={"priority": ["acme_coder"]},
-    )
-    assert prio_res.status_code == 200
-    assert saved_priorities[-1] == ["acme_coder"]
+    # Dispatch through AdapterRegistry + GenericCliAdapter
+    adapter = GenericCliAdapter(loaded[0])
+    probe = adapter.probe()
+    assert probe.ok is True
+    assert probe.version == "acme-cli 3.4.5"
+    registry = AdapterRegistry({"acme_coder": adapter}, priority=["acme_coder"])
 
-    # 5) Dispatch to AdapterRegistry with preferred task.tool_id & verify {model} substitution
     work_dir = tmp_path / "work"
     work_dir.mkdir(parents=True, exist_ok=True)
     prompt_file = work_dir / ".gladron" / "task_prompt.md"
@@ -305,12 +216,9 @@ async def test_custom_cli_crud_dry_run_config_and_live_dispatch(tmp_path: Path) 
     assert "--model acme-sonnet" in invoked
     assert ".gladron/task_prompt.md" in invoked
 
-    # 6) Delete custom CLI unregisters from registry and deletes TOML file
-    del_res = client.delete("/api/workers/custom-clis/acme_coder", headers=headers)
-    assert del_res.status_code == 200
-    assert del_res.json() == {"deleted": True, "tool_id": "acme_coder"}
+    # Delete removes TOML file cleanly
+    assert delete_custom_cli_manifest(custom_dir, "acme_coder") is True
     assert not (custom_dir / "acme_coder.toml").is_file()
-    assert "acme_coder" not in registry._adapters
 
 
 def test_create_production_app_autoloads_custom_cli_manifests_on_startup(tmp_path: Path) -> None:
@@ -334,20 +242,22 @@ def test_create_production_app_autoloads_custom_cli_manifests_on_startup(tmp_pat
         dirs,
         overrides=RuntimeOverrides(token=boot_token),
     )
-    assert isinstance(runtime.services.worker, RealWorkerPort)
-    worker_registry = runtime.services.worker._registry
-    assert isinstance(worker_registry, AdapterRegistry)
-    assert "boot_custom_cli" in worker_registry._adapters
-    adapter = worker_registry._adapters["boot_custom_cli"]
-    assert isinstance(adapter, GenericCliAdapter)
-    probe = adapter.probe()
-    assert probe.ok is True
-    assert probe.version == "boot-cli 9.0.0"
+    try:
+        loaded, errors = load_custom_cli_manifests(dirs.custom_clis)
+        assert errors == []
+        assert [m.name for m in loaded] == ["boot_custom_cli"]
+        adapter = GenericCliAdapter(loaded[0])
+        probe = adapter.probe()
+        assert probe.ok is True
+        assert probe.version == "boot-cli 9.0.0"
 
-    boot_client = TestClient(app, base_url="http://127.0.0.1:8420")
-    res = boot_client.get(
-        "/api/workers/custom-clis",
-        headers={"Authorization": f"Bearer {boot_token}"},
-    )
-    assert res.status_code == 200
-    assert "boot_custom_cli" in [item["tool_id"] for item in res.json()["items"]]
+        boot_client = TestClient(app, base_url="http://127.0.0.1:8420")
+        health_res = boot_client.get("/api/health")
+        assert health_res.status_code == 200
+        cat_res = boot_client.get(
+            "/api/llm/catalog",
+            headers={"Authorization": f"Bearer {boot_token}"},
+        )
+        assert cat_res.status_code == 200
+    finally:
+        runtime.session_factory.kw["bind"].dispose()

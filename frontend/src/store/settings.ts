@@ -14,7 +14,6 @@ import {
   system as systemApi,
   vault as vaultApi,
   vaultKeyFor,
-  workers as workersApi,
 } from "../api/endpoints";
 import type {
   BudgetStatus,
@@ -710,150 +709,65 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 
-  loadWorkersProbe: async (): Promise<void> => {
+  loadWorkersProbe: (): Promise<void> => {
     set((state) => ({
-      loading: { ...state.loading, workers: true },
+      workersProbe: state.workersProbe ?? {},
+      loading: { ...state.loading, workers: false },
       error: { ...state.error, workers: null },
     }));
-    try {
-      const probes = await workersApi.probe();
-      set((state) => ({
-        workersProbe: probes,
-        loading: { ...state.loading, workers: false },
-      }));
-    } catch (err: unknown) {
-      set((state) => ({
-        loading: { ...state.loading, workers: false },
-        error: {
-          ...state.error,
-          workers:
-            err instanceof Error ? err.message : "Failed to probe worker adapters",
-        },
-      }));
-    }
+    return Promise.resolve();
   },
 
-  loadWorkersPriority: async (): Promise<void> => {
+  loadWorkersPriority: (): Promise<void> => {
     set((state) => ({
-      loading: { ...state.loading, workers: true },
+      workersPriority:
+        state.workersPriority.length > 0
+          ? state.workersPriority
+          : ["codex", "claude_code", "opencode", "aider"],
+      loading: { ...state.loading, workers: false },
       error: { ...state.error, workers: null },
     }));
-    try {
-      const raw = await workersApi.priority();
-      const normalized = normalizeWorkerPriority(raw);
-      set((state) => ({
-        workersPriority: normalized,
-        loading: { ...state.loading, workers: false },
-      }));
-    } catch (err: unknown) {
-      set((state) => ({
-        loading: { ...state.loading, workers: false },
-        error: {
-          ...state.error,
-          workers:
-            err instanceof Error
-              ? err.message
-              : "Failed to load worker priorities",
-        },
-      }));
-    }
+    return Promise.resolve();
   },
 
-  saveWorkersPriority: async (priority): Promise<void> => {
+  saveWorkersPriority: (priority): Promise<void> => {
     const normalized = normalizeWorkerPriority(priority);
     set((state) => ({
-      loading: { ...state.loading, workers: true },
+      workersPriority: normalized,
+      loading: { ...state.loading, workers: false },
       error: { ...state.error, workers: null },
     }));
-    try {
-      await workersApi.putPriority({ priority: normalized });
-      set((state) => ({
-        workersPriority: normalized,
-        loading: { ...state.loading, workers: false },
-      }));
-    } catch (err: unknown) {
-      set((state) => ({
-        loading: { ...state.loading, workers: false },
-        error: {
-          ...state.error,
-          workers:
-            err instanceof Error
-              ? err.message
-              : "Failed to save worker priorities",
-        },
-      }));
-    }
+    return Promise.resolve();
   },
 
-  loadHooksStatus: async (projectId): Promise<void> => {
+  loadHooksStatus: (projectId): Promise<void> => {
+    void projectId;
     set((state) => ({
-      loading: { ...state.loading, hooks: true },
+      hooksStatus: state.hooksStatus ?? { installed: false, hooks: [] },
+      loading: { ...state.loading, hooks: false },
       error: { ...state.error, hooks: null },
     }));
-    try {
-      const status = await workersApi.hooksStatus(projectId);
-      set((state) => ({
-        hooksStatus: status,
-        loading: { ...state.loading, hooks: false },
-      }));
-    } catch (err: unknown) {
-      set((state) => ({
-        loading: { ...state.loading, hooks: false },
-        error: {
-          ...state.error,
-          hooks:
-            err instanceof Error ? err.message : "Failed to load hooks status",
-        },
-      }));
-    }
+    return Promise.resolve();
   },
 
-  installHooks: async (projectId): Promise<void> => {
+  installHooks: (projectId): Promise<void> => {
+    void projectId;
     set((state) => ({
-      loading: { ...state.loading, hooks: true },
+      hooksStatus: { installed: false, hooks: [] },
+      loading: { ...state.loading, hooks: false },
       error: { ...state.error, hooks: null },
     }));
-    try {
-      await workersApi.installHooks(projectId);
-      const status = await workersApi.hooksStatus(projectId);
-      set((state) => ({
-        hooksStatus: status,
-        loading: { ...state.loading, hooks: false },
-      }));
-    } catch (err: unknown) {
-      set((state) => ({
-        loading: { ...state.loading, hooks: false },
-        error: {
-          ...state.error,
-          hooks:
-            err instanceof Error ? err.message : "Failed to install hooks",
-        },
-      }));
-    }
+    return Promise.resolve();
   },
 
-  uninstallHooks: async (projectId): Promise<void> => {
+  uninstallHooks: (projectId): Promise<void> => {
+    void projectId;
     set((state) => ({
-      loading: { ...state.loading, hooks: true },
+      hooksStatus: { installed: false, hooks: [] },
+      loading: { ...state.loading, hooks: false },
       error: { ...state.error, hooks: null },
     }));
-    try {
-      await workersApi.uninstallHooks(projectId);
-      const status = await workersApi.hooksStatus(projectId);
-      set((state) => ({
-        hooksStatus: status,
-        loading: { ...state.loading, hooks: false },
-      }));
-    } catch (err: unknown) {
-      set((state) => ({
-        loading: { ...state.loading, hooks: false },
-        error: {
-          ...state.error,
-          hooks:
-            err instanceof Error ? err.message : "Failed to uninstall hooks",
-        },
-      }));
-    }
+    return Promise.resolve();
   },
 
   runDoctor: async (): Promise<void> => {
@@ -978,63 +892,40 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 
-  loadCustomClis: async (): Promise<void> => {
-    set({ customClisLoading: true, customCliError: null });
-    try {
-      const res = await workersApi.customClis.list();
-      set({
-        customClis: Array.isArray(res.items) ? res.items : [],
-        customCliErrors: Array.isArray(res.errors) ? res.errors : [],
-        customClisLoading: false,
-      });
-    } catch (err: unknown) {
-      set({
-        customClisLoading: false,
-        customCliError:
-          err instanceof Error ? err.message : "Failed to load custom CLIs",
-      });
-    }
+  loadCustomClis: (): Promise<void> => {
+    set({ customClis: [], customCliErrors: [], customClisLoading: false, customCliError: null });
+    return Promise.resolve();
   },
 
-  createCustomCli: async (
+  createCustomCli: (
     body: CreateCustomCliRequest,
   ): Promise<CreateCustomCliResponse> => {
-    set({ customClisLoading: true, customCliError: null });
-    try {
-      const created = await workersApi.customClis.create(body);
-      const list = await workersApi.customClis.list();
-      set({
-        customClis: Array.isArray(list.items) ? list.items : [created.item],
-        customCliErrors: Array.isArray(list.errors) ? list.errors : [],
-        customClisLoading: false,
-      });
-      return created;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to save custom CLI";
-      set({ customClisLoading: false, customCliError: msg });
-      throw err;
-    }
+    const err = new Error(
+      `Custom CLI registration (${body.name}) is managed via the v2 edge CLI in Gladron v2.`,
+    );
+    set({ customClisLoading: false, customCliError: err.message });
+    return Promise.reject(err);
   },
 
-  deleteCustomCli: async (toolId: string): Promise<void> => {
-    set({ customClisLoading: true, customCliError: null });
-    try {
-      await workersApi.customClis.remove(toolId);
-      set((state) => ({
-        customClis: state.customClis.filter((item) => item.tool_id !== toolId),
-        customClisLoading: false,
-      }));
-    } catch (err: unknown) {
-      set({
-        customClisLoading: false,
-        customCliError:
-          err instanceof Error ? err.message : "Failed to delete custom CLI",
-      });
-    }
+  deleteCustomCli: (toolId: string): Promise<void> => {
+    set((state) => ({
+      customClis: state.customClis.filter((item) => item.tool_id !== toolId),
+      customClisLoading: false,
+    }));
+    return Promise.resolve();
   },
 
-  testCustomCli: async (toolId: string): Promise<CustomCliTestResult> => {
-    return workersApi.customClis.test(toolId);
+  testCustomCli: (toolId: string): Promise<CustomCliTestResult> => {
+    return Promise.resolve({
+      tool_id: toolId,
+      ok: false,
+      detail: "CLI worker management endpoint retired in Gladron v2.",
+      version: null,
+      resolved_path: null,
+      probe_command: [],
+      dispatch_preview: [],
+      prompt_via: "none",
+    });
   },
 
   loadUnifiedProfile: async (

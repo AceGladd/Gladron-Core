@@ -38,7 +38,7 @@ from app.core.safe_exec import ExecResult, safe_run
 from app.core.types import FrozenModel
 from app.core.workspace import FolderInspection, inspect_folder, is_skipped_dir
 from app.llm.types import LLMMessage, Purpose
-from app.memory.actor import UserActor
+from app.memory.actor import analyzer_actor
 from app.memory.brain_store import BrainStore
 from app.memory.context_builder import estimate_tokens
 
@@ -1007,7 +1007,7 @@ class DeepAnalyzer:
             ) + "\n"
             extra_rules = list(base_rules_bullets)
 
-        actor = UserActor(name="deep-analyzer", channel="api")
+        actor = analyzer_actor("deep-analyzer")
         for store in (brain, repo_brain):
             existing_rules = store.read_text("Rules.md") if store.exists("Rules.md") else ""
             merged_rules = _merge_rules_preserving_user(existing_rules, extra_rules, verify_cmds)
@@ -1199,7 +1199,7 @@ class DeepAnalyzer:
         )
         repomap_text = topo.text.strip() or "# Repo Map\n\n_No source files indexed yet._"
 
-        actor = UserActor(name="deep-analyzer-fast", channel="api")
+        actor = analyzer_actor("deep-analyzer-fast")
         core_md = (
             f"# Core Invariants — {repo.name}\n\n"
             f"- Entry points: {', '.join(entry_points[:6]) or 'auto-discovered'}\n"

@@ -23,7 +23,6 @@ from app.codemap.service import CodeMapService
 from app.core.auth import RateLimiter
 from app.core.enums import Verdict
 from app.core.errors import ValidationFailure
-from app.llm.contracts import ArrService
 from app.mcp_server.config_writer import (
     McpConfigSchema,
     build_entry,
@@ -31,6 +30,7 @@ from app.mcp_server.config_writer import (
     remove_entry,
     write_entry,
 )
+from app.mcp_server.extra_tools import ArrServiceProtocol as ArrService
 from app.mcp_server.extra_tools import register_extra_tools
 from app.mcp_server.server import build_server
 from app.mcp_server.state import McpState

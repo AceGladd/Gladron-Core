@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import ClassVar, cast
 
 import pytest
 
-from app.core.safe_exec import ExecResult
 from app.core.types import ProbeResult
-from app.llm.providers.antigravity_cli import AntigravityCliProvider
-from app.llm.types import CompletionRequest, LLMMessage
 from app.workers.base import DispatchHandle, TaskPackage, WorkerAdapter, WorkerPoll, WorkerState
 from app.workers.builtin_clis import BUILTIN_CLI_MANIFESTS, register_builtin_cli_adapters
 from app.workers.generic_cli import GenericCliAdapter, parse_manifest_mapping
@@ -161,42 +157,3 @@ async def test_adapter_registry_selects_preferred_builtin_cli() -> None:
 
     chosen_alias = await registry.select(preferred="antigravity")
     assert chosen_alias.name == "agy_headless"
-
-
-@pytest.mark.asyncio
-async def test_antigravity_cli_provider_parses_cache_token_usage() -> None:
-    payload: dict[str, Any] = {
-        "status": "SUCCESS",
-        "response": "All checks passed.",
-        "usage": {
-            "input_tokens": 1200,
-            "output_tokens": 350,
-            "cache_read_input_tokens": 900,
-            "cache_creation_input_tokens": 150,
-        },
-        "conversation_id": "conv_cache_01",
-    }
-
-    def _fake_runner(argv: list[str], *, cwd: Path, timeout_s: float) -> ExecResult:
-        return ExecResult(
-            args=tuple(argv),
-            returncode=0,
-            stdout=json.dumps(payload),
-            stderr="",
-            timed_out=False,
-            truncated=False,
-            duration_s=0.1,
-        )
-
-    provider = AntigravityCliProvider(binary_path="agy", runner=_fake_runner)
-    resp = await provider.complete(
-        CompletionRequest(
-            model="gemini-4-neon-medium",
-            messages=[LLMMessage(role="user", content="Hello")],
-        )
-    )
-    assert resp.usage.tokens_in == 1200
-    assert resp.usage.tokens_out == 350
-    assert resp.usage.tokens_cache_read == 900
-    assert resp.usage.tokens_cache_write == 150
-    assert resp.usage.cache_hit_ratio > 0.35

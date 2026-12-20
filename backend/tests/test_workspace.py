@@ -12,8 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.testclient import TestClient
 
 import app.core.workspace as workspace_module
-from app.api.control import build_control_router
-from app.api.workspace import ANALYSIS_FILE, build_workspace_router
+from app.api.workspace import ANALYSIS_FILE, ProjectItemResponse, build_workspace_router
 from app.codemap.freshness import MapResult
 from app.codemap.provider import GraphSummary
 from app.core.auth import TokenAuth
@@ -21,7 +20,6 @@ from app.core.config import Settings, load_settings
 from app.core.enums import RunState
 from app.core.errors import ValidationFailure
 from app.core.ids import new_id
-from app.core.triage import Commander
 from app.core.workspace import (
     FolderInspection,
     WorkspaceRoots,
@@ -40,8 +38,6 @@ AUTH_HEADER = {"Authorization": f"Bearer {AUTH_TOKEN}"}
 
 def test_project_prepare_lifecycle_and_rules_seed(tmp_path: Path) -> None:
     """New projects default to is_prepared=False and become ready with .gladron_brain/Rules.md on prepare."""
-    from app.api.control import ProjectItemResponse
-
     engine = make_engine()
     Base.metadata.create_all(engine)
     sf = make_session_factory(engine)
@@ -56,10 +52,6 @@ def test_project_prepare_lifecycle_and_rules_seed(tmp_path: Path) -> None:
         "export function hello(): string { return 'ok'; }\n",
         encoding="utf-8",
     )
-
-    class _DummyCommander:
-        def pause(self, pid: str, *, actor: object) -> object:
-            return None
 
     class _FakeMapManager:
         def ensure_repo(self, _repo: Path, *, commit: str | None) -> MapResult:
@@ -90,12 +82,6 @@ def test_project_prepare_lifecycle_and_rules_seed(tmp_path: Path) -> None:
         settings=Settings(),
         token_auth=token_auth,
         routers=[
-            build_control_router(
-                token_auth=token_auth,
-                commander=cast(Commander, _DummyCommander()),
-                session_factory=sf,
-                allowed_project_roots=[tmp_path],
-            ),
             build_workspace_router(
                 token_auth=token_auth,
                 roots=roots,
@@ -554,24 +540,22 @@ def test_inspect_folder_dataclass_is_frozen() -> None:
 # ==============================================================================
 
 
-class _FakeCommander:
-    """Commander double that accepts no control command."""
-
-    def start(self, pid: str, *, actor: Any) -> Any:
-        raise AssertionError("control command not expected")
-
-
 @pytest.fixture
 def control_client(
     token_auth: TokenAuth,
     db_session_factory: sessionmaker[Session],
     tmp_path: Path,
 ) -> TestClient:
-    router = build_control_router(
+    roots = WorkspaceRoots(
+        Settings(allowed_project_roots=[str(tmp_path)]),
+        data_dir=tmp_path / "control_appdata",
+    )
+    router = build_workspace_router(
         token_auth=token_auth,
-        commander=cast(Commander, _FakeCommander()),
+        roots=roots,
         session_factory=db_session_factory,
-        allowed_project_roots=[tmp_path],
+        map_manager=cast(Any, FakeMapManager()),
+        brain_for=lambda pid: BrainStore(tmp_path / "brains" / pid),
     )
     return _make_client(token_auth, [router])
 
@@ -948,6 +932,7 @@ def test_approve_analysis_failure_sets_error_code(
 def test_delete_project_removes_db_rows_stops_runner_and_keeps_disk_folder(
     token_auth: TokenAuth,
     db_session_factory: sessionmaker[Session],
+    workspace_roots: WorkspaceRoots,
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "keep-on-disk"
@@ -985,34 +970,18 @@ def test_delete_project_removes_db_rows_stops_runner_and_keeps_disk_folder(
             )
         )
 
-    stopped_pids: list[str] = []
-
-    class _FakeRunner:
-        async def stop_loop(self) -> None:
-            stopped_pids.append(pid)
-
-    class _FakeOrchestrator:
-        def __init__(self) -> None:
-            self._runners: dict[str, Any] = {pid: _FakeRunner()}
-
-    class _ActiveCommander(_FakeCommander):
-        def __init__(self) -> None:
-            self._orchestrator = _FakeOrchestrator()
-
-    cmdr = _ActiveCommander()
-    router = build_control_router(
+    router = build_workspace_router(
         token_auth=token_auth,
-        commander=cast(Commander, cmdr),
+        roots=workspace_roots,
         session_factory=db_session_factory,
-        allowed_project_roots=[tmp_path],
+        map_manager=cast(Any, FakeMapManager()),
+        brain_for=lambda pid: BrainStore(tmp_path / "brains" / pid),
     )
     client = _make_client(token_auth, [router])
 
     resp = client.delete(f"/api/projects/{pid}", headers=AUTH_HEADER)
     assert resp.status_code == 200
     assert resp.json() == {"deleted": True, "project_id": pid}
-    assert stopped_pids == [pid]
-    assert pid not in cmdr._orchestrator._runners
 
     listed = client.get("/api/projects", headers=AUTH_HEADER)
     assert listed.status_code == 200

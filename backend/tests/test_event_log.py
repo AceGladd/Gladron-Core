@@ -23,7 +23,7 @@ from app.core.config import (
     render_settings_toml,
     write_default_settings,
 )
-from app.core.enums import ModuleKind, RunState
+from app.core.enums import ModuleKind
 from app.core.errors import (
     GladronError,
     PathEscapeError,
@@ -54,7 +54,6 @@ from app.core.paths import is_reserved_windows_name, resolve_within
 from app.core.redactor import Redactor, high_entropy_tokens, shannon_entropy
 from app.core.safe_exec import build_env, safe_run, safe_run_async, truncate_head_tail
 from app.core.security import MASK, SecretVault, mask_secret
-from app.core.state_machine import allowed_targets, is_halted, is_terminal, validate_transition
 from app.core.winapi import JobObject, get_idle_seconds
 from app.db import models_core, models_ext
 from app.db.base import Base
@@ -685,9 +684,3 @@ def test_event_log_coverage_support(tmp_path: Path) -> None:
         s.commit()
     Base.metadata.create_all(engine)
     engine.dispose()
-
-    # state machine coverage
-    assert allowed_targets(RunState.IDLE)
-    assert not is_terminal(RunState.IDLE)
-    assert not is_halted(RunState.IDLE)
-    validate_transition(RunState.IDLE, RunState.INCEPTION)

@@ -7,7 +7,6 @@ import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 import pytest
 from fastapi import FastAPI
@@ -19,8 +18,6 @@ from app.bootstrap import _build_doctor_engine
 from app.codemap.freshness import trusted_map_dir
 from app.core.auth import TokenAuth
 from app.core.config import Settings, ensure_data_dirs
-from app.core.dual_gear import classify_4_tier, select_execution_gear
-from app.core.task_loop import AutonomousTaskLoop, TaskStageEvent
 from app.db.base import Base
 from app.db.models_core import Project
 from app.db.models_ext import CodeMapState
@@ -48,15 +45,13 @@ from app.llm.types import (
     LLMMessage,
     LLMQuotaExhausted,
     ModelInfo,
-    Purpose,
     Usage,
 )
 from app.memory.brain_store import make_brain_for
-from app.memory.context_builder import BatchCompactionPolicy
 from app.techintel.tech_lock import TechLock
 
 
-class _StubProvider:
+class _MockProvider:
     def __init__(self, name: str, *, error: Exception | None = None) -> None:
         self.name = name
         self._error = error
@@ -67,11 +62,11 @@ class _StubProvider:
 
     async def list_models(self) -> list[ModelInfo]:
         return [
-            ModelInfo(id="gemini-4-neon-high", provider=self.name),
-            ModelInfo(id="gemini-4-neon-medium", provider=self.name),
-            ModelInfo(id="claude-sonnet-5-5-medium", provider=self.name),
-            ModelInfo(id="gemini-3.8-flash-medium", provider=self.name),
-            ModelInfo(id="gpt-5-high", provider=self.name),
+            ModelInfo(id="gpt-6.3-astra", provider=self.name),
+            ModelInfo(id="gpt-6.2-sol", provider=self.name),
+            ModelInfo(id="claude-sonnet-5-5", provider=self.name),
+            ModelInfo(id="gemini-3.5-flash-lite", provider=self.name),
+            ModelInfo(id="gpt-6.1-terra", provider=self.name),
         ]
 
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
@@ -109,19 +104,19 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
             )
         )
 
-    agy = _StubProvider("antigravity_cli")
-    openai = _StubProvider("openai")
-    providers = {"antigravity_cli": agy, "openai": openai}
+    codex = _MockProvider("codex_cli")
+    openai = _MockProvider("openai")
+    providers = {"codex_cli": codex, "openai": openai}
     registry = ModelRegistry(
         cache_path=tmp_path / "models.json",
         providers=providers,
         overrides_path=tmp_path / "none.toml",
     )
-    registry.register_custom_model(ModelInfo(id="gpt-5-high", provider="openai"))
-    registry.register_custom_model(ModelInfo(id="gemini-4-neon-high", provider="antigravity_cli"))
-    registry.register_custom_model(ModelInfo(id="gemini-4-neon-medium", provider="antigravity_cli"))
-    registry.register_custom_model(ModelInfo(id="claude-sonnet-5-5-medium", provider="antigravity_cli"))
-    registry.register_custom_model(ModelInfo(id="gemini-3.8-flash-medium", provider="antigravity_cli"))
+    registry.register_custom_model(ModelInfo(id="gpt-6.1-terra", provider="openai"))
+    registry.register_custom_model(ModelInfo(id="gpt-6.3-astra", provider="codex_cli"))
+    registry.register_custom_model(ModelInfo(id="gpt-6.2-sol", provider="codex_cli"))
+    registry.register_custom_model(ModelInfo(id="claude-sonnet-5-5", provider="codex_cli"))
+    registry.register_custom_model(ModelInfo(id="gemini-3.5-flash-lite", provider="codex_cli"))
 
     router = LLMRouter(
         providers=providers,
@@ -149,10 +144,10 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
 
     # 1. Persist Global 4-Tier Profile
     global_payload = {
-        "tier1_architect": {"provider": "antigravity_cli", "model": "gemini-4-neon-high"},
-        "tier2_coder": {"provider": "antigravity_cli", "model": "gemini-4-neon-medium"},
-        "tier3_reviewer": {"provider": "antigravity_cli", "model": "claude-sonnet-5-5-medium"},
-        "tier4_fast": {"provider": "antigravity_cli", "model": "gemini-3.8-flash-medium"},
+        "tier1_architect": {"provider": "codex_cli", "model": "gpt-6.3-astra"},
+        "tier2_coder": {"provider": "codex_cli", "model": "gpt-6.2-sol"},
+        "tier3_reviewer": {"provider": "codex_cli", "model": "claude-sonnet-5-5"},
+        "tier4_fast": {"provider": "codex_cli", "model": "gemini-3.5-flash-lite"},
     }
     put_g = client.put("/api/llm/tiers/global", json=global_payload, headers=headers)
     assert put_g.status_code == 200
@@ -163,7 +158,7 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
     assert get_p.status_code == 200
     body = get_p.json()
     assert body["use_global_models"] is True
-    assert body["effective"]["tier1_architect"]["model"] == "gemini-4-neon-high"
+    assert body["effective"]["tier1_architect"]["model"] == "gpt-6.3-astra"
     assert len(body["inherited_tiers"]) == 4
 
     # 3. Disable use_global_models with partial override for tier1 only -> T2/T3/T4 inherit Global
@@ -172,7 +167,7 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
         json={
             "use_global_models": False,
             "tiers": {
-                "tier1_architect": {"provider": "openai", "model": "gpt-5-high"},
+                "tier1_architect": {"provider": "openai", "model": "gpt-6.1-terra"},
             },
         },
         headers=headers,
@@ -181,17 +176,17 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
     p_data = put_p.json()
     assert p_data["use_global_models"] is False
     assert p_data["effective"]["tier1_architect"]["provider"] == "openai"
-    assert p_data["effective"]["tier1_architect"]["model"] == "gpt-5-high"
-    assert p_data["effective"]["tier2_coder"]["model"] == "gemini-4-neon-medium"
+    assert p_data["effective"]["tier1_architect"]["model"] == "gpt-6.1-terra"
+    assert p_data["effective"]["tier2_coder"]["model"] == "gpt-6.2-sol"
     assert set(p_data["inherited_tiers"]) == {"tier2_coder", "tier3_reviewer", "tier4_fast"}
 
     # Verify load_routes_from_db honors the partial override + global inheritance with zero fallback
     routes = load_routes_from_db(db_session_factory, pid, data_root=tmp_path)
     assert routes["inception"].provider == "openai"
-    assert routes["inception"].model == "gpt-5-high"
-    assert routes["chat"].model == "gemini-4-neon-medium"
-    assert routes["audit"].model == "claude-sonnet-5-5-medium"
-    assert routes["preflight"].model == "gemini-3.8-flash-medium"
+    assert routes["inception"].model == "gpt-6.1-terra"
+    assert routes["chat"].model == "gpt-6.2-sol"
+    assert routes["audit"].model == "claude-sonnet-5-5"
+    assert routes["preflight"].model == "gemini-3.5-flash-lite"
     for r in routes.values():
         assert r.fallback_provider is None
         assert r.fallback_model is None
@@ -209,12 +204,12 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
                     "llm": {
                         "routes": {
                             "diagnose": {
-                                "provider": "antigravity_cli",
-                                "model": "claude-opus-5-5-high",
+                                "provider": "codex_cli",
+                                "model": "claude-opus-5-5",
                             },
                             "chat": {
-                                "provider": "antigravity_cli",
-                                "model": "gemini-4-neon-medium",
+                                "provider": "codex_cli",
+                                "model": "gpt-6.2-sol",
                             },
                         }
                     }
@@ -222,8 +217,8 @@ def test_global_4tier_api_and_project_inheritance_and_overrides(
             )
         )
     legacy_routes = load_routes_from_db(db_session_factory, legacy_pid, data_root=tmp_path)
-    assert legacy_routes["diagnose"].model == "gemini-4-neon-high"
-    assert legacy_routes["chat"].model == "gemini-4-neon-medium"
+    assert legacy_routes["diagnose"].model == "gpt-6.3-astra"
+    assert legacy_routes["chat"].model == "gpt-6.2-sol"
 
 
 @pytest.mark.asyncio
@@ -234,10 +229,10 @@ async def test_4tier_zero_silent_fallback_halts_explicitly(
     save_global_model_tiers(
         tmp_path,
         ModelTiersProfile(
-            tier1_architect=TierModelSlot(provider="openai", model="gpt-5-high"),
-            tier2_coder=TierModelSlot(provider="antigravity_cli", model="gemini-4-neon-medium"),
-            tier3_reviewer=TierModelSlot(provider="antigravity_cli", model="claude-sonnet-5-5-medium"),
-            tier4_fast=TierModelSlot(provider="antigravity_cli", model="gemini-3.8-flash-medium"),
+            tier1_architect=TierModelSlot(provider="openai", model="gpt-6.1-terra"),
+            tier2_coder=TierModelSlot(provider="codex_cli", model="gpt-6.2-sol"),
+            tier3_reviewer=TierModelSlot(provider="codex_cli", model="claude-sonnet-5-5"),
+            tier4_fast=TierModelSlot(provider="codex_cli", model="gemini-3.5-flash-lite"),
         ),
     )
     with session_scope(db_session_factory) as session:
@@ -251,15 +246,15 @@ async def test_4tier_zero_silent_fallback_halts_explicitly(
             )
         )
 
-    failing = _StubProvider("antigravity_cli", error=LLMQuotaExhausted("quota hit"))
-    other = _StubProvider("openai")
+    failing = _MockProvider("codex_cli", error=LLMQuotaExhausted("quota hit"))
+    other = _MockProvider("openai")
     registry = ModelRegistry(
         cache_path=tmp_path / "models.json",
-        providers={"antigravity_cli": failing, "openai": other},
+        providers={"codex_cli": failing, "openai": other},
         overrides_path=tmp_path / "none.toml",
     )
     router = LLMRouter(
-        providers={"antigravity_cli": failing, "openai": other},
+        providers={"codex_cli": failing, "openai": other},
         registry=registry,
         session_factory=db_session_factory,
         routes_for=lambda pid: load_routes_from_db(db_session_factory, pid, data_root=tmp_path),
@@ -273,154 +268,6 @@ async def test_4tier_zero_silent_fallback_halts_explicitly(
 
     assert len(failing.calls) == 1
     assert other.calls == []
-
-
-def test_4tier_complexity_classification() -> None:
-    assert (
-        classify_4_tier(
-            prompt="Refactor authentication architecture and database schema",
-            entropy=0.75,
-            file_count=5,
-        )
-        == "tier1_architect"
-    )
-    assert (
-        classify_4_tier(
-            prompt="Add pagination support to list endpoint",
-            entropy=0.45,
-            file_count=2,
-        )
-        == "tier2_coder"
-    )
-    assert (
-        classify_4_tier(
-            prompt="Fix typo in button label",
-            entropy=0.15,
-            file_count=1,
-        )
-        == "tier4_fast"
-    )
-    assert (
-        classify_4_tier(
-            prompt="Refactor authentication architecture",
-            entropy=0.70,
-            file_count=5,
-            attempt=2,
-            failed_gate="stage_1_lint:ruff",
-        )
-        == "tier4_fast"
-    )
-
-    decision = select_execution_gear(
-        prompt="Redesign authentication schema across modules",
-        target_files=["a.py", "b.py", "c.py", "d.py"],
-        attempt=1,
-    )
-    assert decision.active_tier == "tier1_architect"
-
-
-@pytest.mark.asyncio
-async def test_task_loop_emits_live_active_tier_stage_events(
-    tmp_path: Path,
-    db_session_factory: sessionmaker[Session],
-) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "ui.py").write_text("LABEL = 'old'\n", encoding="utf-8")
-
-    save_global_model_tiers(
-        tmp_path,
-        ModelTiersProfile(
-            tier1_architect=TierModelSlot(provider="antigravity_cli", model="gemini-4-neon-high"),
-            tier2_coder=TierModelSlot(provider="antigravity_cli", model="gemini-4-neon-medium"),
-            tier3_reviewer=TierModelSlot(provider="antigravity_cli", model="claude-sonnet-5-5-medium"),
-            tier4_fast=TierModelSlot(provider="antigravity_cli", model="gemini-3.8-flash-medium"),
-        ),
-    )
-    pid = "c" * 32
-    with session_scope(db_session_factory) as session:
-        session.add(
-            Project(
-                id=pid,
-                name="demo",
-                target_repo_path=str(repo),
-                base_branch="main",
-                settings_json={
-                    "use_global_models": True,
-                    "llm": {
-                        "routes": {
-                            "chat": {"provider": "antigravity_cli", "model": "gemini-4-neon-medium"}
-                        }
-                    },
-                },
-            )
-        )
-
-    class _FakeRouter:
-        def __init__(self) -> None:
-            self.providers = {"antigravity_cli": _StubProvider("antigravity_cli")}
-            self.purposes: list[Purpose] = []
-
-        async def complete(
-            self,
-            project_id: str,
-            purpose: Purpose,
-            messages: Sequence[LLMMessage],
-            *,
-            max_tokens: int = 1000,
-            timeout_s: float = 60.0,
-            cwd: Path | None = None,
-            execution_mode: Literal["plan", "accept-edits"] = "plan",
-            conversation_id: str | None = None,
-            mode: str = "update",
-            task_id: str | None = None,
-        ) -> CompletionResponse:
-            _ = (
-                project_id,
-                messages,
-                max_tokens,
-                timeout_s,
-                cwd,
-                execution_mode,
-                conversation_id,
-                mode,
-                task_id,
-            )
-            self.purposes.append(purpose)
-            return CompletionResponse(
-                text="Updated cleanly.",
-                usage=Usage(tokens_in=50, tokens_out=20),
-                model="gemini-3.8-flash-medium",
-                provider="antigravity_cli",
-            )
-
-    fake_router = _FakeRouter()
-    events: list[TaskStageEvent] = []
-    loop = AutonomousTaskLoop(
-        router=fake_router,
-        brain_for=make_brain_for(tmp_path / "projects"),
-        session_factory=db_session_factory,
-        data_root=tmp_path,
-    )
-    res = await loop.execute(
-        project_id=pid,
-        repo_root=repo,
-        user_prompt="Fix typo in ui.py",
-        history=(),
-        compaction_state=None,
-        compaction_policy=BatchCompactionPolicy(),
-        on_stage=lambda ev: events.append(ev),
-    )
-
-    dispatch_events = [e for e in events if e.stage == "dispatching_worker"]
-    assert len(dispatch_events) == 1
-    detail = dispatch_events[0].detail
-    assert detail["active_tier"] == "tier4_fast"
-    assert detail["active_provider"] == "antigravity_cli"
-    assert detail["active_model"] == "gemini-3.8-flash-medium"
-    assert detail["runner_kind"] == "CLI"
-    assert res.active_tier == "tier4_fast"
-    assert "tier4_fast" in res.tiers_used
 
 
 def _init_git_repo(repo_path: Path) -> str:

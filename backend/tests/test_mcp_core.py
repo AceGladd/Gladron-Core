@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,7 +23,8 @@ else:
 from app.core.auth import RateLimiter
 from app.core.errors import NotFoundError, ValidationFailure
 from app.core.redactor import get_redactor
-from app.git.completion import parse_handoff
+
+# Handoff JSON parsed directly in standalone test.
 from app.mcp_server.server import build_server
 from app.mcp_server.state import ActiveTask, McpState
 from app.memory.actor import UserActor
@@ -142,12 +144,12 @@ async def test_mcp_tools_happy_path(tmp_path: Path) -> None:
 
     # Verify handoff file was written atomically and parses cleanly
     assert task.handoff_path.is_file()
-    handoff = parse_handoff(task.handoff_path)
-    assert handoff.module == 1
-    assert handoff.attempt == 1
-    assert handoff.status == "done"
-    assert handoff.summary == "Completed module 1 implementation"
-    assert handoff.files_changed == ["src/mod1.py", "tests/test_mod1.py"]
+    handoff = json.loads(task.handoff_path.read_text(encoding="utf-8"))
+    assert handoff["module"] == 1
+    assert handoff["attempt"] == 1
+    assert handoff["status"] == "done"
+    assert handoff["summary"] == "Completed module 1 implementation"
+    assert handoff["files_changed"] == ["src/mod1.py", "tests/test_mod1.py"]
 
     # 4. gladron_ask_brain
     brain_res = await _call_tool(server, "gladron_ask_brain", {"question": "What is the timeout?"})
@@ -547,3 +549,42 @@ async def test_rate_limiter_denies_excess_calls(tmp_path: Path) -> None:
     # Second call is rate-limited
     res2 = await _call_tool(server, "gladron_get_rules")
     assert res2 == "rate limited"
+
+
+@pytest.mark.asyncio
+async def test_mcp_2_3_server_and_tool_annotations(tmp_path: Path) -> None:
+    """build_server and build_v8_core_server return MCPServer with explicit ToolAnnotations."""
+    from mcp.server.mcpserver import MCPServer
+
+    from app.mcp_server.server import build_v8_core_server
+
+    state = McpState()
+    task = _create_task(tmp_path)
+    state.set_active(task)
+    core_srv = build_server(
+        state=state,
+        project_id=task.project_id,
+        token="tok",
+        rate=RateLimiter(rate_per_s=100.0, burst=100),
+        token_supplier=lambda: "tok",
+    )
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    v8_srv, _ = build_v8_core_server(repo_root=repo, brain_root=tmp_path / "brain")
+
+    for srv in (core_srv, v8_srv):
+        assert isinstance(srv, MCPServer)
+        tools = await srv.list_tools()
+        assert len(tools) >= 4
+        for tool in tools:
+            ann = tool.annotations
+            assert ann is not None, f"Missing ToolAnnotations on {tool.name}"
+            assert isinstance(ann.read_only_hint, bool)
+            assert isinstance(ann.destructive_hint, bool)
+            assert isinstance(ann.idempotent_hint, bool)
+            assert isinstance(ann.open_world_hint, bool)
+            dumped = ann.model_dump(by_alias=True)
+            assert isinstance(dumped["readOnlyHint"], bool)
+            assert isinstance(dumped["destructiveHint"], bool)
+            assert isinstance(dumped["idempotentHint"], bool)
+            assert isinstance(dumped["openWorldHint"], bool)

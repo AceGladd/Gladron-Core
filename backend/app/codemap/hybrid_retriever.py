@@ -18,6 +18,7 @@ from app.codemap.provider import CodeGraph
 from app.codemap.repomap import compute_pagerank
 from app.core.ids import sha256_hex
 from app.core.safe_exec import safe_run
+from app.core.sqlite_wal import connect_readonly, connect_wal, write_transaction
 from app.core.types import FrozenModel
 
 __all__ = [
@@ -238,48 +239,68 @@ class HybridRetriever:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(self._db_path)
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA busy_timeout=5000")
-        return con
+        return connect_wal(self._db_path)
+
+    def _connect_ro(self) -> sqlite3.Connection:
+        return connect_readonly(self._db_path)
 
     def _init_schema(self) -> None:
-        with self._connect() as con:
-            con.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS indexed_files (
-                    path TEXT PRIMARY KEY,
-                    sha256 TEXT NOT NULL,
-                    mtime_ns INTEGER NOT NULL,
-                    size_bytes INTEGER NOT NULL,
-                    symbols_csv TEXT NOT NULL DEFAULT ''
-                );
-                CREATE VIRTUAL TABLE IF NOT EXISTS code_fts USING fts5(
-                    path,
-                    symbols,
-                    docstrings,
-                    body_tokens,
-                    tokenize='unicode61'
-                );
-                CREATE TABLE IF NOT EXISTS co_change_edges (
-                    file_a TEXT NOT NULL,
-                    file_b TEXT NOT NULL,
-                    weight REAL NOT NULL,
-                    co_commits INTEGER NOT NULL,
-                    PRIMARY KEY (file_a, file_b)
-                );
-                CREATE TABLE IF NOT EXISTS import_edges (
-                    src_file TEXT NOT NULL,
-                    dst_file TEXT NOT NULL,
-                    weight REAL NOT NULL,
-                    PRIMARY KEY (src_file, dst_file)
-                );
-                CREATE TABLE IF NOT EXISTS meta (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                );
-                """
-            )
+        con = self._connect()
+        try:
+            with write_transaction(con):
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS indexed_files (
+                        path TEXT PRIMARY KEY,
+                        sha256 TEXT NOT NULL,
+                        mtime_ns INTEGER NOT NULL,
+                        size_bytes INTEGER NOT NULL,
+                        symbols_csv TEXT NOT NULL DEFAULT ''
+                    )
+                    """
+                )
+                con.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS code_fts USING fts5(
+                        path,
+                        symbols,
+                        docstrings,
+                        body_tokens,
+                        tokenize='unicode61'
+                    )
+                    """
+                )
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS co_change_edges (
+                        file_a TEXT NOT NULL,
+                        file_b TEXT NOT NULL,
+                        weight REAL NOT NULL,
+                        co_commits INTEGER NOT NULL,
+                        PRIMARY KEY (file_a, file_b)
+                    )
+                    """
+                )
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS import_edges (
+                        src_file TEXT NOT NULL,
+                        dst_file TEXT NOT NULL,
+                        weight REAL NOT NULL,
+                        PRIMARY KEY (src_file, dst_file)
+                    )
+                    """
+                )
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS meta (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    )
+                    """
+                )
+        finally:
+            con.close()
 
     def _walk_source_files(self) -> list[tuple[str, Path, int, int]]:
         found: list[tuple[str, Path, int, int]] = []
@@ -300,15 +321,19 @@ class HybridRetriever:
                 found.append((rel, fpath, st.st_mtime_ns, st.st_size))
         return found
 
-    def _update_co_change_matrix(self, con: sqlite3.Connection, *, max_commits: int) -> int:
+    def _collect_co_change_updates(
+        self,
+        *,
+        prev_head: str | None,
+        max_commits: int,
+    ) -> tuple[str | None, dict[tuple[str, str], tuple[float, int]] | None]:
+        """Run git log outside SQLite write transactions; return (head_sha, edges or None)."""
         if not (self._repo_root / ".git").exists():
-            return 0
+            return None, None
         head_res = safe_run(["git", "rev-parse", "HEAD"], cwd=self._repo_root, timeout_s=10.0)
         head_sha = head_res.stdout.strip() if head_res.returncode == 0 else ""
-        row = con.execute("SELECT value FROM meta WHERE key = 'co_change_head'").fetchone()
-        if head_sha and row is not None and row[0] == head_sha:
-            cnt_row = con.execute("SELECT COUNT(*) FROM co_change_edges").fetchone()
-            return int(cnt_row[0]) if cnt_row else 0
+        if head_sha and prev_head == head_sha:
+            return head_sha, None
 
         log_res = safe_run(
             [
@@ -323,7 +348,7 @@ class HybridRetriever:
             timeout_s=20.0,
         )
         if log_res.returncode != 0:
-            return 0
+            return None, None
 
         now_ts = int(datetime.now(UTC).timestamp())
         pair_weights: dict[tuple[str, str], tuple[float, int]] = {}
@@ -360,7 +385,17 @@ class HybridRetriever:
             elif ln:
                 cur_files.append(ln)
         _flush_commit()
+        return head_sha or None, pair_weights
 
+    def _apply_co_change_updates(
+        self,
+        con: sqlite3.Connection,
+        head_sha: str | None,
+        pair_weights: dict[tuple[str, str], tuple[float, int]] | None,
+    ) -> int:
+        if pair_weights is None:
+            cnt_row = con.execute("SELECT COUNT(*) FROM co_change_edges").fetchone()
+            return int(cnt_row[0]) if cnt_row else 0
         con.execute("DELETE FROM co_change_edges")
         if pair_weights:
             con.executemany(
@@ -381,67 +416,103 @@ class HybridRetriever:
         disk_map = {rel: (p, mtime, size) for rel, p, mtime, size in disk_files}
         known_set = set(disk_map.keys())
 
+        existing: dict[str, tuple[str, int, int]] = {}
+        prev_head: str | None = None
+        if self._db_path.is_file():
+            ro_con = self._connect_ro()
+            try:
+                existing = {
+                    row[0]: (row[1], int(row[2]), int(row[3]))
+                    for row in ro_con.execute(
+                        "SELECT path, sha256, mtime_ns, size_bytes FROM indexed_files"
+                    )
+                }
+                head_row = ro_con.execute(
+                    "SELECT value FROM meta WHERE key = 'co_change_head'"
+                ).fetchone()
+                prev_head = str(head_row[0]) if head_row is not None else None
+            finally:
+                ro_con.close()
+
+        to_remove = [p for p in existing if p not in disk_map]
+        stat_only_updates: list[tuple[int, int, str]] = []
+        upserts: list[tuple[str, str, int, int, list[str], str, str, list[str]]] = []
+
+        for rel, (fpath, mtime_ns, size_bytes) in disk_map.items():
+            prev = existing.get(rel)
+            if prev is not None and prev[1] == mtime_ns and prev[2] == size_bytes:
+                continue
+            try:
+                text = fpath.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            digest = sha256_hex(text)
+            if prev is not None and prev[0] == digest:
+                stat_only_updates.append((mtime_ns, size_bytes, rel))
+                continue
+            symbols, docs, raw_imports = _extract_symbols_and_imports(rel, text)
+            targets = [
+                tgt
+                for imp in raw_imports
+                if (tgt := _resolve_import_target(rel, imp, known_set)) and tgt != rel
+            ]
+            upserts.append((rel, digest, mtime_ns, size_bytes, symbols, docs, text[:8_000], targets))
+
+        head_sha, pair_weights = self._collect_co_change_updates(
+            prev_head=prev_head, max_commits=max_commits
+        )
+
         added_or_updated = 0
         removed = 0
-        with self._connect() as con:
-            existing: dict[str, tuple[str, int, int]] = {
-                row[0]: (row[1], int(row[2]), int(row[3]))
-                for row in con.execute("SELECT path, sha256, mtime_ns, size_bytes FROM indexed_files")
-            }
+        con = self._connect()
+        try:
+            with write_transaction(con):
+                for rel in to_remove:
+                    con.execute("DELETE FROM indexed_files WHERE path = ?", (rel,))
+                    con.execute("DELETE FROM code_fts WHERE path = ?", (rel,))
+                    con.execute(
+                        "DELETE FROM import_edges WHERE src_file = ? OR dst_file = ?", (rel, rel)
+                    )
+                    removed += 1
 
-            to_remove = [p for p in existing if p not in disk_map]
-            for rel in to_remove:
-                con.execute("DELETE FROM indexed_files WHERE path = ?", (rel,))
-                con.execute("DELETE FROM code_fts WHERE path = ?", (rel,))
-                con.execute("DELETE FROM import_edges WHERE src_file = ? OR dst_file = ?", (rel, rel))
-                removed += 1
-
-            for rel, (fpath, mtime_ns, size_bytes) in disk_map.items():
-                prev = existing.get(rel)
-                if prev is not None and prev[1] == mtime_ns and prev[2] == size_bytes:
-                    continue
-                try:
-                    text = fpath.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                digest = sha256_hex(text)
-                if prev is not None and prev[0] == digest:
+                for mtime_ns, size_bytes, rel in stat_only_updates:
                     con.execute(
                         "UPDATE indexed_files SET mtime_ns = ?, size_bytes = ? WHERE path = ?",
                         (mtime_ns, size_bytes, rel),
                     )
-                    continue
 
-                symbols, docs, raw_imports = _extract_symbols_and_imports(rel, text)
-                con.execute("DELETE FROM code_fts WHERE path = ?", (rel,))
-                con.execute(
-                    "INSERT INTO code_fts(path, symbols, docstrings, body_tokens) VALUES (?, ?, ?, ?)",
-                    (
-                        split_code_identifiers(rel),
-                        split_code_identifiers(" ".join(symbols)),
-                        split_code_identifiers(docs),
-                        split_code_identifiers(text[:8_000]),
-                    ),
-                )
-                con.execute(
-                    "INSERT OR REPLACE INTO indexed_files(path, sha256, mtime_ns, size_bytes, symbols_csv) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (rel, digest, mtime_ns, size_bytes, ",".join(symbols[:40])),
-                )
-                con.execute("DELETE FROM import_edges WHERE src_file = ?", (rel,))
-                for imp in raw_imports:
-                    tgt = _resolve_import_target(rel, imp, known_set)
-                    if tgt and tgt != rel:
+                for rel, digest, mtime_ns, size_bytes, symbols, docs, body_head, targets in upserts:
+                    con.execute("DELETE FROM code_fts WHERE path = ?", (rel,))
+                    con.execute(
+                        "INSERT INTO code_fts(path, symbols, docstrings, body_tokens) "
+                        "VALUES (?, ?, ?, ?)",
+                        (
+                            split_code_identifiers(rel),
+                            split_code_identifiers(" ".join(symbols)),
+                            split_code_identifiers(docs),
+                            split_code_identifiers(body_head),
+                        ),
+                    )
+                    con.execute(
+                        "INSERT OR REPLACE INTO indexed_files("
+                        "path, sha256, mtime_ns, size_bytes, symbols_csv"
+                        ") VALUES (?, ?, ?, ?, ?)",
+                        (rel, digest, mtime_ns, size_bytes, ",".join(symbols[:40])),
+                    )
+                    con.execute("DELETE FROM import_edges WHERE src_file = ?", (rel,))
+                    for tgt in targets:
                         con.execute(
                             "INSERT OR REPLACE INTO import_edges(src_file, dst_file, weight) "
                             "VALUES (?, ?, ?)",
                             (rel, tgt, 1.0),
                         )
-                added_or_updated += 1
+                    added_or_updated += 1
 
-            co_edges = self._update_co_change_matrix(con, max_commits=max_commits)
-            total_row = con.execute("SELECT COUNT(*) FROM indexed_files").fetchone()
-            total_indexed = int(total_row[0]) if total_row else 0
+                co_edges = self._apply_co_change_updates(con, head_sha, pair_weights)
+                total_row = con.execute("SELECT COUNT(*) FROM indexed_files").fetchone()
+                total_indexed = int(total_row[0]) if total_row else 0
+        finally:
+            con.close()
 
         dur = int((time.monotonic() - t0) * 1000)
         return DeltaIndexReport(
@@ -467,7 +538,11 @@ class HybridRetriever:
         uniq_tokens = list(dict.fromkeys(tokens))[:14]
         fts_query = " OR ".join(f'"{t}"' for t in uniq_tokens)
 
-        with self._connect() as con:
+        if not self._db_path.is_file():
+            return []
+
+        con = self._connect_ro()
+        try:
             # Map indexed file rowids/paths
             all_paths = [
                 row[0] for row in con.execute("SELECT path FROM indexed_files ORDER BY path")
@@ -541,6 +616,8 @@ class HybridRetriever:
                 p
                 for p, _ in sorted(ppr_scores.items(), key=lambda kv: kv[1], reverse=True)[: top_k * 3]
             ]
+        finally:
+            con.close()
 
         # Reciprocal Rank Fusion (RRF, k=60)
         bm25_pos = {p: i + 1 for i, p in enumerate(bm25_paths)}

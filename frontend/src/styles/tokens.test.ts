@@ -116,10 +116,10 @@ describe("design tokens", () => {
     const css = readFileSync(TOKENS_PATH, "utf8");
 
     expect(css).toContain("--color-primary: #e11d48;");
-    expect(css).toContain("--color-background: #050507;");
-    expect(css).toContain("--color-card: #0a0a0f;");
-    expect(css).toContain("--color-raised: #12121a;");
-    expect(css).toContain("--accent-glow: rgba(225, 29, 72, 0.28);");
+    expect(css).toContain("--color-background: #070709;");
+    expect(css).toContain("--color-card: #0d0d12;");
+    expect(css).toContain("--color-raised: #121218;");
+    expect(css).toContain("--accent-glow: rgba(225, 29, 72, 0.24);");
 
     expect(css).toContain("@font-face");
     expect(css).toContain('font-family: "IBM Plex Sans";');

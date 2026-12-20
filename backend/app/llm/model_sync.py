@@ -11,14 +11,37 @@ from typing import Any, Final, Literal
 
 from pydantic import ConfigDict, Field
 
-from app.core.config import ExecutionMode
+from app.core.config import DEFAULT_EXECUTION_MODE, ExecutionMode
 from app.core.security import SecretVault
 from app.core.types import FrozenModel
-from app.llm.execution_mode import (
-    is_cli_provider_available,
-    resolve_project_execution_mode,
-)
 from app.llm.types import ModelInfo, ProviderClient, infer_model_family
+
+
+def is_cli_provider_available(client: ProviderClient) -> bool:
+    """Return True when a CLI subscription provider reports local readiness."""
+    if not bool(getattr(client, "cli_provider", False)):
+        return False
+    check = getattr(client, "is_available", None)
+    if callable(check):
+        try:
+            return bool(check())
+        except Exception as exc:
+            logger.debug("CLI availability probe failed: %s", exc.__class__.__name__)
+            return False
+    return False
+
+
+def resolve_project_execution_mode(
+    s_json: Mapping[str, object],
+    *,
+    global_mode: ExecutionMode = DEFAULT_EXECUTION_MODE,
+) -> tuple[ExecutionMode, str, str]:
+    """Resolve effective execution mode, source, and default CLI provider cleanly."""
+    raw = s_json.get("execution_mode")
+    if isinstance(raw, str) and raw in ("cli", "direct_api", "hybrid"):
+        mode: ExecutionMode = raw  # type: ignore[assignment]  # validated against literal set
+        return mode, "project", "codex_cli"
+    return global_mode, "global", "codex_cli"
 
 logger = logging.getLogger(__name__)
 
@@ -141,18 +164,17 @@ def tier_for_purpose(purpose: str) -> TierKey:
     return PURPOSE_TO_TIER.get(cleaned, "tier2_coder")
 
 _TOOL_TO_PROVIDER: Final[dict[str, str]] = {
-    "antigravity": "antigravity_cli",
-    "agy_headless": "antigravity_cli",
-    "antigravity_cli": "antigravity_cli",
-    "claude_code": "anthropic",
+    "claude_code": "claude_cli",
+    "claude_cli": "claude_cli",
     "gemini_cli": "gemini",
     "codex": "codex_cli",
-    "opencode": "antigravity_cli",
+    "codex_cli": "codex_cli",
+    "opencode": "codex_cli",
     "aider": "openai",
 }
 
 _PROVIDER_TO_TOOL: Final[dict[str, str]] = {
-    "antigravity_cli": "antigravity",
+    "claude_cli": "claude_code",
     "anthropic": "claude_code",
     "gemini": "gemini_cli",
     "openai": "codex",
@@ -186,7 +208,8 @@ _STRONG_TOKENS: Final[tuple[str, ...]] = (
     "pro",
     "high",
     "neon",
-    "gpt-5",
+    "astra",
+    "sol",
     "o3",
     "o4",
     "codex",
@@ -213,7 +236,7 @@ class UnifiedModelProfile(FrozenModel):
     summary: str
 
 
-def provider_for_tool_id(tool_id: str | None, fallback_provider: str = "antigravity_cli") -> str:
+def provider_for_tool_id(tool_id: str | None, fallback_provider: str = "codex_cli") -> str:
     """Resolve the canonical LLM provider ID for a coding CLI tool ID."""
     if not tool_id:
         return fallback_provider
@@ -221,7 +244,7 @@ def provider_for_tool_id(tool_id: str | None, fallback_provider: str = "antigrav
     return _TOOL_TO_PROVIDER.get(cleaned, fallback_provider)
 
 
-def tool_id_for_provider(provider_id: str | None, fallback_tool: str = "antigravity") -> str:
+def tool_id_for_provider(provider_id: str | None, fallback_tool: str = "codex") -> str:
     """Resolve the default coding CLI tool ID for an LLM provider ID."""
     if not provider_id:
         return fallback_tool
@@ -508,18 +531,16 @@ def _score_architect_candidate(model: ModelInfo, *, same_provider: bool) -> tupl
     mid = model.id.lower()
     is_fast = any(tok in mid for tok in _FAST_TOKENS)
     strong_rank = 0
-    if "neon" in mid:
+    if "astra" in mid or "fable" in mid:
         strong_rank = 100
-    elif "hydrogen" in mid:
-        strong_rank = 92
-    elif "opus" in mid:
-        strong_rank = 88
-    elif "sonnet" in mid:
-        strong_rank = 84
-    elif "pro" in mid:
+    elif "carbon" in mid or "opus" in mid:
+        strong_rank = 94
+    elif "neon" in mid or "sol" in mid:
+        strong_rank = 90
+    elif "sonnet" in mid or "hydrogen" in mid:
+        strong_rank = 86
+    elif "terra" in mid or "pro" in mid:
         strong_rank = 78
-    elif "gpt-5" in mid or "o3" in mid or "o4" in mid:
-        strong_rank = 74
     elif not is_fast:
         strong_rank = 50
     if mid.endswith("-high"):
@@ -541,18 +562,16 @@ def _score_coder_candidate(model: ModelInfo, *, same_provider: bool) -> tuple[in
     mid = model.id.lower()
     is_fast = any(tok in mid for tok in _FAST_TOKENS)
     strong_rank = 0
-    if "neon" in mid:
+    if "sol" in mid or "sonnet" in mid:
         strong_rank = 95
-    elif "sonnet" in mid:
+    elif "neon" in mid or "terra" in mid:
         strong_rank = 90
-    elif "hydrogen" in mid:
-        strong_rank = 88
-    elif "opus" in mid:
+    elif "carbon" in mid or "opus" in mid:
+        strong_rank = 86
+    elif "hydrogen" in mid or "astra" in mid:
         strong_rank = 82
     elif "pro" in mid:
         strong_rank = 78
-    elif "argon" in mid:
-        strong_rank = 74
     elif not is_fast:
         strong_rank = 50
     if mid.endswith("-medium"):
@@ -573,35 +592,48 @@ def _score_coder_candidate(model: ModelInfo, *, same_provider: bool) -> tuple[in
 def compute_optimal_4_tiers(
     catalog_models: Sequence[ModelInfo],
     *,
-    preferred_provider: str = "antigravity_cli",
+    preferred_provider: str = "codex_cli",
 ) -> ModelTiersProfile:
     """Compute an optimal 4-tier profile (T1 Architect -> T4 Fast) from the model catalog."""
-    prov = preferred_provider.strip() or "antigravity_cli"
+    prov = preferred_provider.strip() or "codex_cli"
     same_prov = [m for m in catalog_models if m.provider == prov]
     pool = same_prov if same_prov else list(catalog_models)
 
     if not pool:
+        from app.llm.registry import seed_models_for_provider
+
+        codex_seed = seed_models_for_provider("codex_cli")
+        claude_seed = seed_models_for_provider("claude_cli")
+        gemini_seed = seed_models_for_provider("gemini")
+        coder_id = codex_seed[1].id if len(codex_seed) > 1 else (codex_seed[0].id if codex_seed else "")
+        arch_id = codex_seed[0].id if codex_seed else coder_id
+        rev_id = claude_seed[0].id if claude_seed else arch_id
+        fast_id = (
+            min(gemini_seed, key=lambda m: m.input_price_per_mtok or 999.0).id
+            if gemini_seed
+            else coder_id
+        )
         default_slot = TierModelSlot(
-            provider=prov,
-            model="gemini-4-neon-medium",
-            tool_id=tool_id_for_provider(prov),
+            provider="codex_cli",
+            model=coder_id,
+            tool_id=tool_id_for_provider("codex_cli"),
         )
         return ModelTiersProfile(
             tier1_architect=TierModelSlot(
-                provider=prov,
-                model="gemini-4-neon-high",
-                tool_id=tool_id_for_provider(prov),
+                provider="codex_cli",
+                model=arch_id,
+                tool_id=tool_id_for_provider("codex_cli"),
             ),
             tier2_coder=default_slot,
             tier3_reviewer=TierModelSlot(
-                provider=prov,
-                model="claude-sonnet-5-5-medium",
-                tool_id=tool_id_for_provider(prov),
+                provider="claude_cli",
+                model=rev_id,
+                tool_id=tool_id_for_provider("claude_cli"),
             ),
             tier4_fast=TierModelSlot(
-                provider=prov,
-                model="gemini-3.8-flash-medium",
-                tool_id=tool_id_for_provider(prov),
+                provider="gemini",
+                model=fast_id,
+                tool_id=tool_id_for_provider("gemini"),
             ),
         )
 
@@ -644,7 +676,7 @@ def load_global_model_tiers(
     data_root: Path | None,
     catalog_models: Sequence[ModelInfo] = (),
     *,
-    preferred_provider: str = "antigravity_cli",
+    preferred_provider: str = "codex_cli",
 ) -> ModelTiersProfile:
     """Load the persisted Global 4-Tier Profile or compute deterministic defaults."""
     if data_root is not None:

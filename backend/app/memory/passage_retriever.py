@@ -15,6 +15,7 @@ from typing import Final, Literal
 
 from pydantic import ConfigDict, Field
 
+from app.core.sqlite_wal import connect_readonly, connect_wal, write_transaction
 from app.core.types import FrozenModel
 from app.memory.context_builder import estimate_tokens
 
@@ -616,48 +617,58 @@ class PassageRetriever:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=5.0)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        return conn
+        return connect_wal(self._db_path)
+
+    def _connect_ro(self) -> sqlite3.Connection:
+        return connect_readonly(self._db_path)
 
     def _init_schema(self) -> None:
         conn = self._connect()
         try:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS passages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    abs_path TEXT NOT NULL,
-                    source_path TEXT NOT NULL,
-                    heading TEXT NOT NULL,
-                    start_line INTEGER NOT NULL,
-                    end_line INTEGER NOT NULL,
-                    text TEXT NOT NULL,
-                    norm_tokens TEXT NOT NULL,
-                    source_sha256 TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_passages_abs ON passages(abs_path);
-                CREATE TABLE IF NOT EXISTS file_index_meta (
-                    abs_path TEXT PRIMARY KEY,
-                    mtime_ns INTEGER NOT NULL,
-                    size INTEGER NOT NULL,
-                    source_sha256 TEXT NOT NULL
-                );
-                CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
-                    norm_tokens,
-                    content='passages',
-                    content_rowid='id'
-                );
-                """
-            )
-            conn.commit()
+            with write_transaction(conn):
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS passages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        abs_path TEXT NOT NULL,
+                        source_path TEXT NOT NULL,
+                        heading TEXT NOT NULL,
+                        start_line INTEGER NOT NULL,
+                        end_line INTEGER NOT NULL,
+                        text TEXT NOT NULL,
+                        norm_tokens TEXT NOT NULL,
+                        source_sha256 TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_passages_abs ON passages(abs_path)")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS file_index_meta (
+                        abs_path TEXT PRIMARY KEY,
+                        mtime_ns INTEGER NOT NULL,
+                        size INTEGER NOT NULL,
+                        source_sha256 TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
+                        norm_tokens,
+                        content='passages',
+                        content_rowid='id'
+                    )
+                    """
+                )
         finally:
             conn.close()
 
     def passage_count(self) -> int:
         """Return total indexed passage chunks."""
-        conn = self._connect()
+        if not self._db_path.is_file():
+            return 0
+        conn = self._connect_ro()
         try:
             row = conn.execute("SELECT COUNT(*) FROM passages").fetchone()
             return int(row[0]) if row else 0
@@ -741,28 +752,31 @@ class PassageRetriever:
     def index_all(self) -> int:
         """Index all eligible non-sensitive, non-private Markdown files across configured roots."""
         files = self._discover_markdown_files()
+        prepared: list[tuple[Path, str, str, str, int, int]] = []
+        for abs_path, rel_path in files:
+            sha = _file_sha256(abs_path)
+            if sha is None:
+                continue
+            try:
+                st = abs_path.stat()
+                raw = abs_path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            if is_private_or_untrusted_note(raw):
+                continue
+            prepared.append((abs_path, rel_path, sha, raw, st.st_mtime_ns, st.st_size))
+
         conn = self._connect()
         indexed_chunks = 0
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM passages")
-            conn.execute("DELETE FROM passages_fts")
-            conn.execute("DELETE FROM file_index_meta")
-            for abs_path, rel_path in files:
-                sha = _file_sha256(abs_path)
-                if sha is None:
-                    continue
-                try:
-                    st = abs_path.stat()
-                    raw = abs_path.read_text(encoding="utf-8-sig", errors="replace")
-                except OSError:
-                    continue
-                if is_private_or_untrusted_note(raw):
-                    continue
-                indexed_chunks += self._insert_file_passages(
-                    conn, abs_path, rel_path, sha, raw, st.st_mtime_ns, st.st_size
-                )
-            conn.commit()
+            with write_transaction(conn):
+                conn.execute("DELETE FROM passages")
+                conn.execute("DELETE FROM passages_fts")
+                conn.execute("DELETE FROM file_index_meta")
+                for abs_path, rel_path, sha, raw, mtime_ns, size in prepared:
+                    indexed_chunks += self._insert_file_passages(
+                        conn, abs_path, rel_path, sha, raw, mtime_ns, size
+                    )
         finally:
             conn.close()
         return indexed_chunks
@@ -774,50 +788,55 @@ class PassageRetriever:
         """
         files = self._discover_markdown_files()
         current_map: dict[str, tuple[Path, str]] = {str(p): (p, rel) for p, rel in files}
+        existing_meta: dict[str, tuple[int, int, str]] = {}
+        if self._db_path.is_file():
+            ro_conn = self._connect_ro()
+            try:
+                meta_rows = ro_conn.execute(
+                    "SELECT abs_path, mtime_ns, size, source_sha256 FROM file_index_meta"
+                ).fetchall()
+                existing_meta = {
+                    str(r[0]): (int(r[1]), int(r[2]), str(r[3])) for r in meta_rows
+                }
+            finally:
+                ro_conn.close()
+
+        to_remove = [p for p in existing_meta if p not in current_map]
+        to_reindex: list[tuple[Path, str, int, int, str, str | None]] = []
+        for abs_str, (abs_path, rel_path) in current_map.items():
+            try:
+                st = abs_path.stat()
+            except OSError:
+                continue
+            prev = existing_meta.get(abs_str)
+            if prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
+                continue
+            sha = _file_sha256(abs_path)
+            if sha is None:
+                continue
+            if prev is not None and prev[2] == sha:
+                continue
+            try:
+                raw: str | None = abs_path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                raw = None
+            to_reindex.append((abs_path, rel_path, st.st_mtime_ns, st.st_size, sha, raw))
+
+        if not to_remove and not to_reindex:
+            return (0, 0)
+
         conn = self._connect()
         try:
-            meta_rows = conn.execute(
-                "SELECT abs_path, mtime_ns, size, source_sha256 FROM file_index_meta"
-            ).fetchall()
-            existing_meta: dict[str, tuple[int, int, str]] = {
-                str(r[0]): (int(r[1]), int(r[2]), str(r[3])) for r in meta_rows
-            }
-
-            to_remove = [p for p in existing_meta if p not in current_map]
-            to_reindex: list[tuple[Path, str, int, int, str]] = []
-            for abs_str, (abs_path, rel_path) in current_map.items():
-                try:
-                    st = abs_path.stat()
-                except OSError:
-                    continue
-                prev = existing_meta.get(abs_str)
-                if prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
-                    continue
-                sha = _file_sha256(abs_path)
-                if sha is None:
-                    continue
-                if prev is not None and prev[2] == sha:
-                    continue
-                to_reindex.append((abs_path, rel_path, st.st_mtime_ns, st.st_size, sha))
-
-            if not to_remove and not to_reindex:
-                return (0, 0)
-
-            conn.execute("BEGIN IMMEDIATE")
-            for abs_str in to_remove:
-                self._delete_file_passages(conn, abs_str)
-            reindexed_count = 0
-            for abs_path, rel_path, mtime_ns, size, sha in to_reindex:
-                self._delete_file_passages(conn, str(abs_path))
-                try:
-                    raw = abs_path.read_text(encoding="utf-8-sig", errors="replace")
-                except OSError:
-                    continue
-                if is_private_or_untrusted_note(raw):
-                    continue
-                self._insert_file_passages(conn, abs_path, rel_path, sha, raw, mtime_ns, size)
-                reindexed_count += 1
-            conn.commit()
+            with write_transaction(conn):
+                for abs_str in to_remove:
+                    self._delete_file_passages(conn, abs_str)
+                reindexed_count = 0
+                for abs_path, rel_path, mtime_ns, size, sha, raw in to_reindex:
+                    self._delete_file_passages(conn, str(abs_path))
+                    if raw is None or is_private_or_untrusted_note(raw):
+                        continue
+                    self._insert_file_passages(conn, abs_path, rel_path, sha, raw, mtime_ns, size)
+                    reindexed_count += 1
             return (reindexed_count, len(to_remove))
         finally:
             conn.close()
@@ -879,7 +898,17 @@ class PassageRetriever:
             glossary_groups = load_glossary(self._roots)
             glossary_terms = expand_terms_with_glossary(raw_terms, glossary_groups)
 
-        conn = self._connect()
+        if not self._db_path.is_file():
+            return PassageRetrievalResult(
+                passages=[],
+                unmatched_terms=raw_terms[:24],
+                stale_excluded_count=0,
+                skipped_reason=None,
+                estimated_tokens=0,
+                coverage_ratio=0.0,
+            )
+
+        conn = self._connect_ro()
         try:
             direct_terms = (
                 self._reduce_long_prompt_terms(conn, raw_terms)

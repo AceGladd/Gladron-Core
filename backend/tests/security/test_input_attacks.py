@@ -332,8 +332,7 @@ def test_oversized_inputs_memory_and_timing(
     authed_client: TestClient,
 ) -> None:
     """Massive string bodies and deeply nested arrays are rejected within 5s and <200MB memory delta."""
-    dummy_pid = "00000000000000000000000000000001"
-    whisper_url = f"/api/projects/{dummy_pid}/control/whisper"
+    target_url = "/api/projects"
 
     # 1. 10-million-character body
     ten_mb_payload = b'{"text": "' + b"A" * 10_000_000 + b'"}'
@@ -341,7 +340,7 @@ def test_oversized_inputs_memory_and_timing(
     tracemalloc.start()
     t_start = time.perf_counter()
     r_huge = authed_client.post(
-        whisper_url,
+        target_url,
         headers={"Content-Type": "application/json"},
         content=ten_mb_payload,
     )
@@ -360,7 +359,7 @@ def test_oversized_inputs_memory_and_timing(
     tracemalloc.start()
     t_start = time.perf_counter()
     r_array = authed_client.post(
-        whisper_url,
+        target_url,
         headers={"Content-Type": "application/json"},
         content=array_payload,
     )

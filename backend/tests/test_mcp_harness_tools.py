@@ -21,18 +21,18 @@ else:
     except (ImportError, ModuleNotFoundError):
         from mcp.server.mcpserver import MCPServer as FastMCP
 
+from app.audit.diff_applier import (
+    CrossModelDiffReviewer,
+    DiffReviewPolicy,
+    ReviewCandidateModel,
+)
 from app.core.auth import RateLimiter
 from app.db.base import Base
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
 from app.db.session import make_engine, make_session_factory, session_scope
-from app.harness.diff_reviewer import (
-    CrossModelDiffReviewer,
-    DiffReviewPolicy,
-    ReviewCandidateModel,
-)
-from app.harness.verify_loop import StageCommand, StageOutcome
 from app.llm.types import CompletionResponse, LLMMessage, Usage
+from app.mcp_server.harness_tools import StageCommand, StageOutcome
 from app.mcp_server.server import build_server, main
 from app.mcp_server.state import ActiveTask, McpState
 from app.memory.context_builder import estimate_tokens
@@ -234,7 +234,7 @@ async def test_mcp_harness_tools_all_five_work_and_respect_auth_and_path_bounds(
             repo_root=repo,
             session_factory=sf,
             verify_commands=(
-                StageCommand(stage="stage_1_lint_type", tool="mypy", argv=["mypy", "src"]),
+                StageCommand(stage="stage_1_lint_type", tool="mypy", args=("mypy", "src")),
             ),
             stage_runner=_fake_stage_runner,
             diff_reviewer=reviewer,
@@ -243,19 +243,23 @@ async def test_mcp_harness_tools_all_five_work_and_respect_auth_and_path_bounds(
             author_model="claude-sonnet-4-6",
         )
 
-        # 0. Verify all 4 original tools + 5 harness tools = 9 total tools
+        # 0. Verify all 4 original tools + 5 harness tools + 4 code-search tools = 13 total tools
         tools = await server.list_tools()
         tool_names = sorted(t.name for t in tools)
         assert tool_names == [
             "gladron_apply_and_verify",
             "gladron_ask_brain",
+            "gladron_callers",
             "gladron_cpac_report",
+            "gladron_find",
             "gladron_get_rules",
             "gladron_get_task",
             "gladron_repomap",
             "gladron_report_done",
             "gladron_review_diff",
+            "gladron_slice",
             "gladron_symbol_context",
+            "gladron_verify",
         ]
 
         # Original 4 worker tools still intact

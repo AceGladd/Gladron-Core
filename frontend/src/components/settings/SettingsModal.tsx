@@ -17,30 +17,22 @@ import type { ComponentType, ReactElement } from "react";
 
 import {
   codemap as codemapApi,
-  control as controlApi,
   doctor as doctorApi,
   llm as llmApi,
-  projects as projectsApi,
-  workers as workersApi,
 } from "../../api/endpoints";
 import { logUiEvent } from "../../api/uiLogger";
 import type {
   CatalogModel,
-  CliToolEntry,
-  CliToolVerifyResponse,
   ModelTiersProfile,
   PartialModelTiers,
   TierModelSlot,
   PatchProjectRequest,
   PrivacyConfig,
   ProbeResult,
-  ProjectCliWorkerConfig,
   ProjectPermissionsConfig,
 } from "../../api/types";
 import {
-  Bot,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   FolderGit2,
   KeyRound,
@@ -48,14 +40,11 @@ import {
   PartyPopper,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Stethoscope,
   Terminal,
 } from "lucide-react";
 
-import { useChatsStore } from "../../store/chats";
-import { isSelfUpdateProject, useProjectsStore } from "../../store/projects";
-import { useRunStore } from "../../store/run";
+import { useProjectsStore } from "../../store/projects";
 import {
   normalizeWorkerPriority,
   type DefaultExecutionPolicy,
@@ -63,10 +52,8 @@ import {
 } from "../../store/settings";
 import {
   filterVisibleBrands,
-  filterVisibleCliTools,
   filterVisibleModels,
 } from "../../utils/providerVisibility";
-import { BrandIcon } from "../ui/BrandIcon";
 import {
   Badge,
   Button,
@@ -76,8 +63,6 @@ import {
 import { Modal } from "../ui/primitives2";
 import { DeepScanPanel } from "../doctor/DeepScanPanel";
 import { ModelPicker } from "./ModelPicker";
-import { ExecutionModeSection } from "./ExecutionModeSection";
-import { GoogleProPanel } from "./GoogleProPanel";
 import { ModelsPanel, SIMPLE_MODEL_SLOTS, TIER_METADATA } from "./ModelsPanel";
 
 // ============================================================================
@@ -101,10 +86,13 @@ export function isHooksInstalled(status: Record<string, unknown> | null): boolea
 }
 
 export const BUILTIN_PROVIDERS = [
-  "openai",
-  "groq",
   "gemini",
+  "codex_cli",
+  "claude_cli",
   "anthropic",
+  "openai",
+  "deepseek",
+  "zhipu",
   "ollama",
 ] as const;
 
@@ -146,7 +134,6 @@ export type SettingsTabId =
   | "models"
   | "workers"
   | "project"
-  | "google_pro"
   | "safety"
   | "doctor";
 
@@ -266,841 +253,6 @@ function monotonicNow(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-function formatMtokPrice(price: number): string {
-  return `$${price.toFixed(2)}`;
-}
-
-function formatContextWindow(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    const millions = tokens / 1_000_000;
-    return Number.isInteger(millions) ? `${millions}M` : `${millions.toFixed(1)}M`;
-  }
-  if (tokens >= 1_000) {
-    return `${Math.round(tokens / 1_000)}k`;
-  }
-  return String(tokens);
-}
-
-function resolvePreferredCliModel(
-  tool: CliToolEntry,
-  config: ProjectCliWorkerConfig | null,
-): string {
-  if (
-    config &&
-    config.active_tool_id === tool.tool_id &&
-    tool.available_models.some((m) => m.id === config.active_model_id)
-  ) {
-    return config.active_model_id;
-  }
-  if (tool.available_models.some((m) => m.id === tool.default_model)) {
-    return tool.default_model;
-  }
-  return tool.available_models[0]?.id ?? tool.default_model ?? "";
-}
-
-// ============================================================================
-// Coding CLI Tool Integration & 5-Step Setup Wizard
-// ============================================================================
-
-interface CliToolWizardSectionProps {
-  projectId: string | null;
-  catalogRefreshKey?: number;
-}
-
-function CliToolWizardSection({
-  projectId,
-  catalogRefreshKey = 0,
-}: CliToolWizardSectionProps): ReactElement {
-  const modelSelectId = useId();
-  const reviewerToolSelectId = useId();
-  const reviewerModelSelectId = useId();
-  const manualSelectRef = useRef<boolean>(false);
-  const showExtraProviders = useSettingsStore((s) => s.showExtraProviders);
-  const enabledProviders = useSettingsStore((s) => s.enabledProviders);
-  const setShowExtraProviders = useSettingsStore((s) => s.setShowExtraProviders);
-
-  const [tools, setTools] = useState<CliToolEntry[]>([]);
-  const [syncedAt, setSyncedAt] = useState<string | null>(null);
-  const [loadingCatalog, setLoadingCatalog] = useState<boolean>(true);
-  const [selectedToolId, setSelectedToolId] = useState<string>("");
-  const [selectedModelId, setSelectedModelId] = useState<string>("");
-  const [reviewerToolId, setReviewerToolId] = useState<string>("");
-  const [reviewerModelId, setReviewerModelId] = useState<string>("");
-  const [projectConfig, setProjectConfig] = useState<ProjectCliWorkerConfig | null>(null);
-  const [verifyResults, setVerifyResults] = useState<Record<string, CliToolVerifyResponse>>({});
-  const [verifyingToolId, setVerifyingToolId] = useState<string | null>(null);
-  const [connectingToolId, setConnectingToolId] = useState<string | null>(null);
-  const [agentAssistStatus, setAgentAssistStatus] = useState<
-    Record<string, { ok: boolean; text: string }>
-  >({});
-  const [setupGuideOpen, setSetupGuideOpen] = useState<boolean>(true);
-  const [syncingModels, setSyncingModels] = useState<boolean>(false);
-  const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
-  const [savingConfig, setSavingConfig] = useState<boolean>(false);
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [copiedStep, setCopiedStep] = useState<number | null>(null);
-  const [copyFailedStep, setCopyFailedStep] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    manualSelectRef.current = false;
-
-    let loadedToolsCache: CliToolEntry[] = [];
-    let loadedConfigCache: ProjectCliWorkerConfig | null = null;
-
-    const applyPreferredSelection = (
-      loadedTools: CliToolEntry[],
-      loadedConfig: ProjectCliWorkerConfig | null,
-    ): void => {
-      if (manualSelectRef.current || loadedTools.length === 0) return;
-      const preferredTool =
-        (loadedConfig
-          ? loadedTools.find((t) => t.tool_id === loadedConfig.active_tool_id)
-          : undefined) ?? loadedTools[0];
-      if (!preferredTool) return;
-      setSelectedToolId(preferredTool.tool_id);
-      setSelectedModelId(resolvePreferredCliModel(preferredTool, loadedConfig));
-    };
-
-    const catalogPromise = workersApi
-      .catalog()
-      .then((res) => {
-        if (cancelled) return;
-        const visible = filterVisibleCliTools(res.tools, showExtraProviders, enabledProviders);
-        loadedToolsCache = visible;
-        setTools(visible);
-        setSyncedAt(res.synced_at);
-        applyPreferredSelection(visible, loadedConfigCache);
-      })
-      .catch(() => undefined);
-
-    const configPromise = projectId
-      ? workersApi
-          .getProjectConfig(projectId)
-          .then((cfg) => {
-            if (cancelled) return;
-            loadedConfigCache = cfg;
-            setProjectConfig(cfg);
-            setReviewerToolId(cfg.reviewer_tool_id ?? "");
-            setReviewerModelId(cfg.reviewer_model_id ?? "");
-            if (loadedToolsCache.length > 0) {
-              applyPreferredSelection(loadedToolsCache, cfg);
-            }
-          })
-          .catch(() => undefined)
-      : Promise.resolve();
-
-    void Promise.all([catalogPromise, configPromise]).finally(() => {
-      if (!cancelled) {
-        setLoadingCatalog(false);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, catalogRefreshKey, showExtraProviders, enabledProviders]);
-
-  const selectedTool =
-    tools.find((t) => t.tool_id === selectedToolId) ?? tools[0] ?? null;
-
-  const selectedModel =
-    selectedTool?.available_models.find((m) => m.id === selectedModelId) ??
-    selectedTool?.available_models[0] ??
-    null;
-
-  const activeVerifyResult = selectedTool ? verifyResults[selectedTool.tool_id] : undefined;
-
-  const handleSelectTool = (tool: CliToolEntry): void => {
-    manualSelectRef.current = true;
-    setSelectedToolId(tool.tool_id);
-    const nextModel = resolvePreferredCliModel(tool, projectConfig);
-    setSelectedModelId(nextModel);
-    setSaveStatus("idle");
-    setSaveError(null);
-    setSyncStatusMessage(null);
-    logUiEvent({
-      category: "settings.workers",
-      level: "INFO",
-      component: "SettingsModal",
-      message: `Selected CLI tool ${tool.tool_id}`,
-      detail: { tool_id: tool.tool_id, model_id: nextModel },
-    });
-  };
-
-  const handleSaveCliConfig = async (): Promise<void> => {
-    if (!selectedTool || !projectId) return;
-    const modelToSave = selectedModelId || selectedTool.default_model;
-    const hadReviewer = Boolean(
-      projectConfig?.reviewer_tool_id || projectConfig?.reviewer_model_id,
-    );
-    const payload: {
-      active_tool_id: string;
-      active_model_id: string;
-      auto_sync_models: boolean;
-      reviewer_tool_id?: string | null;
-      reviewer_model_id?: string | null;
-    } = {
-      active_tool_id: selectedTool.tool_id,
-      active_model_id: modelToSave,
-      auto_sync_models: true,
-    };
-    if (
-      reviewerToolId.trim().length > 0 ||
-      reviewerModelId.trim().length > 0 ||
-      hadReviewer
-    ) {
-      payload.reviewer_tool_id = reviewerToolId.trim() || null;
-      payload.reviewer_model_id = reviewerModelId.trim() || null;
-    }
-    setSavingConfig(true);
-    setSaveStatus("idle");
-    setSaveError(null);
-    try {
-      const updated = await workersApi.updateProjectConfig(projectId, payload);
-      setProjectConfig(updated);
-      setReviewerToolId(updated.reviewer_tool_id ?? "");
-      setReviewerModelId(updated.reviewer_model_id ?? "");
-      void useSettingsStore
-        .getState()
-        .saveUnifiedProfile(projectId, {
-          tool_id: updated.active_tool_id,
-          model: updated.active_model_id,
-        })
-        .catch(() => undefined);
-      setSaveStatus("saved");
-      logUiEvent({
-        category: "settings.workers",
-        level: "INFO",
-        component: "SettingsModal",
-        message: "Saved project Coding CLI tool and model configuration",
-        detail: {
-          project_id: projectId,
-          tool_id: updated.active_tool_id,
-          model_id: updated.active_model_id,
-        },
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setSaveStatus("error");
-      setSaveError(msg);
-      logUiEvent({
-        category: "settings.workers",
-        level: "ERROR",
-        component: "SettingsModal",
-        message: `Failed saving CLI tool configuration: ${msg}`,
-        detail: { project_id: projectId, tool_id: selectedTool.tool_id, error: msg },
-      });
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
-  const handleSyncToolModels = async (): Promise<void> => {
-    if (!selectedTool) return;
-    const toolId = selectedTool.tool_id;
-    setSyncingModels(true);
-    setSyncStatusMessage(null);
-    try {
-      const res = await workersApi.syncModels(toolId);
-      setTools((prev) =>
-        prev.map((item) =>
-          item.tool_id === res.tool_id
-            ? { ...item, available_models: res.models }
-            : item,
-        ),
-      );
-      setSyncedAt(res.synced_at);
-      if (
-        res.models.length > 0 &&
-        !res.models.some((m) => m.id === selectedModelId)
-      ) {
-        const recModel =
-          res.models.find((m) => m.recommended)?.id ?? res.models[0]?.id ?? "";
-        setSelectedModelId(recModel);
-      }
-      const sourceLabel = res.sync_source === "live_cli" ? "live CLI" : "catalog cache";
-      setSyncStatusMessage(`Synced ${res.models.length} models (${sourceLabel})`);
-      logUiEvent({
-        category: "settings.workers",
-        level: res.sync_source === "live_cli" ? "INFO" : "WARN",
-        component: "SettingsModal",
-        message: `Synced ${res.models.length} models for ${toolId} from ${sourceLabel}`,
-        detail: {
-          tool_id: toolId,
-          synced_count: res.models.length,
-          source: res.sync_source,
-        },
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setSyncStatusMessage(`Sync failed: ${msg}`);
-      logUiEvent({
-        category: "settings.workers",
-        level: "ERROR",
-        component: "SettingsModal",
-        message: `Failed syncing models for ${toolId}: ${msg}`,
-        detail: { tool_id: toolId, error: msg },
-      });
-    } finally {
-      setSyncingModels(false);
-    }
-  };
-
-  const handleVerifyTool = async (): Promise<void> => {
-    if (!selectedTool) return;
-    const toolId = selectedTool.tool_id;
-    setVerifyingToolId(toolId);
-    try {
-      const res = await workersApi.verifyTool(toolId);
-      setVerifyResults((prev) => ({ ...prev, [toolId]: res }));
-      setTools((prev) =>
-        prev.map((item) => (item.tool_id === res.tool.tool_id ? res.tool : item)),
-      );
-      logUiEvent({
-        category: "settings.workers",
-        level: res.ready ? "INFO" : "WARN",
-        component: "SettingsModal",
-        message: `Verified CLI tool ${toolId}: ${res.ready ? "ready" : "setup required"}`,
-        detail: { tool_id: toolId, ready: res.ready },
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setVerifyResults((prev) => ({
-        ...prev,
-        [toolId]: {
-          tool: selectedTool,
-          ready: false,
-          diagnostic: msg,
-        },
-      }));
-      logUiEvent({
-        category: "settings.workers",
-        level: "ERROR",
-        component: "SettingsModal",
-        message: `Failed verifying CLI tool ${toolId}: ${msg}`,
-        detail: { tool_id: toolId, error: msg },
-      });
-    } finally {
-      setVerifyingToolId(null);
-    }
-  };
-
-  const handleConnectWithAgent = async (tool: CliToolEntry): Promise<void> => {
-    handleSelectTool(tool);
-    const toolId = tool.tool_id;
-    setConnectingToolId(toolId);
-
-    const activeChatId = projectId
-      ? useChatsStore.getState().byProject[projectId]?.activeId ?? null
-      : null;
-    let agentDispatched = false;
-    if (projectId && activeChatId) {
-      agentDispatched = true;
-      const setupPrompt =
-        `[CLI Setup & Verification] Inspect '${tool.display_name}' (${toolId}). ` +
-        `Locate its executable binary (${tool.binary_names.join(", ")}), verify active ` +
-        `${tool.auth_mode === "session_quota" ? "session-quota authentication" : `environment credentials (${tool.env_var_name ?? "config"})`}, ` +
-        `run a non-interactive headless smoke check, and report readiness.`;
-      void useChatsStore
-        .getState()
-        .send(projectId, activeChatId, setupPrompt, "agent")
-        .catch(() => undefined);
-    }
-
-    try {
-      const [verifyRes] = await Promise.all([
-        workersApi.verifyTool(toolId),
-        useSettingsStore.getState().loadWorkersProbe().catch(() => undefined),
-      ]);
-      setVerifyResults((prev) => ({ ...prev, [toolId]: verifyRes }));
-      setTools((prev) =>
-        prev.map((item) => (item.tool_id === verifyRes.tool.tool_id ? verifyRes.tool : item)),
-      );
-      setAgentAssistStatus((prev) => ({
-        ...prev,
-        [toolId]: {
-          ok: verifyRes.ready,
-          text: verifyRes.ready
-            ? `${tool.display_name} Ready — ${verifyRes.diagnostic}${agentDispatched ? " (Agent setup dispatched)" : ""}`
-            : `Setup Required — ${verifyRes.diagnostic}${agentDispatched ? " (Agent assist dispatched)" : ""}`,
-        },
-      }));
-      logUiEvent({
-        category: "settings.workers",
-        level: verifyRes.ready ? "INFO" : "WARN",
-        component: "SettingsModal",
-        message: `Connect & Verify with Agent completed for ${toolId}`,
-        detail: {
-          tool_id: toolId,
-          ready: verifyRes.ready,
-          agent_dispatched: agentDispatched,
-        },
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setVerifyResults((prev) => ({
-        ...prev,
-        [toolId]: {
-          tool,
-          ready: false,
-          diagnostic: msg,
-        },
-      }));
-      setAgentAssistStatus((prev) => ({
-        ...prev,
-        [toolId]: {
-          ok: false,
-          text: `${agentDispatched ? "Agent assist dispatched; probe failed: " : "Probe failed: "}${msg}`,
-        },
-      }));
-    } finally {
-      setConnectingToolId(null);
-    }
-  };
-
-  const handleCopyStepCommand = async (cmd: string, stepNumber: number): Promise<void> => {
-    try {
-      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-        throw new Error("Clipboard API unavailable");
-      }
-      await navigator.clipboard.writeText(cmd);
-      setCopyFailedStep(null);
-      setCopiedStep(stepNumber);
-      logUiEvent({
-        category: "settings.workers",
-        level: "INFO",
-        component: "SettingsModal",
-        message: `Copied CLI setup step ${stepNumber} command`,
-        detail: { tool_id: selectedTool?.tool_id, step_number: stepNumber },
-      });
-      setTimeout(() => {
-        setCopiedStep((prev) => (prev === stepNumber ? null : prev));
-      }, 2000);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setCopyFailedStep(stepNumber);
-      logUiEvent({
-        category: "settings.workers",
-        level: "ERROR",
-        component: "SettingsModal",
-        message: `Failed copying CLI setup step ${stepNumber} command: ${msg}`,
-        detail: { tool_id: selectedTool?.tool_id, step_number: stepNumber, error: msg },
-      });
-    }
-  };
-
-  return (
-    <Card
-      title="Coding CLI Tool Integration & Model Sync"
-      actions={
-        syncedAt ? (
-          <Badge tone="neutral">{`Synced: ${syncedAt.slice(0, 10)}`}</Badge>
-        ) : undefined
-      }
-    >
-      <div className="space-y-4" data-testid="cli-tool-wizard">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 bg-background/50 px-2.5 py-1.5 text-[11px] text-muted">
-          <span>
-            {showExtraProviders
-              ? "All configured CLI workers are visible."
-              : "Showing CLI workers enabled in Providers & Keys."}
-          </span>
-          <button
-            type="button"
-            data-testid="cli-show-extra-toggle"
-            onClick={() => setShowExtraProviders(!showExtraProviders)}
-            className="cursor-pointer font-medium text-primary hover:underline"
-          >
-            {showExtraProviders ? "Hide other CLI tools" : "Show other CLI tools"}
-          </button>
-        </div>
-        {loadingCatalog && tools.length === 0 ? (
-          <div className="text-[var(--color-fg-muted)]">Loading coding CLI catalog...</div>
-        ) : tools.length === 0 ? (
-          <div className="text-[var(--color-fg-muted)]">
-            No Coding CLI catalog entries available.
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {tools.map((tool) => {
-                const isSelected = selectedTool?.tool_id === tool.tool_id;
-                const assistStatus = agentAssistStatus[tool.tool_id];
-                return (
-                  <div
-                    key={tool.tool_id}
-                    className={`flex flex-col justify-between rounded-lg border transition-colors ${
-                      isSelected
-                        ? "border-primary bg-primary/10"
-                        : "border-border bg-[var(--color-surface)] hover:border-primary/60 hover:bg-raised"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-testid={`cli-tool-card-${tool.tool_id}`}
-                      aria-pressed={isSelected}
-                      onClick={() => handleSelectTool(tool)}
-                      className="w-full cursor-pointer p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <BrandIcon brand={tool.brand} size={18} />
-                          <span className="truncate font-semibold text-sm text-foreground">
-                            {tool.display_name}
-                          </span>
-                        </div>
-                        <Badge tone={tool.installed ? "success" : "warning"} className="shrink-0">
-                          {tool.installed
-                            ? `Installed${tool.version ? ` v${tool.version}` : ""}`
-                            : "Setup Required"}
-                        </Badge>
-                      </div>
-                      <div
-                        className="mt-1.5 truncate font-mono text-[11px] text-muted"
-                        title={tool.resolved_path ?? tool.binary_names.join(", ")}
-                      >
-                        {tool.resolved_path ?? tool.binary_names[0] ?? "Not found on PATH"}
-                      </div>
-                    </button>
-                    <div className="flex flex-col gap-1.5 border-t border-border/50 px-3 py-2">
-                      <Button
-                        variant={tool.installed ? "secondary" : "primary"}
-                        size="sm"
-                        data-testid={`cli-connect-agent-${tool.tool_id}`}
-                        loading={connectingToolId === tool.tool_id}
-                        disabled={connectingToolId === tool.tool_id}
-                        onClick={() => {
-                          void handleConnectWithAgent(tool);
-                        }}
-                      >
-                        <Bot size={12} aria-hidden="true" className="mr-1" />
-                        Connect &amp; Verify with Agent
-                      </Button>
-                      {assistStatus && (
-                        <div
-                          data-testid={`cli-agent-status-${tool.tool_id}`}
-                          className={`rounded border px-2 py-1 text-[11px] leading-snug ${
-                            assistStatus.ok
-                              ? "border-emerald-700/60 bg-emerald-950/30 text-emerald-200"
-                              : "border-amber-700/60 bg-amber-950/30 text-amber-200"
-                          }`}
-                        >
-                          {assistStatus.text}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {selectedTool && (
-              <div className="space-y-4 rounded-md border border-border bg-[var(--color-surface-hover)] p-3.5">
-                {selectedTool.requires_api_key === false && (
-                  <div className="flex flex-wrap items-center gap-2" data-testid="cli-tool-auth-badge">
-                    <Badge tone="success">
-                      {selectedTool.auth_mode === "session_quota"
-                        ? "No API Key Required · Session Quota"
-                        : "No API Key Required"}
-                    </Badge>
-                    <span className="text-[11px] text-muted">
-                      Uses your signed-in local CLI session quota directly.
-                    </span>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div className="min-w-[260px] flex-1 space-y-1">
-                    <label
-                      htmlFor={modelSelectId}
-                      className="block font-medium text-foreground"
-                    >
-                      {`Active Model for ${selectedTool.display_name}`}
-                    </label>
-                    <select
-                      id={modelSelectId}
-                      data-testid="cli-tool-model-select"
-                      aria-label="Active CLI model"
-                      value={selectedModel?.id ?? selectedModelId}
-                      onChange={(e) => {
-                        setSelectedModelId(e.target.value);
-                        setSaveStatus("idle");
-                        setSaveError(null);
-                      }}
-                      className="w-full rounded border border-border bg-[var(--color-surface)] px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    >
-                      {selectedTool.available_models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {`${m.display_name} — ${formatMtokPrice(m.input_price_per_mtok)} / ${formatMtokPrice(m.output_price_per_mtok)} per 1M tokens · ${formatContextWindow(m.context_window)}`}
-                        </option>
-                      ))}
-                    </select>
-                    {selectedModel && (
-                      <div
-                        data-testid="cli-selected-model-meta"
-                        className="flex flex-wrap items-center gap-2 pt-0.5 font-mono text-[11px] text-muted"
-                      >
-                        <span>{`Provider: ${selectedModel.provider}`}</span>
-                        <span>·</span>
-                        <span>{`${formatMtokPrice(selectedModel.input_price_per_mtok)} / ${formatMtokPrice(selectedModel.output_price_per_mtok)} per 1M tokens`}</span>
-                        <span>·</span>
-                        <span>{`Context: ${formatContextWindow(selectedModel.context_window)}`}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      data-testid="cli-tool-save-btn"
-                      loading={savingConfig}
-                      disabled={!projectId || savingConfig || selectedTool.available_models.length === 0}
-                      onClick={() => {
-                        void handleSaveCliConfig();
-                      }}
-                    >
-                      Save CLI Tool &amp; Model
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="cli-connect-agent-btn"
-                      loading={connectingToolId === selectedTool.tool_id}
-                      disabled={connectingToolId === selectedTool.tool_id}
-                      onClick={() => {
-                        void handleConnectWithAgent(selectedTool);
-                      }}
-                    >
-                      <Bot size={12} aria-hidden="true" className="mr-1" />
-                      Connect &amp; Verify with Agent
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="cli-tool-verify-btn"
-                      loading={verifyingToolId === selectedTool.tool_id}
-                      disabled={verifyingToolId === selectedTool.tool_id}
-                      onClick={() => {
-                        void handleVerifyTool();
-                      }}
-                    >
-                      Verify &amp; Probe CLI Now
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="cli-tool-sync-models-btn"
-                      loading={syncingModels}
-                      disabled={syncingModels}
-                      onClick={() => {
-                        void handleSyncToolModels();
-                      }}
-                    >
-                      Sync Models from CLI
-                    </Button>
-                  </div>
-                </div>
-
-                {syncStatusMessage && (
-                  <div data-testid="cli-tool-sync-status" className="flex items-center gap-2">
-                    <Badge tone={syncStatusMessage.startsWith("Sync failed") ? "danger" : "info"}>
-                      {syncStatusMessage}
-                    </Badge>
-                  </div>
-                )}
-
-                {(saveStatus === "saved" || saveStatus === "error") && (
-                  <div data-testid="cli-tool-save-status" className="flex items-center gap-2">
-                    {saveStatus === "saved" ? (
-                      <Badge tone="success">CLI configuration saved</Badge>
-                    ) : (
-                      <Badge tone="danger">{`Save failed: ${saveError ?? "error"}`}</Badge>
-                    )}
-                  </div>
-                )}
-
-                {activeVerifyResult && (
-                  <div
-                    data-testid="cli-tool-verify-result"
-                    className={`rounded border p-2.5 text-xs ${
-                      activeVerifyResult.ready
-                        ? "border-emerald-700/60 bg-emerald-950/30 text-emerald-200"
-                        : "border-amber-700/60 bg-amber-950/30 text-amber-200"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">
-                        {activeVerifyResult.ready
-                          ? `${activeVerifyResult.tool.display_name} Verified Ready`
-                          : `${activeVerifyResult.tool.display_name} Requires Setup`}
-                      </span>
-                      <Badge tone={activeVerifyResult.ready ? "success" : "warning"}>
-                        {activeVerifyResult.ready ? "Ready" : "Setup Required"}
-                      </Badge>
-                    </div>
-                    <div className="mt-1 font-mono text-[11px]">{activeVerifyResult.diagnostic}</div>
-                  </div>
-                )}
-
-                <div className="rounded border border-border bg-[var(--color-surface)] p-2.5">
-                  <button
-                    type="button"
-                    data-testid="cli-setup-guide-toggle"
-                    aria-expanded={setupGuideOpen}
-                    onClick={() => setSetupGuideOpen((prev) => !prev)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    <span className="flex items-center gap-1.5 font-semibold text-foreground">
-                      {setupGuideOpen ? (
-                        <ChevronDown size={14} aria-hidden="true" />
-                      ) : (
-                        <ChevronRight size={14} aria-hidden="true" />
-                      )}
-                      {`Step-by-step Setup Guide (${selectedTool.display_name})`}
-                    </span>
-                    <span className="font-mono text-[11px] text-muted">
-                      {selectedTool.env_var_name
-                        ? `Env: ${selectedTool.env_var_name}`
-                        : "Auth: Local Session Quota"}
-                    </span>
-                  </button>
-                  {setupGuideOpen && (
-                    <div className="mt-2.5 space-y-2" data-testid="cli-setup-steps">
-                      <ol className="space-y-2">
-                        {selectedTool.setup_steps.map((step) => (
-                          <li
-                            key={step.step_number}
-                            data-testid={`cli-setup-step-${step.step_number}`}
-                            className="space-y-1.5 rounded border border-border bg-raised/50 p-2.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[11px] font-bold text-primary">
-                                  {step.step_number}
-                                </span>
-                                <span className="font-semibold text-foreground">{step.title}</span>
-                              </div>
-                              {copyFailedStep === step.step_number && (
-                                <span className="text-[11px] text-red-400">Copy failed</span>
-                              )}
-                            </div>
-                            <p className="text-[var(--color-fg-muted)]">{step.description}</p>
-                            <div className="flex items-center justify-between gap-2 rounded border border-border bg-background px-2.5 py-1.5">
-                              <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] text-foreground">
-                                {step.command}
-                              </code>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                data-testid={`cli-step-copy-${step.step_number}`}
-                                onClick={() => {
-                                  void handleCopyStepCommand(step.command, step.step_number);
-                                }}
-                              >
-                                {copiedStep === step.step_number
-                                  ? "Copied"
-                                  : copyFailedStep === step.step_number
-                                  ? "Copy failed"
-                                  : "Copy"}
-                              </Button>
-                            </div>
-                            <div className="text-[11px] text-muted">
-                              {`Verify: ${step.verification_hint}`}
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div
-              data-testid="cli-verifier-reviewer-panel"
-              className="space-y-3 rounded-md border border-border bg-[var(--color-surface)] p-3.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="font-semibold text-foreground">
-                    Verifier &amp; Independent Reviewer (G6 / G6R)
-                  </div>
-                  <p className="text-[11px] text-muted">
-                    Keep G6 Audit &amp; G6R RedTeam on a different model family from your Coder CLI.
-                  </p>
-                </div>
-                <span data-testid="local-gates-free-badge">
-                  <Badge tone="success">
-                    Local G0–G5 Build &amp; Tests: Always Free ($0)
-                  </Badge>
-                </span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label htmlFor={reviewerToolSelectId} className="block font-medium text-foreground">
-                    Reviewer CLI Tool
-                  </label>
-                  <select
-                    id={reviewerToolSelectId}
-                    data-testid="cli-reviewer-tool-select"
-                    aria-label="Reviewer CLI tool"
-                    value={reviewerToolId}
-                    onChange={(e) => {
-                      const nextToolId = e.target.value;
-                      setReviewerToolId(nextToolId);
-                      const nextTool = tools.find((t) => t.tool_id === nextToolId);
-                      setReviewerModelId(nextTool?.default_model ?? "");
-                      setSaveStatus("idle");
-                      setSaveError(null);
-                    }}
-                    className="w-full rounded border border-border bg-[var(--color-surface-hover)] px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    <option value="">Auto cross-family router (default)</option>
-                    {tools.map((t) => (
-                      <option key={t.tool_id} value={t.tool_id}>
-                        {t.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor={reviewerModelSelectId} className="block font-medium text-foreground">
-                    Reviewer Model
-                  </label>
-                  <select
-                    id={reviewerModelSelectId}
-                    data-testid="cli-reviewer-model-select"
-                    aria-label="Reviewer CLI model"
-                    disabled={!reviewerToolId}
-                    value={reviewerModelId}
-                    onChange={(e) => {
-                      setReviewerModelId(e.target.value);
-                      setSaveStatus("idle");
-                      setSaveError(null);
-                    }}
-                    className="w-full rounded border border-border bg-[var(--color-surface-hover)] px-2.5 py-1.5 text-xs text-foreground disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    <option value="">
-                      {reviewerToolId ? "Select reviewer model" : "Auto cross-family model"}
-                    </option>
-                    {(tools.find((t) => t.tool_id === reviewerToolId)?.available_models ?? []).map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {`${m.display_name} (${m.provider})`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </Card>
-  );
-}
-
 // ============================================================================
 // SettingsModal Component
 // ============================================================================
@@ -1133,7 +285,6 @@ export function SettingsModal({
   const [scopeOverride, setScopeOverride] = useState<string | null>(null);
   const targetProjectId = scopeOverride ?? projectId ?? activeProjectId ?? null;
   const scopeProjectId = scopeOverride ?? initialProjectId;
-  const [catalogRefreshKey, setCatalogRefreshKey] = useState<number>(0);
 
   // Settings Store bindings
   const theme = useSettingsStore((s) => s.theme);
@@ -1223,9 +374,6 @@ export function SettingsModal({
   const [projectSafetyDrafts, setProjectSafetyDrafts] = useState<
     Record<string, SafetyModesConfig>
   >({});
-  const [loadedSafetyByProject, setLoadedSafetyByProject] = useState<
-    Record<string, SafetyModesConfig>
-  >({});
   const [isSavingProjectSettings, setIsSavingProjectSettings] = useState(false);
   const [projectSettingsStatus, setProjectSettingsStatus] = useState<"idle" | "saved" | "error">(
     "idle",
@@ -1252,7 +400,6 @@ export function SettingsModal({
   // Load store data on modal open
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
 
     void loadVault().catch(() => undefined);
     if (
@@ -1280,29 +427,11 @@ export function SettingsModal({
       } else {
         void loadGlobalModelTiers().catch(() => undefined);
       }
-      if (hasSafetyModesApi && targetProjectId) {
-        void projectsApi
-          .getSafety(targetProjectId)
-          .then((cfg) => {
-            if (!cancelled) {
-              setLoadedSafetyByProject((prev) => ({
-                ...prev,
-                [targetProjectId]: cfg,
-              }));
-            }
-          })
-          .catch(() => undefined);
-      }
     }
-
-    return () => {
-      cancelled = true;
-    };
   }, [
     open,
     activeTab,
     targetProjectId,
-    hasSafetyModesApi,
     loadVault,
     loadCatalog,
     loadRoutes,
@@ -1348,16 +477,19 @@ export function SettingsModal({
     catalog && Array.isArray(catalog.brands) && catalog.brands.length > 0
       ? catalog.brands
       : [
-          { id: "antigravity_cli", label: "Antigravity · Session Quota", keyless: true, key_set: true },
+          { id: "gemini", label: "Google API", keyless: false, key_set: false },
           { id: "codex_cli", label: "ChatGPT Pro · Codex CLI", keyless: true, key_set: false },
-          ...BUILTIN_PROVIDERS.map((id) => ({
+          { id: "claude_cli", label: "Claude Code CLI", keyless: true, key_set: false },
+          ...BUILTIN_PROVIDERS.filter(
+            (id) => id !== "gemini" && id !== "codex_cli" && id !== "claude_cli",
+          ).map((id) => ({
             id,
-            label: id === "gemini" ? "Google API" : id,
-            keyless: false,
+            label: id,
+            keyless: id === "ollama",
             key_set: false,
           })),
         ];
-  const providerPriorityOrder = ["antigravity_cli", "gemini", "codex_cli"];
+  const providerPriorityOrder = ["gemini", "codex_cli", "claude_cli"];
   const keyProviders = [...rawKeyProviders].sort((a, b) => {
     const ia = providerPriorityOrder.indexOf(a.id);
     const ib = providerPriorityOrder.indexOf(b.id);
@@ -1535,8 +667,7 @@ export function SettingsModal({
       enforce_git_hooks: activeProject?.permissions?.enforce_git_hooks ?? true,
     };
   const safetyModes: SafetyModesConfig =
-    projectSafetyDrafts[scopeProjectId] ??
-    loadedSafetyByProject[scopeProjectId] ?? {
+    projectSafetyDrafts[scopeProjectId] ?? {
       mutation_mode: "off",
       red_team: "advisory",
       visual_gate: "auto",
@@ -1553,10 +684,10 @@ export function SettingsModal({
   const effectiveGlobalTiers: ModelTiersProfile =
     loadedProjectTiers?.global_profile ??
     globalModelTiers ?? {
-      tier1_architect: { provider: "antigravity_cli", model: "gemini-4-neon-high" },
-      tier2_coder: { provider: "antigravity_cli", model: "gemini-4-neon-medium" },
-      tier3_reviewer: { provider: "antigravity_cli", model: "claude-sonnet-5-5-medium" },
-      tier4_fast: { provider: "antigravity_cli", model: "gemini-3.8-flash-medium" },
+      tier1_architect: { provider: "codex_cli", model: "gpt-6.3-astra" },
+      tier2_coder: { provider: "claude_cli", model: "claude-sonnet-5-5" },
+      tier3_reviewer: { provider: "gemini", model: "gemini-4-neon" },
+      tier4_fast: { provider: "gemini", model: "gemini-3.5-flash-lite" },
     };
   const effectiveUseGlobalModels: boolean =
     projectUseGlobalDrafts[scopeProjectId] ??
@@ -1700,95 +831,6 @@ export function SettingsModal({
     }
   };
 
-  const buildDoctorRepairPrompt = (issues: readonly DoctorCheckItem[]): string => {
-    const lines = issues.map((chk) => {
-      const checkId = chk.id ?? chk.check;
-      const cause = chk.cause?.trim() || "unspecified";
-      const fixCmd = chk.fix_command?.trim() || "none";
-      return `- [${chk.status}] ${checkId} (${chk.check}) — Cause: ${cause} | Suggested fix: ${fixCmd}`;
-    });
-    return [
-      "Doctor Deep Analyze & AI Bug Fix Request",
-      "The following diagnostic checks require automated investigation and repair:",
-      ...lines,
-      "Inspect root causes, apply minimal safe fixes, and verify that all affected checks pass.",
-    ].join("\n");
-  };
-
-  const dispatchDoctorAiFix = async (
-    issues: readonly DoctorCheckItem[],
-  ): Promise<void> => {
-    if (issues.length === 0) return;
-    const allProjects = useProjectsStore.getState().projects;
-    const selfProject = allProjects.find((p) => isSelfUpdateProject(p));
-    const targetProjectId =
-      selfProject?.id ??
-      projectId ??
-      activeProjectId ??
-      allProjects[0]?.id ??
-      null;
-    if (!targetProjectId) {
-      logUiEvent({
-        category: "settings.doctor",
-        level: "WARN",
-        component: "SettingsModal",
-        message: "No active or self-update project available for AI doctor fix",
-      });
-      return;
-    }
-
-    const chatsState = useChatsStore.getState();
-    const existingBucket = chatsState.byProject[targetProjectId];
-    let targetChatId =
-      existingBucket?.activeId ?? existingBucket?.sessions[0]?.id ?? null;
-    if (!targetChatId) {
-      const created = await chatsState.create(targetProjectId, {
-        title: "Doctor AI Bug Fix",
-      });
-      targetChatId = created.id;
-    }
-
-    const prompt = buildDoctorRepairPrompt(issues);
-    onClose();
-    logUiEvent({
-      category: "settings.doctor",
-      level: "INFO",
-      component: "SettingsModal",
-      message: "Dispatched doctor AI bug fix prompt to agent chat",
-      detail: {
-        project_id: targetProjectId,
-        chat_id: targetChatId,
-        issue_count: issues.length,
-      },
-    });
-    await useChatsStore.getState().send(targetProjectId, targetChatId, prompt, "agent");
-  };
-
-  const handleDeepAnalyzeAndFixDoctor = async (): Promise<void> => {
-    setIsDiagnosing(true);
-    try {
-      await fixDoctor();
-      const refreshed = useSettingsStore.getState().doctorResults;
-      const remaining = Array.isArray(refreshed?.checks)
-        ? (refreshed.checks as DoctorCheckItem[]).filter(
-            (c) => c.status === "FAIL" || c.status === "WARN",
-          )
-        : [];
-      if (remaining.length > 0) {
-        await dispatchDoctorAiFix(remaining);
-      } else {
-        logUiEvent({
-          category: "settings.doctor",
-          level: "INFO",
-          component: "SettingsModal",
-          message: "All doctor issues resolved by 0-token safe repair",
-        });
-      }
-    } finally {
-      setIsDiagnosing(false);
-    }
-  };
-
   const navItems: {
     id: string;
     label: string;
@@ -1799,7 +841,6 @@ export function SettingsModal({
     { id: "models", label: "Models", icon: Layers },
     { id: "workers", label: "Workers (CLI)", icon: Terminal },
     { id: "project", label: "Project Settings & Permissions", icon: FolderGit2 },
-    { id: "google_pro", label: "Google API", icon: Sparkles },
     ...(advancedWorkspaceEnabled ? [{ id: "doctor", label: "Doctor", icon: Stethoscope }] : []),
   ];
   const projectScoped = ["models", "workers", "project"].includes(activeTab);
@@ -2107,7 +1148,7 @@ export function SettingsModal({
                   const provider = brand.id;
                   const isKeyless = Boolean(brand.keyless);
                   const isSessionQuotaCli =
-                    provider === "antigravity_cli" || provider === "codex_cli";
+                    provider === "codex_cli" || provider === "claude_cli";
                   const isProviderActive =
                     showExtraProviders || enabledProviders.includes(provider);
                   const configured = Boolean(brand.key_set) || isKeyConfigured(provider);
@@ -2119,7 +1160,7 @@ export function SettingsModal({
                     ? isSessionQuotaCli
                       ? brand.key_set
                         ? "Session Quota · Ready"
-                        : provider === "codex_cli"
+                        : provider === "codex_cli" || provider === "claude_cli"
                           ? "CLI Not Logged In"
                           : "CLI Not Detected"
                       : "Local · No API Key"
@@ -2576,20 +1617,6 @@ export function SettingsModal({
               ================================================================ */}
           {activeTab === "workers" && (
             <div className="space-y-4 text-xs" data-testid="tab-workers">
-              {/* Execution Mode (CLI vs Direct API), Preflight & Custom CLI Manifests */}
-              <ExecutionModeSection
-                projectId={targetProjectId}
-                onCatalogChanged={() => {
-                  setCatalogRefreshKey((k) => k + 1);
-                }}
-              />
-              {/* Coding CLI Tool Integration, Model Sync & 5-Step Setup Wizard */}
-              <CliToolWizardSection
-                key={targetProjectId ?? "none"}
-                projectId={targetProjectId}
-                catalogRefreshKey={catalogRefreshKey}
-              />
-
               {/* Adapter Priority Reordering & Probes (Advanced Pro view only) */}
               {advancedWorkspaceEnabled && (
                 <>
@@ -3192,15 +2219,6 @@ export function SettingsModal({
           {/* ================================================================
               TAB 6: DOCTOR
               ================================================================ */}
-          {activeTab === "google_pro" && (
-            <GoogleProPanel
-              projectId={projectId}
-              onOpenApiKeys={() =>
-                setTabSelection({ sessionKey: modalSessionKey, tab: "providers" })
-              }
-            />
-          )}
-
           {activeTab === "doctor" && (
             <div className="space-y-4 text-xs" data-testid="tab-doctor">
               {!hasDoctorEndpoint ? (
@@ -3242,18 +2260,6 @@ export function SettingsModal({
                           Fix safe issues
                         </Button>
                       )}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="doctor-deep-analyze-fix-btn"
-                        loading={isDiagnosing && !doctorFixing}
-                        disabled={isDiagnosing || doctorLoading || doctorFixing}
-                        onClick={() => {
-                          void handleDeepAnalyzeAndFixDoctor();
-                        }}
-                      >
-                        Deep Analyze &amp; AI Bug Fix
-                      </Button>
                       <Button
                         variant="primary"
                         size="sm"
@@ -3332,19 +2338,6 @@ export function SettingsModal({
                                           {copiedFixIndex === idx ? "Copied" : "Copy"}
                                         </Button>
                                       </>
-                                    )}
-                                    {(chk.status === "FAIL" || chk.status === "WARN") && (
-                                      <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        data-testid={`doctor-row-ai-fix-${chk.id ?? chk.check}`}
-                                        disabled={isDiagnosing || doctorLoading || doctorFixing}
-                                        onClick={() => {
-                                          void dispatchDoctorAiFix([chk]);
-                                        }}
-                                      >
-                                        AI Fix
-                                      </Button>
                                     )}
                                   </div>
                                 ) : (
@@ -3702,19 +2695,12 @@ export function Onboarding({
 // ============================================================================
 
 export function MiniWidget({
-  projectId = "default",
   forceRender = false,
   initialRunState,
   initialModuleTitle,
   initialAttempt,
   className,
 }: MiniWidgetProps): ReactElement | null {
-  // Call hooks unconditionally at the top level
-  const snapshot = useRunStore((s) => s.byProject[projectId]);
-  const [showStopModal, setShowStopModal] = useState(false);
-  const [isStopping, setIsStopping] = useState(false);
-  const [isApproving, setIsApproving] = useState(false);
-
   // Check location.pathname === "/mini"
   const isMiniRoute =
     typeof window !== "undefined" && window.location.pathname === "/mini";
@@ -3723,34 +2709,9 @@ export function MiniWidget({
     return null;
   }
 
-  const runState = initialRunState ?? snapshot?.runState ?? "IDLE";
-  const currentModuleId = snapshot?.currentModuleId;
-  const currentModule = snapshot?.modules?.find((m) => m.id === currentModuleId);
-  const moduleTitle = initialModuleTitle ?? currentModule?.title ?? "No active module";
-  const attempts = initialAttempt ?? currentModule?.code_attempts ?? 0;
-
-  const canApprove =
-    runState === "AWAITING_APPROVAL" || runState === "AWAITING_DECISION";
-
-  const handleStop = async (): Promise<void> => {
-    setIsStopping(true);
-    try {
-      await controlApi.send(projectId, "stop");
-      setShowStopModal(false);
-    } finally {
-      setIsStopping(false);
-    }
-  };
-
-  const handleApprove = async (): Promise<void> => {
-    if (!canApprove) return;
-    setIsApproving(true);
-    try {
-      await controlApi.send(projectId, "approve");
-    } finally {
-      setIsApproving(false);
-    }
-  };
+  const runState = initialRunState ?? "IDLE";
+  const moduleTitle = initialModuleTitle ?? "No active module";
+  const attempts = initialAttempt ?? 0;
 
   const renderBadgeTone = (): "neutral" | "info" | "success" | "warning" | "danger" => {
     if (runState === "RUNNING") return "info";
@@ -3784,60 +2745,11 @@ export function MiniWidget({
         {moduleTitle}
       </div>
 
-      {/* Action Buttons Row */}
-      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--color-border)]">
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={() => setShowStopModal(true)}
-        >
-          Stop
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          loading={isApproving}
-          disabled={!canApprove || isApproving}
-          onClick={() => {
-            void handleApprove();
-          }}
-        >
-          Approve
-        </Button>
+      {/* Footer Info Row */}
+      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--color-border)] text-[var(--color-fg-muted)]">
+        <span>Gladron v2</span>
+        <span className="font-mono">MCP + Audit</span>
       </div>
-
-      {/* Stop Confirmation Dialog */}
-      <Modal
-        open={showStopModal}
-        title="Stop Run?"
-        size="sm"
-        onClose={() => setShowStopModal(false)}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="secondary"
-              disabled={isStopping}
-              onClick={() => setShowStopModal(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              loading={isStopping}
-              disabled={isStopping}
-              onClick={() => {
-                void handleStop();
-              }}
-            >
-              Confirm Stop
-            </Button>
-          </div>
-        }
-      >
-        <p className="text-xs text-[var(--color-fg-muted)]">
-          Are you sure you want to stop the active pipeline execution?
-        </p>
-      </Modal>
     </div>
   );
 }

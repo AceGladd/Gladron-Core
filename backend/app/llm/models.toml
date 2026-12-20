@@ -1,6 +1,12 @@
-# Gladron LLM Model Metadata and Provider Defaults
+# Gladron v2 LLM Model Metadata and Provider Defaults (December 2026)
 #
 # Supported tags: "reasoning", "coding", "cheap", "local", "vision", "free_tier_may_train"
+# Pricing keys use exact canonical names: cache_read_price_per_mtok / cache_write_price_per_mtok.
+#
+# GOOGLE TOS RESTRICTION:
+# Personal Google AI Pro / Ultra OAuth wrappers (such as antigravity_cli or personal
+# gemini_cli subprocess bridges) are strictly prohibited per Google ToS. All Google
+# Gemini requests route exclusively via official API key (GEMINI_API_KEY).
 
 # ---------------------------------------------------------------------------
 # 1. Anthropic · Claude (anthropic)
@@ -8,33 +14,57 @@
 
 [[model]]
 provider = "anthropic"
-id = "claude-opus-4-5"
-context_window = 200000
-input_price_per_mtok = 5.0
-output_price_per_mtok = 25.0
+id = "claude-fable-5-2"
+context_window = 1000000
+max_output_tokens = 128000
+input_price_per_mtok = 8.0
+output_price_per_mtok = 40.0
+cache_read_price_per_mtok = 0.20
+zdr_supported = false
+retention_warning = "30d mandatory retention; no default ZDR"
 tags = ["coding", "reasoning", "vision"]
 source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
-verified_at = "2026-11-10"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "anthropic"
-id = "claude-sonnet-4-5"
-context_window = 200000
-input_price_per_mtok = 3.0
-output_price_per_mtok = 15.0
+id = "claude-opus-5-5"
+context_window = 1000000
+max_output_tokens = 128000
+input_price_per_mtok = 4.0
+output_price_per_mtok = 20.0
+cache_read_price_per_mtok = 0.20
+zdr_supported = true
 tags = ["coding", "reasoning", "vision"]
 source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
-verified_at = "2026-11-10"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "anthropic"
-id = "claude-haiku-4-5"
-context_window = 200000
-input_price_per_mtok = 1.0
-output_price_per_mtok = 5.0
+id = "claude-sonnet-5-5"
+context_window = 1000000
+max_output_tokens = 128000
+input_price_per_mtok = 2.0
+output_price_per_mtok = 10.0
+cache_read_price_per_mtok = 0.10
+zdr_supported = true
+tags = ["coding", "reasoning", "vision"]
+source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "anthropic"
+id = "claude-haiku-5-5"
+context_window = 1000000
+max_output_tokens = 128000
+input_price_per_mtok = 0.10
+output_price_per_mtok = 0.50
+zdr_supported = true
+price_cliff_tokens = 100000
+price_cliff_multiplier = 5.0
 tags = ["coding", "cheap", "vision"]
 source = "https://docs.anthropic.com/en/docs/about-claude/models/overview"
-verified_at = "2026-11-10"
+verified_at = "2026-12-18"
 
 # ---------------------------------------------------------------------------
 # 2. OpenAI (openai)
@@ -42,110 +72,109 @@ verified_at = "2026-11-10"
 
 [[model]]
 provider = "openai"
-id = "gpt-4.1"
-context_window = 1047576
-input_price_per_mtok = 2.0
-output_price_per_mtok = 8.0
-tags = ["coding", "vision"]
-source = "https://platform.openai.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openai"
-id = "gpt-4o"
-context_window = 128000
-input_price_per_mtok = 2.5
-output_price_per_mtok = 10.0
-tags = ["coding", "vision"]
-source = "https://platform.openai.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openai"
-id = "o3"
-context_window = 200000
-input_price_per_mtok = 2.0
-output_price_per_mtok = 8.0
-tags = ["reasoning", "coding", "vision"]
-source = "https://platform.openai.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openai"
-id = "o4-mini"
-context_window = 200000
-input_price_per_mtok = 1.1
-output_price_per_mtok = 4.4
-tags = ["reasoning", "coding", "cheap", "vision"]
-source = "https://platform.openai.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openai"
-id = "gpt-4o-mini"
-context_window = 128000
-input_price_per_mtok = 0.15
-output_price_per_mtok = 0.6
-tags = ["cheap", "vision"]
-source = "https://platform.openai.com/docs/models"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 3. Google · Gemini (gemini)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "gemini"
-id = "gemini-2.5-pro"
-context_window = 1048576
-input_price_per_mtok = 1.25
-output_price_per_mtok = 10.0
+id = "gpt-6.3-astra"
+context_window = 1050000
+max_output_tokens = 128000
+input_price_per_mtok = 8.0
+output_price_per_mtok = 40.0
+cache_read_price_per_mtok = 0.40
+price_cliff_tokens = 272000
+price_cliff_multiplier = 2.0
 tags = ["coding", "reasoning", "vision"]
-source = "https://ai.google.dev/gemini-api/docs/pricing"
-verified_at = "2026-11-10"
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-12-18"
 
 [[model]]
-provider = "gemini"
-id = "gemini-2.5-flash"
-context_window = 1048576
-input_price_per_mtok = 0.3
-output_price_per_mtok = 2.5
-tags = ["coding", "reasoning", "cheap", "vision"]
-source = "https://ai.google.dev/gemini-api/docs/pricing"
-verified_at = "2026-11-10"
+provider = "openai"
+id = "gpt-6.2-sol"
+context_window = 1050000
+max_output_tokens = 128000
+input_price_per_mtok = 2.0
+output_price_per_mtok = 10.0
+cache_read_price_per_mtok = 0.10
+price_cliff_tokens = 272000
+price_cliff_multiplier = 2.0
+tags = ["coding", "reasoning", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-12-18"
 
 [[model]]
-provider = "gemini"
-id = "gemini-2.0-flash"
-context_window = 1048576
-input_price_per_mtok = 0.1
-output_price_per_mtok = 0.4
-tags = ["cheap", "vision"]
-source = "https://ai.google.dev/gemini-api/docs/pricing"
-verified_at = "2026-11-10"
+provider = "openai"
+id = "gpt-6.1-terra"
+context_window = 1050000
+max_output_tokens = 128000
+input_price_per_mtok = 1.0
+output_price_per_mtok = 5.0
+cache_read_price_per_mtok = 0.05
+tags = ["coding", "reasoning", "vision"]
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-12-18"
 
 [[model]]
-provider = "gemini"
-id = "gemini-3.8-flash"
-context_window = 1048576
-input_price_per_mtok = 0.15
-output_price_per_mtok = 0.60
+provider = "openai"
+id = "gpt-6-luna"
+context_window = 1050000
+max_output_tokens = 128000
+input_price_per_mtok = 0.10
+output_price_per_mtok = 0.50
 tags = ["coding", "cheap", "vision"]
-source = "https://ai.google.dev/gemini-api/docs/models"
-verified_at = "2026-11-10"
+source = "https://platform.openai.com/docs/models"
+verified_at = "2026-12-18"
+
+# ---------------------------------------------------------------------------
+# 3. Google · Gemini API Key ONLY (gemini) — NO personal OAuth wrappers
+# ---------------------------------------------------------------------------
 
 [[model]]
 provider = "gemini"
-id = "gemini-argon"
-context_window = 1048576
-input_price_per_mtok = 1.25
-output_price_per_mtok = 5.00
+id = "gemini-4-carbon"
+context_window = 1000000
+max_output_tokens = 64000
+input_price_per_mtok = 4.0
+output_price_per_mtok = 20.0
+strip_sampling_params = true
 tags = ["coding", "reasoning", "vision"]
-source = "https://ai.google.dev/gemini-api/docs/models"
-verified_at = "2026-11-10"
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "gemini"
+id = "gemini-4-neon"
+context_window = 1000000
+max_output_tokens = 64000
+input_price_per_mtok = 3.0
+output_price_per_mtok = 15.0
+strip_sampling_params = true
+tags = ["coding", "reasoning", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "gemini"
+id = "gemini-4-hydrogen"
+context_window = 1000000
+max_output_tokens = 64000
+input_price_per_mtok = 1.50
+output_price_per_mtok = 7.50
+strip_sampling_params = true
+tags = ["coding", "reasoning", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "gemini"
+id = "gemini-3.5-flash-lite"
+context_window = 1000000
+max_output_tokens = 64000
+input_price_per_mtok = 0.30
+output_price_per_mtok = 2.50
+strip_sampling_params = true
+tags = ["coding", "cheap", "vision"]
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+verified_at = "2026-12-18"
 
 # ---------------------------------------------------------------------------
-# 4. DeepSeek (deepseek)
+# 4. Open-Weight API: DeepSeek (deepseek) & Zhipu GLM (zhipu)
 # ---------------------------------------------------------------------------
 
 [[model]]
@@ -156,449 +185,166 @@ input_price_per_mtok = 1.32
 output_price_per_mtok = 3.96
 tags = ["coding", "reasoning"]
 source = "https://api-docs.deepseek.com/quick_start/pricing"
-verified_at = "2026-11-10"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "deepseek"
-id = "deepseek-flash"
+id = "deepseek-v4-flash"
 context_window = 1000000
-input_price_per_mtok = 0.3
-output_price_per_mtok = 1.2
+input_price_per_mtok = 0.14
+output_price_per_mtok = 0.28
 tags = ["coding", "reasoning", "cheap"]
 source = "https://api-docs.deepseek.com/quick_start/pricing"
-verified_at = "2026-11-10"
+verified_at = "2026-12-18"
 
 [[model]]
-provider = "deepseek"
-id = "deepseek-chat"
-context_window = 128000
-input_price_per_mtok = 0.27
-output_price_per_mtok = 1.1
-tags = ["coding", "cheap"]
-source = "https://api-docs.deepseek.com/quick_start/pricing"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "deepseek"
-id = "deepseek-reasoner"
-context_window = 128000
-input_price_per_mtok = 0.55
-output_price_per_mtok = 2.19
-tags = ["reasoning", "coding"]
-source = "https://api-docs.deepseek.com/quick_start/pricing"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 5. xAI · Grok (xai)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "xai"
-id = "grok-4"
-context_window = 256000
-input_price_per_mtok = 3.0
-output_price_per_mtok = 15.0
-tags = ["coding", "reasoning", "vision"]
-source = "https://docs.x.ai/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "xai"
-id = "grok-3"
-context_window = 131072
-input_price_per_mtok = 3.0
-output_price_per_mtok = 15.0
-tags = ["coding", "reasoning"]
-source = "https://docs.x.ai/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "xai"
-id = "grok-3-mini"
-context_window = 131072
-input_price_per_mtok = 0.3
-output_price_per_mtok = 0.5
-tags = ["reasoning", "coding", "cheap"]
-source = "https://docs.x.ai/docs/models"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 6. Mistral AI (mistral)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "mistral"
-id = "mistral-large-latest"
-context_window = 128000
-input_price_per_mtok = 1.36
-output_price_per_mtok = 4.18
-tags = ["coding", "vision"]
-source = "https://docs.mistral.ai/getting-started/models/models_overview/"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "mistral"
-id = "codestral-latest"
-context_window = 256000
-input_price_per_mtok = 0.3
-output_price_per_mtok = 0.9
-tags = ["coding", "cheap"]
-source = "https://docs.mistral.ai/getting-started/models/models_overview/"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "mistral"
-id = "magistral-medium-latest"
-context_window = 128000
-input_price_per_mtok = 2.0
-output_price_per_mtok = 5.0
-tags = ["reasoning", "coding"]
-source = "https://docs.mistral.ai/getting-started/models/models_overview/"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "mistral"
-id = "mistral-small-latest"
-context_window = 128000
+provider = "zhipu"
+id = "glm-5.3-flash"
+context_window = 262144
 input_price_per_mtok = 0.15
-output_price_per_mtok = 0.6
-tags = ["cheap", "vision"]
-source = "https://docs.mistral.ai/getting-started/models/models_overview/"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 7. Alibaba · Qwen (qwen)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "qwen"
-id = "qwen-max"
-context_window = 131072
-input_price_per_mtok = 1.6
-output_price_per_mtok = 6.4
-tags = ["coding", "reasoning"]
-source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "qwen"
-id = "qwen-coder-plus"
-context_window = 131072
-input_price_per_mtok = 0.5
-output_price_per_mtok = 1.5
-tags = ["coding"]
-source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "qwen"
-id = "qwen-plus"
-context_window = 131072
-input_price_per_mtok = 0.4
-output_price_per_mtok = 1.2
-tags = ["coding", "reasoning", "cheap"]
-source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "qwen"
-id = "qwen-turbo"
-context_window = 1000000
-input_price_per_mtok = 0.05
-output_price_per_mtok = 0.2
-tags = ["cheap"]
-source = "https://www.alibabacloud.com/help/en/model-studio/getting-started/model-inference-pricing"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 8. Groq (groq)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "groq"
-id = "openai/gpt-oss-120b"
-context_window = 131072
-input_price_per_mtok = 0.15
-output_price_per_mtok = 0.6
-tags = ["coding", "reasoning", "cheap"]
-source = "https://console.groq.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "groq"
-id = "openai/gpt-oss-20b"
-context_window = 131072
-input_price_per_mtok = 0.075
-output_price_per_mtok = 0.3
+output_price_per_mtok = 0.50
 tags = ["coding", "cheap"]
-source = "https://console.groq.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "groq"
-id = "llama-3.3-70b-versatile"
-context_window = 128000
-input_price_per_mtok = 0.59
-output_price_per_mtok = 0.79
-tags = ["coding"]
-source = "https://console.groq.com/docs/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "groq"
-id = "llama-3.1-8b-instant"
-context_window = 128000
-input_price_per_mtok = 0.05
-output_price_per_mtok = 0.08
-tags = ["cheap"]
-source = "https://console.groq.com/docs/models"
-verified_at = "2026-11-10"
+source = "https://docs.bigmodel.cn/cn/guide/models/text/glm-5"
+verified_at = "2026-12-18"
 
 # ---------------------------------------------------------------------------
-# 9. OpenRouter (openrouter)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "openrouter"
-id = "anthropic/claude-sonnet-4-5"
-context_window = 200000
-input_price_per_mtok = 3.0
-output_price_per_mtok = 15.0
-tags = ["coding", "reasoning", "vision"]
-source = "https://openrouter.ai/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openrouter"
-id = "openai/gpt-4o"
-context_window = 128000
-input_price_per_mtok = 2.5
-output_price_per_mtok = 10.0
-tags = ["coding", "vision"]
-source = "https://openrouter.ai/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openrouter"
-id = "deepseek/deepseek-r1"
-context_window = 128000
-input_price_per_mtok = 0.55
-output_price_per_mtok = 2.19
-tags = ["reasoning", "coding"]
-source = "https://openrouter.ai/models"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "openrouter"
-id = "google/gemini-2.5-flash"
-context_window = 1048576
-input_price_per_mtok = 0.3
-output_price_per_mtok = 2.5
-tags = ["coding", "reasoning", "cheap", "vision"]
-source = "https://openrouter.ai/models"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 10. Ollama · local (ollama)
+# 5. Local Ollama (ollama) — always sends options.num_ctx >= 65536
 # ---------------------------------------------------------------------------
 
 [[model]]
 provider = "ollama"
-id = "qwen2.5-coder:32b"
-context_window = 32768
+id = "qwen3.8:27b"
+context_window = 262144
+default_num_ctx = 65536
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
-tags = ["local", "coding"]
-source = "https://ollama.com/library/qwen2.5-coder"
-verified_at = "2026-11-10"
+tags = ["local", "coding", "reasoning"]
+source = "https://ollama.com/library/qwen3.8"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "ollama"
-id = "qwen2.5-coder:7b"
-context_window = 32768
+id = "devstral-small-2:24b"
+context_window = 262144
+default_num_ctx = 65536
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
 tags = ["local", "coding"]
-source = "https://ollama.com/library/qwen2.5-coder"
-verified_at = "2026-11-10"
+source = "https://ollama.com/library/devstral-small-2"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "ollama"
-id = "deepseek-r1:32b"
-context_window = 32768
+id = "qwen3.6:35b-a3b"
+context_window = 262144
+default_num_ctx = 65536
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
-tags = ["local", "coding"]
-source = "https://ollama.com/library/deepseek-r1"
-verified_at = "2026-11-10"
+tags = ["local", "coding", "reasoning"]
+source = "https://ollama.com/library/qwen3.6"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "ollama"
-id = "llama3.3:70b"
-context_window = 128000
+id = "gpt-oss:20b"
+context_window = 131072
+default_num_ctx = 65536
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
 tags = ["local", "coding"]
-source = "https://ollama.com/library/llama3.3"
-verified_at = "2026-11-10"
+source = "https://ollama.com/library/gpt-oss"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "ollama"
+id = "gemma4:12b"
+context_window = 262144
+default_num_ctx = 65536
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+tags = ["local", "coding"]
+source = "https://ollama.com/library/gemma4"
+verified_at = "2026-12-18"
 
 [provider_defaults.ollama]
 tags = ["local"]
 
 # ---------------------------------------------------------------------------
-# 11. Antigravity · Session Quota (antigravity_cli)
-# ---------------------------------------------------------------------------
-
-[[model]]
-provider = "antigravity_cli"
-id = "gemini-3.8-flash-high"
-context_window = 1048576
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning", "cheap"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "antigravity_cli"
-id = "gemini-3.8-flash-medium"
-context_window = 1048576
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning", "cheap"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "antigravity_cli"
-id = "gemini-4-hydrogen-high"
-context_window = 1048576
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "antigravity_cli"
-id = "gemini-4-argon-high"
-context_window = 1048576
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "antigravity_cli"
-id = "claude-sonnet-5-5-high"
-context_window = 200000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "antigravity_cli"
-id = "claude-opus-5-5-high"
-context_window = 200000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-[[model]]
-provider = "antigravity_cli"
-id = "gpt-oss-120b-medium"
-context_window = 128000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://antigravity.google/docs"
-verified_at = "2026-11-10"
-
-# ---------------------------------------------------------------------------
-# 12. ChatGPT Pro · Codex CLI (codex_cli) — zero API key, OAuth session quota
+# 6. Safe Local CLI Subscription Slots (read-only sandbox + GLADRON_INTERNAL_AUDIT=1)
 # ---------------------------------------------------------------------------
 
 [[model]]
 provider = "codex_cli"
-id = "gpt-5.3-codex"
-context_window = 200000
+id = "gpt-6.3-astra"
+context_window = 1050000
+max_output_tokens = 128000
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
+effort_tiers = ["low", "medium", "high", "xhigh"]
 tags = ["coding", "reasoning"]
 source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "codex_cli"
-id = "gpt-5.2-codex"
-context_window = 200000
+id = "gpt-6.2-sol"
+context_window = 1050000
+max_output_tokens = 128000
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
+effort_tiers = ["low", "medium", "high", "xhigh"]
 tags = ["coding", "reasoning"]
 source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
+verified_at = "2026-12-18"
 
 [[model]]
 provider = "codex_cli"
-id = "gpt-5.1-codex"
-context_window = 200000
+id = "gpt-6.1-terra"
+context_window = 1050000
+max_output_tokens = 128000
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
+effort_tiers = ["low", "medium", "high", "xhigh"]
 tags = ["coding", "reasoning"]
 source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
+verified_at = "2026-12-18"
 
 [[model]]
-provider = "codex_cli"
-id = "gpt-5.1-codex-mini"
-context_window = 200000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning", "cheap"]
-source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
-
-[[model]]
-provider = "codex_cli"
-id = "gpt-5"
-context_window = 200000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
-
-[[model]]
-provider = "codex_cli"
-id = "o3"
-context_window = 200000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning"]
-source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
-
-[[model]]
-provider = "codex_cli"
-id = "o4-mini"
-context_window = 200000
-input_price_per_mtok = 0.0
-output_price_per_mtok = 0.0
-tags = ["coding", "reasoning", "cheap"]
-source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
-
-[[model]]
-provider = "codex_cli"
-id = "gpt-4.1"
+provider = "claude_cli"
+id = "claude-opus-5-5"
 context_window = 1000000
+max_output_tokens = 128000
 input_price_per_mtok = 0.0
 output_price_per_mtok = 0.0
-tags = ["coding"]
-source = "https://developers.openai.com/codex/cli/"
-verified_at = "2026-12-07"
+zdr_supported = true
+effort_tiers = ["low", "medium", "high", "xhigh"]
+tags = ["coding", "reasoning"]
+source = "https://docs.anthropic.com/en/docs/claude-code/overview"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "claude_cli"
+id = "claude-sonnet-5-5"
+context_window = 1000000
+max_output_tokens = 128000
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+zdr_supported = true
+effort_tiers = ["low", "medium", "high", "xhigh"]
+tags = ["coding", "reasoning"]
+source = "https://docs.anthropic.com/en/docs/claude-code/overview"
+verified_at = "2026-12-18"
+
+[[model]]
+provider = "claude_cli"
+id = "claude-fable-5-2"
+context_window = 1000000
+max_output_tokens = 128000
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+zdr_supported = false
+retention_warning = "30d mandatory retention; no default ZDR"
+effort_tiers = ["low", "medium", "high", "xhigh"]
+tags = ["coding", "reasoning"]
+source = "https://docs.anthropic.com/en/docs/claude-code/overview"
+verified_at = "2026-12-18"

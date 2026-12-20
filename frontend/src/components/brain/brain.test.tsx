@@ -4,7 +4,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import {
   memory as memoryApi,
-  planning as planningApi,
 } from "../../api/endpoints";
 import type {
   AdrDoc,
@@ -140,7 +139,6 @@ describe("Brain Explorer, ADR Browser, and Proposals Inbox", () => {
   let brainFileSpy: MockInstance;
   let adrsSpy: MockInstance;
   let acceptAdrSpy: MockInstance;
-  let createArrSpy: MockInstance;
   let listProposalsSpy: MockInstance;
   let approveProposalSpy: MockInstance;
   let rejectProposalSpy: MockInstance;
@@ -188,21 +186,6 @@ describe("Brain Explorer, ADR Browser, and Proposals Inbox", () => {
       ...SAMPLE_ADRS[0]!,
       status: "ACCEPTED",
       markdown: SAMPLE_ADRS[0]!.body_markdown ?? "",
-    });
-
-    createArrSpy = vi.spyOn(planningApi, "createArr").mockResolvedValue({
-      id: "arr-1",
-      project_id: "p1",
-      kind: "adr",
-      title: "Revision 1",
-      target: "ADR-002",
-      justification: "Scale up",
-      proposed_diff: "+ pool_size: 40",
-      module_id: null,
-      status: "OPEN",
-      created_at: "2026-11-08T14:00:00Z",
-      decided_at: null,
-      decision_note: null,
     });
 
     listProposalsSpy = vi
@@ -429,51 +412,6 @@ describe("Brain Explorer, ADR Browser, and Proposals Inbox", () => {
 
       await waitFor(() => {
         expect(acceptAdrSpy).toHaveBeenCalledWith("p1", "ADR-001");
-      });
-    });
-
-    it("opens ARR modal for ACCEPTED ADR and submits revision request with correct payload", async () => {
-      render(
-        <AdrBrowser
-          projectId="p1"
-          adrs={SAMPLE_ADRS}
-          initialSelectedKey="ADR-002"
-        />,
-      );
-
-      const requestArrBtn = screen.getByRole("button", {
-        name: "Request revision (ARR)",
-      });
-      fireEvent.click(requestArrBtn);
-
-      // Modal open
-      expect(
-        screen.getByText(/Request Architecture Revision \(ARR\) for ADR-002/),
-      ).toBeInTheDocument();
-
-      const titleInput = screen.getByLabelText("ARR Title");
-      const justInput = screen.getByLabelText("ARR Justification");
-      const diffInput = screen.getByLabelText("ARR Proposed Diff");
-
-      fireEvent.change(titleInput, { target: { value: "Increase pool limit" } });
-      fireEvent.change(justInput, {
-        target: { value: "Traffic spike during load test" },
-      });
-      fireEvent.change(diffInput, {
-        target: { value: "+ pool_size: 40\n- pool_size: 20" },
-      });
-
-      const submitBtn = screen.getByRole("button", { name: "Submit ARR" });
-      fireEvent.click(submitBtn);
-
-      await waitFor(() => {
-        expect(createArrSpy).toHaveBeenCalledWith("p1", {
-          title: "Increase pool limit",
-          justification: "Traffic spike during load test",
-          proposed_diff: "+ pool_size: 40\n- pool_size: 20",
-          kind: "adr",
-          target: "ADR-002",
-        });
       });
     });
   });

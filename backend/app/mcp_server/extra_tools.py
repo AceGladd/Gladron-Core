@@ -3,20 +3,47 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Collection
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
+
+from mcp.types import ToolAnnotations
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer as FastMCP
 else:
     try:
-        from mcp.server.fastmcp import FastMCP
-    except (ImportError, ModuleNotFoundError):
         from mcp.server.mcpserver import MCPServer as FastMCP
+    except (ImportError, ModuleNotFoundError):
+        from mcp.server.fastmcp import FastMCP
 
 from app.codemap.service import CodeMapService
 from app.core.auth import RateLimiter
-from app.llm.contracts import ArrService
 from app.techintel.flow import DependencyFlow
+
+
+class ArrServiceProtocol(Protocol):
+    """Minimal protocol for opening Architecture Revision Requests via MCP."""
+
+    def open(
+        self,
+        project_id: str,
+        *,
+        kind: Literal["contract", "adr"],
+        target: str,
+        title: str,
+        justification: str,
+        proposed_diff: str = "",
+    ) -> str: ...
+
+
+_RO_LOCAL = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+_RO_OPEN = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True
+)
+_WRITE_NONIDEM = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
 
 T = TypeVar("T")
 
@@ -29,7 +56,7 @@ def register_extra_tools(
     rate: RateLimiter,
     map_service: CodeMapService,
     flow: DependencyFlow,
-    arr: ArrService,
+    arr: ArrServiceProtocol,
     run_async: Callable[[Awaitable[T]], T],
     module_allows: Callable[[], Collection[str] | None],
 ) -> None:
@@ -46,7 +73,7 @@ def register_extra_tools(
 
         return None
 
-    @server.tool()
+    @server.tool(annotations=_RO_LOCAL)
     def gladron_map_query(question: str) -> str:
         """Query codebase architecture and semantic symbol graphs."""
         err = _guard()
@@ -59,7 +86,7 @@ def register_extra_tools(
         res = map_service.query(project_id, question)
         return res.text if res.ok else f"ERROR: {res.text}"
 
-    @server.tool()
+    @server.tool(annotations=_RO_LOCAL)
     def gladron_map_path(source: str, target: str) -> str:
         """Find dependency or call paths between source and target symbols."""
         err = _guard()
@@ -72,7 +99,7 @@ def register_extra_tools(
         res = map_service.path(project_id, source, target)
         return res.text if res.ok else f"ERROR: {res.text}"
 
-    @server.tool()
+    @server.tool(annotations=_RO_LOCAL)
     def gladron_map_explain(symbol: str) -> str:
         """Explain symbols and architectural dependencies."""
         err = _guard()
@@ -85,7 +112,7 @@ def register_extra_tools(
         res = map_service.explain(project_id, symbol)
         return res.text if res.ok else f"ERROR: {res.text}"
 
-    @server.tool()
+    @server.tool(annotations=_RO_OPEN)
     def gladron_propose_dependency(
         name: str,
         ecosystem: Literal["pypi", "npm"],
@@ -124,7 +151,7 @@ def register_extra_tools(
         alts_part = f"ALTERNATIVES (verified): {verified_names} | (unverified): {unverified_names}"
         return f"REJECTED: {reasons_str}. {alts_part}"
 
-    @server.tool()
+    @server.tool(annotations=_WRITE_NONIDEM)
     def gladron_request_contract_change(
         target: str,
         title: str,

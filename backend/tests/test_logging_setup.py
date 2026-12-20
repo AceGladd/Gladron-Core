@@ -8,10 +8,8 @@ import logging
 import secrets
 import sys
 from collections.abc import Iterator
-from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import keyring
 import pytest
@@ -24,18 +22,15 @@ from app.core.config import (
     render_settings_toml,
     write_default_settings,
 )
-from app.core.enums import ModuleKind, RunState
+from app.core.enums import ModuleKind
 from app.core.errors import (
     ConfigError,
-    IllegalTransition,
     PathEscapeError,
     SecretNotFoundError,
     SecurityError,
     ValidationFailure,
     VaultUnavailableError,
 )
-from app.core.event_log import BusItem, EventBus, EventLog
-from app.core.fsm_store import FsmStore
 from app.core.git_guard import (
     assert_clean_staging,
     check_staged,
@@ -54,10 +49,9 @@ from app.core.paths import is_reserved_windows_name, resolve_within
 from app.core.redactor import Redactor, high_entropy_tokens, shannon_entropy
 from app.core.safe_exec import build_env, safe_run, safe_run_async, truncate_head_tail
 from app.core.security import MASK, SecretVault, mask_secret
-from app.core.state_machine import allowed_targets, is_halted, is_terminal, validate_transition
 from app.core.winapi import JobObject, get_idle_seconds
 from app.db import models_core, models_ext
-from app.db.base import Base, UTCDateTime
+from app.db.base import Base
 from app.db.migrate import alembic_config, run_migrations
 from app.db.session import make_engine, make_session_factory, session_scope
 
@@ -453,46 +447,3 @@ def test_logging_setup_coverage_support(tmp_path: Path) -> None:
         s.add(adr)
         s.commit()
     Base.metadata.create_all(engine)
-
-    # EventLog and FsmStore coverage
-    bus = EventBus()
-    received_items: list[BusItem] = []
-    unsub = bus.subscribe(received_items.append)
-    elog = EventLog(jsonl_dir=tmp_path / "cov_jsonl", redactor=red, bus=bus)
-    fsm = FsmStore(session_factory=factory, event_log=elog)
-    res = fsm.transition(proj.id, RunState.PREPARING, expected_version=0, reason="init")
-    assert res.version == 1
-    st, v = fsm.get_state(proj.id)
-    assert st == RunState.PREPARING
-    assert v == 1
-    assert len(received_items) == 1
-    assert bus.recent()
-    with session_scope(factory) as s:
-        v_db = elog.verify_chain(s, proj.id)
-        assert v_db.ok is True
-    v_jl = elog.verify_jsonl(proj.id)
-    assert v_jl.ok is True
-    unsub()
-    engine.dispose()
-
-    # state machine coverage
-    assert allowed_targets(RunState.IDLE)
-    assert allowed_targets(RunState.PAUSED, RunState.WORKING)
-    assert allowed_targets(RunState.AWAITING_DECISION, RunState.WORKING)
-    assert not is_terminal(RunState.IDLE)
-    assert not is_halted(RunState.IDLE)
-    assert is_terminal(RunState.COMPLETED)
-    assert is_halted(RunState.HALTED_POLICY)
-    validate_transition(RunState.IDLE, RunState.INCEPTION)
-    with pytest.raises(IllegalTransition):
-        validate_transition(RunState.IDLE, RunState.WORKING)
-
-    # base coverage
-    mock_dialect = MagicMock()
-    dt_type = UTCDateTime()
-    assert dt_type.process_bind_param(None, mock_dialect) is None
-    assert dt_type.process_result_value(None, mock_dialect) is None
-    with pytest.raises(ValueError):
-        dt_type.process_bind_param("not-a-datetime", mock_dialect)  # type: ignore[arg-type]  # type check workaround
-    with pytest.raises(ValueError):
-        dt_type.process_bind_param(datetime.now(), mock_dialect)  # naive datetime

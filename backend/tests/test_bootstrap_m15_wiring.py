@@ -131,19 +131,11 @@ def test_bootstrap_wires_flight_recorder_middleware_lifespan_and_shared_registry
         )
         app.state.model_registry.register_custom_model(custom_model)
 
-        catalog_res = client.get("/api/workers/catalog", headers=headers)
+        catalog_res = client.get("/api/llm/catalog", headers=headers)
         assert catalog_res.status_code == 200
         catalog_payload = catalog_res.json()
-        tools = {
-            tool["tool_id"]: tool
-            for tool in catalog_payload["tools"]
-        }
-        assert "claude_code" in tools
-        claude_models = [
-            model["id"]
-            for model in tools["claude_code"]["available_models"]
-        ]
-        assert "claude-m15-wiring-custom" in claude_models
+        model_ids = {m["id"] for m in catalog_payload["models"]}
+        assert "claude-m15-wiring-custom" in model_ids
 
     md_report = dirs.logs / "last-session-report.md"
     json_report = dirs.logs / "last-session-report.json"

@@ -12,6 +12,7 @@ from typing import Final
 from pydantic import ConfigDict, Field
 
 from app.core.ids import to_iso_z
+from app.core.sqlite_wal import connect_readonly, connect_wal, write_transaction
 from app.core.types import FrozenModel
 
 __all__ = [
@@ -78,40 +79,50 @@ class OutputExternalizer:
         return self._db_path
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=5.0)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        return conn
+        return connect_wal(self._db_path)
+
+    def _connect_ro(self) -> sqlite3.Connection:
+        return connect_readonly(self._db_path)
 
     def _init_schema(self) -> None:
         conn = self._connect()
         try:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS output_meta (
-                    output_id TEXT PRIMARY KEY,
-                    label TEXT NOT NULL,
-                    total_bytes INTEGER NOT NULL,
-                    total_lines INTEGER NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS output_chunks (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    output_id TEXT NOT NULL,
-                    chunk_idx INTEGER NOT NULL,
-                    start_line INTEGER NOT NULL,
-                    end_line INTEGER NOT NULL,
-                    content TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_output_chunks_oid ON output_chunks(output_id);
-                CREATE VIRTUAL TABLE IF NOT EXISTS output_chunks_fts USING fts5(
-                    content,
-                    content='output_chunks',
-                    content_rowid='id'
-                );
-                """
-            )
-            conn.commit()
+            with write_transaction(conn):
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS output_meta (
+                        output_id TEXT PRIMARY KEY,
+                        label TEXT NOT NULL,
+                        total_bytes INTEGER NOT NULL,
+                        total_lines INTEGER NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS output_chunks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        output_id TEXT NOT NULL,
+                        chunk_idx INTEGER NOT NULL,
+                        start_line INTEGER NOT NULL,
+                        end_line INTEGER NOT NULL,
+                        content TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_output_chunks_oid ON output_chunks(output_id)"
+                )
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS output_chunks_fts USING fts5(
+                        content,
+                        content='output_chunks',
+                        content_rowid='id'
+                    )
+                    """
+                )
         finally:
             conn.close()
 
@@ -141,27 +152,28 @@ class OutputExternalizer:
         now = to_iso_z(datetime.now(UTC))
         conn = self._connect()
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "INSERT INTO output_meta(output_id, label, total_bytes, total_lines, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (output_id, label[:80], total_bytes, total_lines, now),
-            )
-            for chunk_idx, start_i in enumerate(range(0, max(1, total_lines), _CHUNK_WINDOW_LINES)):
-                slice_lines = lines[start_i : start_i + _CHUNK_WINDOW_LINES]
-                s_ln = start_i + 1
-                e_ln = start_i + len(slice_lines)
-                numbered = "\n".join(f"{ln_no}: {txt}" for ln_no, txt in enumerate(slice_lines, start=s_ln))
-                cur = conn.execute(
-                    "INSERT INTO output_chunks(output_id, chunk_idx, start_line, end_line, content) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (output_id, chunk_idx, s_ln, max(s_ln, e_ln), numbered),
-                )
+            with write_transaction(conn):
                 conn.execute(
-                    "INSERT INTO output_chunks_fts(rowid, content) VALUES (?, ?)",
-                    (cur.lastrowid, numbered),
+                    "INSERT INTO output_meta(output_id, label, total_bytes, total_lines, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (output_id, label[:80], total_bytes, total_lines, now),
                 )
-            conn.commit()
+                for chunk_idx, start_i in enumerate(range(0, max(1, total_lines), _CHUNK_WINDOW_LINES)):
+                    slice_lines = lines[start_i : start_i + _CHUNK_WINDOW_LINES]
+                    s_ln = start_i + 1
+                    e_ln = start_i + len(slice_lines)
+                    numbered = "\n".join(
+                        f"{ln_no}: {txt}" for ln_no, txt in enumerate(slice_lines, start=s_ln)
+                    )
+                    cur = conn.execute(
+                        "INSERT INTO output_chunks(output_id, chunk_idx, start_line, end_line, content) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (output_id, chunk_idx, s_ln, max(s_ln, e_ln), numbered),
+                    )
+                    conn.execute(
+                        "INSERT INTO output_chunks_fts(rowid, content) VALUES (?, ?)",
+                        (cur.lastrowid, numbered),
+                    )
         finally:
             conn.close()
 
@@ -202,7 +214,10 @@ class OutputExternalizer:
         hits: list[OutputChunkHit] = []
         used_fallback = False
 
-        conn = self._connect()
+        if not self._db_path.is_file():
+            return OutputQueryResult(output_id=output_id, query=query, hits=[])
+
+        conn = self._connect_ro()
         try:
             if tokens:
                 fts_expr = " AND ".join(f'"{tok}"' for tok in tokens[:10])
@@ -271,20 +286,19 @@ class OutputExternalizer:
         cutoff = to_iso_z(datetime.now(UTC) - timedelta(hours=max(1, max_age_hours)))
         conn = self._connect()
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            old_ids = [
-                str(r[0])
-                for r in conn.execute(
-                    "SELECT output_id FROM output_meta WHERE created_at < ?",
-                    (cutoff,),
-                ).fetchall()
-            ]
-            for oid in old_ids:
-                conn.execute("DELETE FROM output_chunks WHERE output_id = ?", (oid,))
-                conn.execute("DELETE FROM output_meta WHERE output_id = ?", (oid,))
-            if old_ids:
-                conn.execute("INSERT INTO output_chunks_fts(output_chunks_fts) VALUES ('rebuild')")
-            conn.commit()
-            return len(old_ids)
+            with write_transaction(conn):
+                old_ids = [
+                    str(r[0])
+                    for r in conn.execute(
+                        "SELECT output_id FROM output_meta WHERE created_at < ?",
+                        (cutoff,),
+                    ).fetchall()
+                ]
+                for oid in old_ids:
+                    conn.execute("DELETE FROM output_chunks WHERE output_id = ?", (oid,))
+                    conn.execute("DELETE FROM output_meta WHERE output_id = ?", (oid,))
+                if old_ids:
+                    conn.execute("INSERT INTO output_chunks_fts(output_chunks_fts) VALUES ('rebuild')")
+                return len(old_ids)
         finally:
             conn.close()

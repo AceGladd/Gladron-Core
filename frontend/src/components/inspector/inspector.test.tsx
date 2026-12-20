@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Polyfill browser globals missing in JSDOM for Monaco Editor
 if (typeof window !== "undefined") {
@@ -47,11 +47,7 @@ if (typeof window !== "undefined") {
   });
 }
 
-import {
-  planning as planningApi,
-  projects as projectsApi,
-  verification as verificationApi,
-} from "../../api/endpoints";
+// Retired orchestrator API spies removed in Gladron v2.
 import {
   FindingsList,
   Inspector,
@@ -357,196 +353,33 @@ describe("Inspector Component", () => {
   const moduleId = "mod-abc";
   const attemptId = "att-999";
 
-  beforeEach(() => {
-    vi.spyOn(planningApi, "previewPrompt").mockResolvedValue({
-      text: "# Module Prompt\nImplement auth service",
-      tokens: 420,
-      sha256: "abcdef1234567890abcdef",
-      truncated_sections: ["SYSTEM_RULES", "CODE_SAMPLES"],
-    });
-
-    vi.spyOn(projectsApi, "diff").mockResolvedValue({
-      module_id: moduleId,
-      files: [
-        {
-          path: "src/auth.py",
-          old_content: "def login(): pass",
-          new_content: "def login(): return True",
-          truncated: false,
-        },
-      ],
-      truncated: false,
-    });
-
-    vi.spyOn(verificationApi, "gates").mockResolvedValue([
-      {
-        id: "gate-1",
-        attempt_id: attemptId,
-        gate: "G3",
-        status: "FAILED",
-        duration_ms: 250,
-        findings_json: [
-          {
-            gate: "G3",
-            severity: "HIGH",
-            rule_id: "SEMGREP_NO_EVAL",
-            message: "Disallowed eval call",
-            file: "src/auth.py",
-            line: 77,
-          },
-        ],
-        output_excerpt: "Semgrep scan failed",
-      },
-    ]);
-
-    vi.spyOn(verificationApi, "report").mockResolvedValue({
-      report: "# Verification Report\nAttempt halted due to G3 failure.",
-    });
-  });
-
-  it("switches tabs smoothly between Prompt, Diff, Findings, and Report", async () => {
+  it("renders all tabs and shows standalone v2 messaging on retired prompt/diff tabs", async () => {
     render(
       <Inspector
         projectId={projectId}
         moduleId={moduleId}
         attemptId={attemptId}
-      />
-    );
-
-    // Initial tab is Prompt
-    await waitFor(() => {
-      expect(screen.getByText("420 tokens")).toBeInTheDocument();
-    });
-
-    // Switch to Diff tab
-    const diffTabBtn = screen.getByRole("tab", { name: "Diff" });
-    fireEvent.click(diffTabBtn);
-    await waitFor(() => {
-      expect(screen.getByTestId("monaco-diff-editor")).toBeInTheDocument();
-    });
-
-    // Switch to Findings tab
-    const findingsTabBtn = screen.getByRole("tab", { name: /Findings/ });
-    fireEvent.click(findingsTabBtn);
-    await waitFor(() => {
-      expect(screen.getByText("SEMGREP_NO_EVAL")).toBeInTheDocument();
-    });
-
-    // Switch to Report tab
-    const reportTabBtn = screen.getByRole("tab", { name: "Report" });
-    fireEvent.click(reportTabBtn);
-    await waitFor(() => {
-      expect(screen.getByText("Verification Report")).toBeInTheDocument();
-    });
-  });
-
-  it("displays token count, sha256, truncated sections, and PREVIEW badge for ladder level > 1", async () => {
-    render(
-      <Inspector
-        projectId={projectId}
-        moduleId={moduleId}
-        attemptId={attemptId}
-      />
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("420 tokens")).toBeInTheDocument();
-      expect(screen.getByText(/SHA: abcdef1234/)).toBeInTheDocument();
-      expect(
-        screen.getByText("SYSTEM_RULES, CODE_SAMPLES")
-      ).toBeInTheDocument();
-    });
-
-    // Level 1 does not show PREVIEW badge
-    expect(screen.queryByText("PREVIEW")).not.toBeInTheDocument();
-
-    // Select Level 2
-    const levelSelect = screen.getByLabelText("Ladder Level:");
-    fireEvent.change(levelSelect, { target: { value: "2" } });
-
-    await waitFor(() => {
-      expect(screen.getByText("PREVIEW")).toBeInTheDocument();
-    });
-  });
-
-  it("switches to Diff tab and reveals line when clicking jump in Findings tab", async () => {
-    render(
-      <Inspector
-        projectId={projectId}
-        moduleId={moduleId}
-        attemptId={attemptId}
-        initialTab="findings"
-      />
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("SEMGREP_NO_EVAL")).toBeInTheDocument();
-    });
-
-    const jumpBtn = screen.getByRole("button", {
-      name: /Jump to src\/auth\.py:77/i,
-    });
-    fireEvent.click(jumpBtn);
-
-    // Tab switched to Diff
-    await waitFor(() => {
-      expect(screen.getByTestId("monaco-diff-editor")).toBeInTheDocument();
-    });
-  });
-
-  it("renders safe markdown in the Report tab", async () => {
-    render(
-      <Inspector
-        projectId={projectId}
-        moduleId={moduleId}
-        attemptId={attemptId}
-        initialTab="report"
-      />
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("Verification Report")).toBeInTheDocument();
-      expect(
-        screen.getByText("Attempt halted due to G3 failure.")
-      ).toBeInTheDocument();
-    });
-  });
-
-  it("shows ErrorBanner on endpoint error and retries on button click", async () => {
-    const errorSpy = vi
-      .spyOn(planningApi, "previewPrompt")
-      .mockRejectedValueOnce(new Error("Network timeout loading prompt"));
-
-    render(
-      <Inspector
-        projectId={projectId}
-        moduleId={moduleId}
-        attemptId={attemptId}
-        initialTab="prompt"
       />
     );
 
     await waitFor(() => {
       expect(
-        screen.getByText("Network timeout loading prompt")
+        screen.getByText(/unavailable in Gladron v2 standalone mode/i),
       ).toBeInTheDocument();
     });
 
-    const retryButton = screen.getByRole("button", { name: /Retry/i });
-    expect(retryButton).toBeInTheDocument();
-
-    // Clicking retry refetches
-    errorSpy.mockResolvedValueOnce({
-      text: "Recovered prompt text",
-      tokens: 100,
-      sha256: "recoveredsha",
-    });
-
-    fireEvent.click(retryButton);
-
+    fireEvent.click(screen.getByRole("tab", { name: "Diff" }));
     await waitFor(() => {
-      expect(screen.getByText("100 tokens")).toBeInTheDocument();
+      expect(
+        screen.getByText(/audit diff applier in Gladron v2/i),
+      ).toBeInTheDocument();
     });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Findings/ }));
+    expect(screen.getByRole("tab", { name: /Findings/ })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Report" }));
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveAttribute("aria-selected", "true");
   });
 });
 

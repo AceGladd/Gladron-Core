@@ -18,9 +18,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.errors import ConfigError, PolicyViolation, ValidationFailure
 from app.core.ids import utcnow
+from app.core.types import FrozenModel
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
-from app.llm.registry import ModelRegistry
+from app.llm.registry import (
+    ModelRegistry,
+    seed_flat_rate_recommendations,
+    seed_strip_sampling_models,
+)
 from app.llm.types import (
     PURPOSES,
     BudgetExceeded,
@@ -33,6 +38,7 @@ from app.llm.types import (
     LLMQuotaExhausted,
     LLMRateLimited,
     LLMTimeout,
+    ModelInfo,
     PrivacyBlocked,
     ProviderClient,
     Purpose,
@@ -49,6 +55,57 @@ RETRIABLE_EXCEPTIONS: Final[tuple[type[Exception], ...]] = (
 )
 
 DEFAULT_QUOTA_COOLDOWN_S: Final[float] = 300.0
+MIN_OLLAMA_NUM_CTX: Final[int] = 65_536
+PRICE_CLIFF_RECOMMENDATIONS: Final[tuple[str, ...]] = seed_flat_rate_recommendations()
+
+
+class PriceCliffWarning(FrozenModel):
+    """Structured warning raised before sending prompts past a model's cost-cliff threshold."""
+
+    provider: str
+    model: str
+    estimated_tokens: int
+    threshold_tokens: int
+    multiplier: float
+    recommendations: list[str]
+    message: str
+
+
+def estimate_messages_tokens(messages: Sequence[LLMMessage]) -> int:
+    """Conservatively estimate prompt tokens across messages (~4 chars/token)."""
+    total_chars = sum(len(m.content) for m in messages)
+    if total_chars <= 0:
+        return 0
+    return max(1, total_chars // 4)
+
+
+def check_price_cliff(
+    model_info: ModelInfo | None,
+    estimated_tokens: int,
+) -> PriceCliffWarning | None:
+    """Return a PriceCliffWarning when estimated_tokens exceeds model's price_cliff_tokens."""
+    if model_info is None or model_info.price_cliff_tokens is None:
+        return None
+    threshold = model_info.price_cliff_tokens
+    if estimated_tokens <= threshold:
+        return None
+    multiplier = float(model_info.price_cliff_multiplier or 2.0)
+    recs = list(PRICE_CLIFF_RECOMMENDATIONS)
+    msg = (
+        f"Prompt (~{estimated_tokens:,} tokens) exceeds the {threshold:,}-token cost cliff "
+        f"for {model_info.provider}/{model_info.id} ({multiplier:g}x pricing jump). "
+        f"Recommended flat-rate 1M alternatives: {', '.join(recs)}. "
+        "Pass allow_price_cliff=True to proceed explicitly."
+    )
+    return PriceCliffWarning(
+        provider=model_info.provider,
+        model=model_info.id,
+        estimated_tokens=estimated_tokens,
+        threshold_tokens=threshold,
+        multiplier=multiplier,
+        recommendations=recs,
+        message=msg,
+    )
 
 QUOTA_KEYWORDS: Final[tuple[str, ...]] = (
     "insufficient_quota",
@@ -439,7 +496,11 @@ class LLMRouter:
         messages: Sequence[LLMMessage],
         *,
         max_tokens: int = 1000,
-        temperature: float = 0.2,
+        temperature: float | None = 0.2,
+        top_p: float | None = None,
+        num_ctx: int | None = None,
+        effort: Literal["low", "medium", "high", "xhigh"] | None = None,
+        allow_price_cliff: bool = False,
         json_schema: Mapping[str, object] | None = None,
         timeout_s: float = 60.0,
         cwd: Path | None = None,
@@ -451,7 +512,7 @@ class LLMRouter:
         task_id: str | None = None,
         route_override: Route | None = None,
     ) -> CompletionResponse:
-        """Route completion request with policies, retries, and cost logging (NO silent fallback)."""
+        """Route completion request with policies, cliff guards, retries, and cost logging."""
         route = route_override or self.routes_for(project_id).get(purpose)
         if route is None:
             raise ConfigError(f"no model configured for purpose {purpose}")
@@ -468,10 +529,36 @@ class LLMRouter:
             now=now,
         )
 
+        model_info = self.registry.get(route.provider, route.model)
+        est_tokens = estimate_messages_tokens(messages)
+        cliff = check_price_cliff(model_info, est_tokens)
+        if cliff is not None and not allow_price_cliff:
+            raise BudgetExceeded(cliff.message, details=cliff.model_dump())
+
+        strip_sampling = (
+            (model_info is not None and model_info.strip_sampling_params)
+            or route.model.strip().lower() in seed_strip_sampling_models()
+        )
+        eff_temp: float | None = None if strip_sampling else temperature
+        eff_top_p: float | None = None if strip_sampling else top_p
+
+        eff_num_ctx: int | None = num_ctx
+        if route.provider == "ollama":
+            model_default = (
+                model_info.default_num_ctx
+                if model_info is not None and model_info.default_num_ctx is not None
+                else MIN_OLLAMA_NUM_CTX
+            )
+            eff_num_ctx = max(MIN_OLLAMA_NUM_CTX, num_ctx or model_default)
+
         req = CompletionRequest(
             model=route.model,
             messages=list(messages),
-            temperature=temperature,
+            temperature=eff_temp,
+            top_p=eff_top_p,
+            num_ctx=eff_num_ctx,
+            effort=effort,
+            allow_price_cliff=allow_price_cliff,
             max_tokens=max_tokens,
             json_schema=dict(json_schema) if json_schema is not None else None,
             timeout_s=timeout_s,

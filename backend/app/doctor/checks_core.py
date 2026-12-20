@@ -474,11 +474,10 @@ def check_db_integrity(ctx: DoctorContext) -> CheckResult:
             cause="database not created yet",
         )
     try:
-        import sqlite3
+        from app.core.sqlite_wal import connect_readonly
 
-        posix_path = ctx.dirs.db_path.as_posix()
-        uri = f"file:{posix_path}?mode=ro"
-        with sqlite3.connect(uri, uri=True) as conn:
+        conn = connect_readonly(ctx.dirs.db_path)
+        try:
             cursor = conn.cursor()
             cursor.execute("PRAGMA integrity_check;")
             rows = cursor.fetchall()
@@ -498,6 +497,8 @@ def check_db_integrity(ctx: DoctorContext) -> CheckResult:
                 status=CheckStatus.FAIL,
                 cause=f"integrity check failed: {issues}",
             )
+        finally:
+            conn.close()
     except Exception as exc:
         return CheckResult(
             id="db.integrity",

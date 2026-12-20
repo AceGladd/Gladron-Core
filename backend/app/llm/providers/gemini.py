@@ -8,8 +8,8 @@ from typing import Final
 
 import httpx
 
-from app.llm.google_pro import FREE_GEMINI_ROTATION_ORDER
 from app.llm.http import ProviderHttp
+from app.llm.registry import seed_models_for_provider, seed_strip_sampling_models
 from app.llm.types import (
     CompletionRequest,
     CompletionResponse,
@@ -24,6 +24,10 @@ from app.llm.types import (
 
 MODEL_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 DEFAULT_GEMINI_BASE_URL: Final[str] = "https://generativelanguage.googleapis.com/v1beta"
+_GEMINI_SEED: Final[tuple[ModelInfo, ...]] = seed_models_for_provider("gemini")
+GEMINI_QUOTA_ROTATION_ORDER: Final[tuple[str, ...]] = tuple(
+    m.id for m in sorted(_GEMINI_SEED, key=lambda x: x.input_price_per_mtok or 0.0)
+)
 
 BLOCKED_FINISH_REASONS: Final[frozenset[str]] = frozenset({
     "SAFETY",
@@ -170,11 +174,18 @@ class GeminiProvider(ProviderClient):
             else:
                 contents.append({"role": role, "parts": [{"text": msg.content}]})
 
-        # 4. Build generationConfig
+        # 4. Build generationConfig (omit sampling params when catalog marks strip_sampling_params)
+        strip_sampling = (
+            request.temperature is None
+            or request.model.strip().lower() in seed_strip_sampling_models()
+        )
         generation_config: dict[str, object] = {
-            "temperature": request.temperature,
             "maxOutputTokens": request.max_tokens,
         }
+        if not strip_sampling and request.temperature is not None:
+            generation_config["temperature"] = request.temperature
+        if not strip_sampling and request.top_p is not None:
+            generation_config["topP"] = request.top_p
         if request.json_schema is not None:
             generation_config["responseMimeType"] = "application/json"
 
@@ -207,7 +218,7 @@ class GeminiProvider(ProviderClient):
                 raise
             rotated_res: Mapping[str, object] | None = None
             last_rate_exc: LLMRateLimited | LLMQuotaExhausted | LLMProviderDown = rate_exc
-            for candidate in FREE_GEMINI_ROTATION_ORDER:
+            for candidate in GEMINI_QUOTA_ROTATION_ORDER:
                 if candidate.lower() == request.model.strip().lower():
                     continue
                 try:

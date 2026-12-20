@@ -659,7 +659,7 @@ def test_budget_endpoint(ctx: ApiEnv) -> None:
 
 
 def test_build_providers_wires_vault_at_call_time(tmp_path: Path) -> None:
-    """Verify build_providers creates 5 standard providers and reads vault dynamically."""
+    """Verify build_providers creates all 13 live providers and reads vault dynamically."""
     backend = InMemoryKeyring()
     vault = SecretVault(
         index_path=tmp_path / "factory_vault.json",
@@ -673,13 +673,15 @@ def test_build_providers_wires_vault_at_call_time(tmp_path: Path) -> None:
         "openai",
         "gemini",
         "deepseek",
+        "zhipu",
         "xai",
         "mistral",
         "qwen",
         "groq",
         "openrouter",
         "ollama",
-        "antigravity_cli",
+        "codex_cli",
+        "claude_cli",
     }
     assert set(providers.keys()) == expected_names
 

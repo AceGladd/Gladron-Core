@@ -3,13 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   llm as llmApi,
   memory as memoryApi,
-  planning as planningApi,
   techintel as techintelApi,
   vault as vaultApi,
 } from "../api/endpoints";
 import type { StreamEvent } from "../api/events";
 import { brainCacheKey, useMemoryStore } from "./memory";
-import { usePlanningStore } from "./planning";
 import { useSettingsStore } from "./settings";
 import { useTechIntelStore } from "./techintel";
 import {
@@ -25,16 +23,6 @@ describe("Secondary Zustand Stores", () => {
     useTelemetryStore.setState({
       byProject: {},
       filters: { levels: [], sources: [], text: "" },
-    });
-
-    usePlanningStore.setState({
-      inception: null,
-      plan: null,
-      arrs: [],
-      sliceProposals: {},
-      draftModules: {},
-      loading: false,
-      error: null,
     });
 
     useMemoryStore.setState({
@@ -238,68 +226,6 @@ describe("Secondary Zustand Stores", () => {
       expect(line?.text).toBe("[G3 HIGH] SEMGREP_xxx at path:12 — message");
       expect(line?.source).toBe("finding");
       expect(line?.level).toBe("error");
-    });
-  });
-
-  describe("Planning Store", () => {
-    it("separates local drafts from server data, updates on saveDraft, and supports approve flow", async () => {
-      const store = usePlanningStore.getState();
-
-      usePlanningStore.setState({
-        plan: {
-          state: "PROPOSED",
-          modules: [
-            {
-              id: "mod-1",
-              order_index: 1,
-              title: "Original Title",
-              kind: "CODE",
-              status: "PENDING",
-              description: "original desc",
-            },
-          ],
-        },
-      });
-
-      // Set local edit draft
-      store.setModuleDraft("mod-1", { title: "Draft Modified Title" });
-
-      // Verify server data is untouched
-      expect(
-        usePlanningStore.getState().plan?.modules?.[0]?.title,
-      ).toBe("Original Title");
-      expect(
-        usePlanningStore.getState().draftModules["mod-1"]?.title,
-      ).toBe("Draft Modified Title");
-
-      // Mock saveDraft
-      vi.spyOn(planningApi, "putModule").mockResolvedValueOnce({
-        id: "mod-1",
-        order_index: 1,
-        title: "Draft Modified Title",
-        kind: "CODE",
-        status: "PENDING",
-        description: "original desc",
-      });
-
-      await store.saveDraft("p1", "mod-1");
-
-      // Verify draft cleared and server module updated
-      expect(
-        usePlanningStore.getState().plan?.modules?.[0]?.title,
-      ).toBe("Draft Modified Title");
-      expect(
-        usePlanningStore.getState().draftModules["mod-1"],
-      ).toBeUndefined();
-
-      // Approve plan flow
-      vi.spyOn(planningApi, "approvePlan").mockResolvedValueOnce({
-        ok: true,
-        status: "APPROVED",
-      });
-
-      await store.approvePlan("p1");
-      expect(usePlanningStore.getState().plan?.state).toBe("APPROVED");
     });
   });
 

@@ -25,6 +25,7 @@ from app.llm.types import (
 PRESETS: Final[Mapping[str, str]] = {
     "openai": "https://api.openai.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
+    "zhipu": "https://open.bigmodel.cn/api/paas/v4",
     "xai": "https://api.x.ai/v1",
     "mistral": "https://api.mistral.ai/v1",
     "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
@@ -222,9 +223,14 @@ class OpenAICompatProvider(ProviderClient):
         payload: dict[str, object] = {
             "model": request.model,
             "messages": messages_payload,
-            "temperature": request.temperature,
             self.max_tokens_param: request.max_tokens,
         }
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.top_p is not None:
+            payload["top_p"] = request.top_p
+        if self.name == "ollama":
+            payload["options"] = {"num_ctx": max(65_536, request.num_ctx or 65_536)}
 
         if request.json_schema is not None:
             payload["response_format"] = {"type": "json_object"}

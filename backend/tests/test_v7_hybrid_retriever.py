@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from app.benchmark.retrieval_eval import evaluate_git_retrieval
 from app.codemap.hybrid_retriever import (
     RETRIEVAL_INDEX_DB,
     HybridRetriever,
@@ -90,9 +89,3 @@ def test_hybrid_retriever_fuses_bm25_cochange_ppr_and_delta_skips_unchanged(tmp_
     assert paths[0] == "billing_engine.py"
     # Co-changed TS hook must be surfaced alongside the Python engine!
     assert "billing_hook.ts" in paths[:3]
-
-    # Git-history retrieval eval reports real recall@5 and MRR > 0
-    eval_rep = evaluate_git_retrieval(repo, retriever, limit=10, k=5)
-    assert eval_rep.cases_evaluated >= 1
-    assert eval_rep.recall_at_k > 0.5
-    assert eval_rep.mrr > 0.5

@@ -13,12 +13,13 @@ from keyring.backend import KeyringBackend
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.testclient import TestClient
 
-from app.api.control import build_control_router
 from app.api.llm import build_llm_router
 from app.api.vault import build_vault_router
+from app.api.workspace import build_workspace_router
 from app.core.auth import TokenAuth
 from app.core.config import Settings
 from app.core.security import SecretVault
+from app.core.workspace import WorkspaceRoots
 from app.db.base import Base
 from app.db.models_core import Project
 from app.db.models_ext import CostLedger
@@ -183,15 +184,15 @@ def test_independent_project_routes_default_expansion_and_fallback_round_trip(
         "routes": {
             "default": {
                 "provider": "openai",
-                "model": "gpt-4o-mini",
-                "fallback_provider": "groq",
-                "fallback_model": "llama-3.1-8b-instant",
+                "model": "gpt-6-luna",
+                "fallback_provider": "deepseek",
+                "fallback_model": "deepseek-v4-flash",
             },
             "chat": {
                 "provider": "anthropic",
-                "model": "claude-sonnet-4-5",
+                "model": "claude-sonnet-5-5",
                 "fallback_provider": "openai",
-                "fallback_model": "gpt-4o",
+                "fallback_model": "gpt-6.2-sol",
             },
         }
     }
@@ -205,9 +206,9 @@ def test_independent_project_routes_default_expansion_and_fallback_round_trip(
         "routes": {
             "chat": {
                 "provider": "gemini",
-                "model": "gemini-2.5-flash",
+                "model": "gemini-4-hydrogen",
                 "fallback_provider": "deepseek",
-                "fallback_model": "deepseek-chat",
+                "fallback_model": "deepseek-v4-pro",
             }
         }
     }
@@ -225,9 +226,9 @@ def test_independent_project_routes_default_expansion_and_fallback_round_trip(
     ]
 
     assert get_a["chat"]["provider"] == "anthropic"
-    assert get_a["chat"]["model"] == "claude-sonnet-4-5"
+    assert get_a["chat"]["model"] == "claude-sonnet-5-5"
     assert get_a["chat"]["fallback_provider"] == "openai"
-    assert get_a["chat"]["fallback_model"] == "gpt-4o"
+    assert get_a["chat"]["fallback_model"] == "gpt-6.2-sol"
     assert get_a["default"]["provider"] == "openai"
 
     assert "default" not in get_b
@@ -237,20 +238,20 @@ def test_independent_project_routes_default_expansion_and_fallback_round_trip(
     # Verify load_routes_from_db expands "default" across all 9 PURPOSES for Project A
     loaded_a = load_routes_from_db(session_factory, PROJ_A)
     assert set(loaded_a.keys()) == set(PURPOSES)
-    assert len(loaded_a) == 9
+    assert len(loaded_a) == len(PURPOSES)
     assert loaded_a["chat"] == Route(
         provider="anthropic",
-        model="claude-sonnet-4-5",
+        model="claude-sonnet-5-5",
         fallback_provider="openai",
-        fallback_model="gpt-4o",
+        fallback_model="gpt-6.2-sol",
     )
     for purpose in PURPOSES:
         if purpose != "chat":
             assert loaded_a[purpose] == Route(
                 provider="openai",
-                model="gpt-4o-mini",
-                fallback_provider="groq",
-                fallback_model="llama-3.1-8b-instant",
+                model="gpt-6-luna",
+                fallback_provider="deepseek",
+                fallback_model="deepseek-v4-flash",
             )
 
     # Project B has no default, so only "chat" is in loaded_b
@@ -268,7 +269,7 @@ def test_route_validation_rejects_invalid_purpose_unknown_models_and_identical_f
     r1 = client.put(
         f"/api/projects/{PROJ_A}/llm/routes",
         headers=headers,
-        json={"routes": {"not_a_purpose": {"provider": "openai", "model": "gpt-4o"}}},
+        json={"routes": {"not_a_purpose": {"provider": "openai", "model": "gpt-6.2-sol"}}},
     )
     assert r1.status_code == 400
 
@@ -288,7 +289,7 @@ def test_route_validation_rejects_invalid_purpose_unknown_models_and_identical_f
             "routes": {
                 "chat": {
                     "provider": "openai",
-                    "model": "gpt-4o",
+                    "model": "gpt-6.2-sol",
                     "fallback_provider": "anthropic",
                     "fallback_model": "nonexistent-claude",
                 }
@@ -305,9 +306,9 @@ def test_route_validation_rejects_invalid_purpose_unknown_models_and_identical_f
             "routes": {
                 "chat": {
                     "provider": "openai",
-                    "model": "gpt-4o",
+                    "model": "gpt-6.2-sol",
                     "fallback_provider": "unknown_brand",
-                    "fallback_model": "gpt-4o",
+                    "fallback_model": "gpt-6.2-sol",
                 }
             }
         },
@@ -322,9 +323,9 @@ def test_route_validation_rejects_invalid_purpose_unknown_models_and_identical_f
             "routes": {
                 "chat": {
                     "provider": "openai",
-                    "model": "gpt-4o",
+                    "model": "gpt-6.2-sol",
                     "fallback_provider": "openai",
-                    "fallback_model": "gpt-4o",
+                    "fallback_model": "gpt-6.2-sol",
                 }
             }
         },
@@ -451,9 +452,12 @@ def test_brands_and_catalog_endpoints_show_key_set_without_leaking_values(
     assert cat_res.status_code == 200
     assert SECRET_CANARY not in cat_res.text
     cat = cat_res.json()
-    assert len(cat["brands"]) == 11
-    assert "antigravity_cli" in {b["id"] for b in cat["brands"]}
-    assert len(cat["models"]) >= 30
+    assert len(cat["brands"]) == 13
+    assert "codex_cli" in {b["id"] for b in cat["brands"]}
+    assert "claude_cli" in {b["id"] for b in cat["brands"]}
+    assert "zhipu" in {b["id"] for b in cat["brands"]}
+    assert "antigravity_cli" not in {b["id"] for b in cat["brands"]}
+    assert len(cat["models"]) >= 18
 
     # Also check POST /api/llm/models/refresh includes catalog_status
     ref_res = client.post(
@@ -660,93 +664,6 @@ def test_post_custom_llm_endpoint_persists_into_catalog_and_models(
         assert bad_res.status_code == 400
 
 
-def test_project_safety_modes_get_put_round_trip_and_fallback(tmp_path: Path) -> None:
-    """GET/PUT /api/projects/{id}/safety validates, persists to DB, and falls back cleanly."""
-    engine = make_engine(tmp_path / "safety.db")
-    Base.metadata.create_all(engine)
-    session_factory = make_session_factory(engine)
-    with session_factory() as session:
-        session.add(
-            Project(
-                id=PROJ_A,
-                name="Safety Project",
-                target_repo_path=str(tmp_path / "repo_safety"),
-                settings_json={},
-            )
-        )
-        session.commit()
-
-    auth = TokenAuth(token="s" * 48)
-    headers = {"Authorization": f"Bearer {auth.token}"}
-    control_router = build_control_router(
-        token_auth=auth,
-        commander=MagicMock(),
-        session_factory=session_factory,
-        allowed_project_roots=[tmp_path],
-    )
-    app = create_app(settings=Settings(), token_auth=auth, routers=[control_router])
-    client = TestClient(app, base_url="http://127.0.0.1:8420")
-
-    default_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
-    assert default_res.status_code == 200
-    assert default_res.json() == {
-        "mutation_mode": "off",
-        "red_team": "advisory",
-        "visual_gate": "auto",
-        "strict_mode": True,
-    }
-
-    updated_payload = {
-        "mutation_mode": "block",
-        "red_team": "block_high",
-        "visual_gate": "on",
-        "strict_mode": False,
-    }
-    put_res = client.put(
-        f"/api/projects/{PROJ_A}/safety",
-        headers=headers,
-        json=updated_payload,
-    )
-    assert put_res.status_code == 200
-    assert put_res.json() == updated_payload
-
-    get_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
-    assert get_res.status_code == 200
-    assert get_res.json() == updated_payload
-
-    with session_factory() as session:
-        proj = session.get(Project, PROJ_A)
-        assert proj is not None
-        assert proj.settings_json["safety"] == updated_payload
-
-    # In-memory fallback persists when project row is absent from DB
-    absent_id = "c" * 32
-    fallback_payload = {
-        "mutation_mode": "off",
-        "red_team": "off",
-        "visual_gate": "off",
-        "strict_mode": True,
-    }
-    assert (
-        client.put(f"/api/projects/{absent_id}/safety", headers=headers, json=fallback_payload)
-    ).status_code == 200
-    get_fallback = client.get(f"/api/projects/{absent_id}/safety", headers=headers)
-    assert get_fallback.status_code == 200
-    assert get_fallback.json() == fallback_payload
-
-    # Invalid project ID returns 400 and invalid Literal mode returns 422
-    assert (
-        client.get("/api/projects/not-valid-hex/safety", headers=headers)
-    ).status_code == 400
-    assert (
-        client.put(
-            f"/api/projects/{PROJ_A}/safety",
-            headers=headers,
-            json={"mutation_mode": "invalid_mode"},
-        )
-    ).status_code == 422
-
-
 def test_patch_project_settings_permissions_and_stage_models(tmp_path: Path) -> None:
     """PATCH /api/projects/{pid} persists permissions, auto_pilot, preferences, and 4-stage routing."""
     engine = make_engine(tmp_path / "patch_proj.db")
@@ -765,28 +682,29 @@ def test_patch_project_settings_permissions_and_stage_models(tmp_path: Path) -> 
 
     auth = TokenAuth(token="p" * 48)
     headers = {"Authorization": f"Bearer {auth.token}"}
-    control_router = build_control_router(
+    workspace_router = build_workspace_router(
         token_auth=auth,
-        commander=MagicMock(),
+        roots=WorkspaceRoots(Settings(allowed_project_roots=[str(tmp_path)]), data_dir=tmp_path),
         session_factory=session_factory,
-        allowed_project_roots=[tmp_path],
+        map_manager=MagicMock(),
+        brain_for=lambda _pid: MagicMock(),
     )
-    app = create_app(settings=Settings(), token_auth=auth, routers=[control_router])
+    app = create_app(settings=Settings(), token_auth=auth, routers=[workspace_router])
     client = TestClient(app, base_url="http://127.0.0.1:8420")
 
     # 1. Requires authentication
     assert client.patch(f"/api/projects/{PROJ_A}", json={"auto_pilot": True}).status_code == 401
 
-    # 2. Updates permissions, execution_policy -> auto_pilot, preferences, stage_models, and safety
+    # 2. Updates permissions, execution_policy -> auto_pilot, preferences, and stage_models
     patch_body = {
         "execution_policy": "turbo",
-        "model_preference": "cli:antigravity:claude-sonnet-5-5-high",
-        "reviewer_preference": "cli:claude_code:claude-opus-4-1",
+        "model_preference": "cli:codex_cli:gpt-6.3-astra",
+        "reviewer_preference": "cli:claude_cli:claude-opus-5-5",
         "stage_models": {
-            "planning": "cli:antigravity:gemini-3.8-pro-high",
-            "coder": "cli:antigravity:claude-sonnet-5-5-high",
-            "tester": "api:openai:gpt-5-mini",
-            "reviewer": "cli:claude_code:claude-opus-4-1",
+            "planning": "cli:codex_cli:gpt-6.3-astra",
+            "coder": "cli:codex_cli:gpt-6.2-sol",
+            "tester": "api:openai:gpt-6-luna",
+            "reviewer": "cli:claude_cli:claude-opus-5-5",
         },
         "permissions": {
             "workspace_scope": "repo_and_docs",
@@ -795,24 +713,18 @@ def test_patch_project_settings_permissions_and_stage_models(tmp_path: Path) -> 
             "network_access": True,
             "enforce_git_hooks": False,
         },
-        "safety": {
-            "mutation_mode": "block",
-            "red_team": "block_high",
-            "visual_gate": "on",
-            "strict_mode": False,
-        },
     }
     res = client.patch(f"/api/projects/{PROJ_A}", headers=headers, json=patch_body)
     assert res.status_code == 200
     data = res.json()
     assert data["auto_pilot"] is True
     assert data["execution_policy"] == "turbo"
-    assert data["model_preference"] == "cli:antigravity:claude-sonnet-5-5-high"
-    assert data["reviewer_preference"] == "cli:claude_code:claude-opus-4-1"
+    assert data["model_preference"] == "cli:codex_cli:gpt-6.3-astra"
+    assert data["reviewer_preference"] == "cli:claude_cli:claude-opus-5-5"
     assert data["stage_models"] == patch_body["stage_models"]
     assert data["permissions"] == patch_body["permissions"]
 
-    # 3. Persisted in GET /api/projects and GET /api/projects/{id}/safety
+    # 3. Persisted in GET /api/projects
     listed = client.get("/api/projects", headers=headers)
     assert listed.status_code == 200
     item = next(p for p in listed.json() if p["id"] == PROJ_A)
@@ -821,15 +733,11 @@ def test_patch_project_settings_permissions_and_stage_models(tmp_path: Path) -> 
     assert item["stage_models"] == patch_body["stage_models"]
     assert item["permissions"] == patch_body["permissions"]
 
-    safety_res = client.get(f"/api/projects/{PROJ_A}/safety", headers=headers)
-    assert safety_res.status_code == 200
-    assert safety_res.json() == patch_body["safety"]
-
     # 4. Rejects unknown stage keys (400/422) and missing project (404)
     bad_stage = client.patch(
         f"/api/projects/{PROJ_A}",
         headers=headers,
-        json={"stage_models": {"unknown_stage": "api:openai:gpt-5"}},
+        json={"stage_models": {"unknown_stage": "api:openai:gpt-6.2-sol"}},
     )
     assert bad_stage.status_code in (400, 422)
     assert (
@@ -837,10 +745,10 @@ def test_patch_project_settings_permissions_and_stage_models(tmp_path: Path) -> 
     ).status_code == 404
 
 
-def test_put_routes_normalizes_antigravity_and_accepts_dynamic_cli_models(
+def test_put_routes_accepts_dynamic_cli_models(
     tmp_path: Path,
 ) -> None:
-    """PUT /api/projects/{pid}/llm/routes normalizes antigravity -> antigravity_cli and accepts CLI slugs."""
+    """PUT /api/projects/{pid}/llm/routes accepts supported CLI slugs without antigravity_cli."""
     client, headers, _, _, session_factory = _setup_env(tmp_path)
 
     res = client.put(
@@ -849,23 +757,23 @@ def test_put_routes_normalizes_antigravity_and_accepts_dynamic_cli_models(
         json={
             "routes": {
                 "chat": {
-                    "provider": "antigravity",
-                    "model": "gemini-4-hydrogen-xhigh",
+                    "provider": "codex_cli",
+                    "model": "gpt-6.3-astra",
                 },
                 "default": {
-                    "provider": "antigravity_cli",
-                    "model": "claude-opus-5-5-high",
+                    "provider": "claude_cli",
+                    "model": "claude-opus-5-5",
                 },
             }
         },
     )
     assert res.status_code == 200
     body = res.json()["routes"]
-    assert body["chat"]["provider"] == "antigravity_cli"
-    assert body["chat"]["model"] == "gemini-4-hydrogen-xhigh"
-    assert body["default"]["provider"] == "antigravity_cli"
-    assert body["default"]["model"] == "claude-opus-5-5-high"
+    assert body["chat"]["provider"] == "codex_cli"
+    assert body["chat"]["model"] == "gpt-6.3-astra"
+    assert body["default"]["provider"] == "claude_cli"
+    assert body["default"]["model"] == "claude-opus-5-5"
 
     loaded = load_routes_from_db(session_factory, PROJ_A)
-    assert loaded["chat"] == Route(provider="antigravity_cli", model="gemini-4-hydrogen-xhigh")
-    assert loaded["inception"] == Route(provider="antigravity_cli", model="claude-opus-5-5-high")
+    assert loaded["chat"] == Route(provider="codex_cli", model="gpt-6.3-astra")
+    assert loaded["inception"] == Route(provider="claude_cli", model="claude-opus-5-5")

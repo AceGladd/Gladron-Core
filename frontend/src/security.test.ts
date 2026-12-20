@@ -14,7 +14,6 @@ import { App } from "./App";
 import { SafeMarkdown } from "./components/SafeMarkdown";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import { useProjectsStore } from "./store/projects";
-import { createEmptySnapshot, useRunStore } from "./store/run";
 import { useSessionStore } from "./store/session";
 import { useSettingsStore } from "./store/settings";
 
@@ -401,11 +400,6 @@ describe("Security Invariants & Static Analysis", () => {
         ],
         activeProjectId: "p1",
       });
-      useRunStore.setState({
-        byProject: {
-          p1: createEmptySnapshot(),
-        },
-      });
       useSettingsStore.setState({
         vaultKeys: [{ name: "openai", hasValue: true }],
         models: ["gpt-4o"],
@@ -419,7 +413,6 @@ describe("Security Invariants & Static Analysis", () => {
     it("executes session with zero storage calls and zero token leakage", () => {
       window.location.hash = `#token=${AUTH_TOKEN}`;
       useProjectsStore.setState({ projects: [], activeProjectId: null });
-      useRunStore.setState({ byProject: {} });
       vi.spyOn(useSessionStore.getState(), "connectStream").mockResolvedValue();
 
       render(React.createElement(App));
@@ -447,7 +440,6 @@ describe("Security Invariants & Static Analysis", () => {
       // Invariant 4: No token in store states
       expect(JSON.stringify(useSessionStore.getState())).not.toContain(AUTH_TOKEN);
       expect(JSON.stringify(useProjectsStore.getState())).not.toContain(AUTH_TOKEN);
-      expect(JSON.stringify(useRunStore.getState())).not.toContain(AUTH_TOKEN);
       expect(JSON.stringify(useSettingsStore.getState())).not.toContain(AUTH_TOKEN);
 
       // Invariant 5: No token printed to console

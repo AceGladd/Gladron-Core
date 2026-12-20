@@ -205,6 +205,212 @@ fn resolve_repo_root() -> Option<PathBuf> {
     None
 }
 
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+#[cfg(windows)]
+fn generate_session_token() -> Result<String, String> {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut core::ffi::c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let mut buf = [0u8; 32];
+    let status = unsafe {
+        BCryptGenRandom(
+            core::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(format!("BCryptGenRandom failed with NTSTATUS 0x{status:08x}"));
+    }
+    Ok(bytes_to_hex(&buf))
+}
+
+#[cfg(not(windows))]
+fn generate_session_token() -> Result<String, String> {
+    use std::io::Read;
+    let mut file = fs::File::open("/dev/urandom")
+        .map_err(|err| format!("Failed opening /dev/urandom: {err}"))?;
+    let mut buf = [0u8; 32];
+    file.read_exact(&mut buf)
+        .map_err(|err| format!("Failed reading /dev/urandom: {err}"))?;
+    Ok(bytes_to_hex(&buf))
+}
+
+#[cfg(windows)]
+fn read_registry_env_path(is_machine: bool) -> Option<String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut core::ffi::c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as isize;
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+    const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
+
+    let hkey = if is_machine {
+        HKEY_LOCAL_MACHINE
+    } else {
+        HKEY_CURRENT_USER
+    };
+    let subkey = if is_machine {
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    } else {
+        r"Environment"
+    };
+    let subkey_w: Vec<u16> = std::ffi::OsStr::new(subkey)
+        .encode_wide()
+        .chain(core::iter::once(0))
+        .collect();
+    let val_w: Vec<u16> = std::ffi::OsStr::new("Path")
+        .encode_wide()
+        .chain(core::iter::once(0))
+        .collect();
+
+    let mut size: u32 = 0;
+    let status = unsafe {
+        RegGetValueW(
+            hkey,
+            subkey_w.as_ptr(),
+            val_w.as_ptr(),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if status != 0 || size < 2 {
+        return None;
+    }
+    let word_len = (size as usize + 1) / 2;
+    let mut buf = vec![0u16; word_len];
+    let status2 = unsafe {
+        RegGetValueW(
+            hkey,
+            subkey_w.as_ptr(),
+            val_w.as_ptr(),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            core::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            &mut size,
+        )
+    };
+    if status2 != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(OsString::from_wide(&buf[..end]).to_string_lossy().into_owned())
+}
+
+#[cfg(not(windows))]
+fn read_registry_env_path(_is_machine: bool) -> Option<String> {
+    None
+}
+
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, seen: &mut Vec<String>, candidate: PathBuf) {
+    let raw = candidate.to_string_lossy().trim().to_string();
+    if raw.is_empty() {
+        return;
+    }
+    let key = raw.to_ascii_lowercase();
+    if !seen.iter().any(|existing| existing == &key) {
+        seen.push(key);
+        dirs.push(candidate);
+    }
+}
+
+fn standard_tool_dirs() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(local_app) = env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local_app);
+        out.push(base.join("Gladron").join("bin"));
+        out.push(base.join("Programs").join("Ollama"));
+    }
+    out.push(PathBuf::from(r"C:\ProgramData\Gladron\bin"));
+    if let Some(appdata) = env::var_os("APPDATA") {
+        out.push(PathBuf::from(appdata).join("npm"));
+    }
+    if let Some(profile) = env::var_os("USERPROFILE") {
+        let home = PathBuf::from(profile);
+        out.push(home.join(".local").join("bin"));
+        out.push(home.join(".cargo").join("bin"));
+    }
+    out.push(PathBuf::from(r"C:\Program Files\Git\cmd"));
+    out
+}
+
+fn resolve_enriched_path() -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    if let Some(current) = env::var_os("PATH") {
+        for p in env::split_paths(&current) {
+            push_unique_dir(&mut dirs, &mut seen, p);
+        }
+    }
+    for is_machine in [true, false] {
+        if let Some(reg_path) = read_registry_env_path(is_machine) {
+            for p in env::split_paths(&reg_path) {
+                push_unique_dir(&mut dirs, &mut seen, p);
+            }
+        }
+    }
+    for std_dir in standard_tool_dirs() {
+        push_unique_dir(&mut dirs, &mut seen, std_dir);
+    }
+
+    env::join_paths(dirs)
+        .map(|joined| joined.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| env::var("PATH").unwrap_or_default())
+}
+
+fn locate_tool_binary(enriched_path: &str, candidates: &[&str]) -> Option<PathBuf> {
+    for dir in env::split_paths(enriched_path) {
+        for name in candidates {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    for dir in standard_tool_dirs() {
+        for name in candidates {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 fn find_on_path(binary: &str) -> Option<PathBuf> {
     let path_var = env::var_os("PATH")?;
     for dir in env::split_paths(&path_var) {
@@ -242,26 +448,47 @@ fn resolve_browser_executable() -> Option<PathBuf> {
     find_on_path("chrome.exe")
 }
 
-fn spawn_backend_process(repo_root: &Path) -> std::io::Result<Child> {
+fn spawn_backend_process(repo_root: &Path, log_path: &Path) -> std::io::Result<Child> {
     let python_exe = repo_root
         .join("backend")
         .join(".venv")
         .join("Scripts")
         .join("python.exe");
     let backend_dir = repo_root.join("backend");
+    let enriched_path = resolve_enriched_path();
+    let session_token = generate_session_token()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::Other, msg))?;
 
     let mut cmd = Command::new(&python_exe);
     cmd.arg("-m")
         .arg("app.launcher")
+        .arg("--port")
+        .arg("0")
         .arg("--no-browser")
         .arg("--no-tray")
         .arg("--emit-ready-json")
         .arg("--stdin-control")
         .current_dir(&backend_dir)
         .env("PYTHONUNBUFFERED", "1")
+        .env("PATH", &enriched_path)
+        .env("GLADRON_SESSION_TOKEN", &session_token)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    let tool_specs: &[(&str, &[&str])] = &[
+        ("GLADRON_BIN_CODEX", &["codex.exe", "codex.cmd"]),
+        ("GLADRON_BIN_CLAUDE", &["claude.exe", "claude.cmd"]),
+        ("GLADRON_BIN_OLLAMA", &["ollama.exe"]),
+        ("GLADRON_BIN_GIT", &["git.exe"]),
+        ("GLADRON_BIN_EDGE", &["gladron-edge.exe"]),
+    ];
+    for (env_key, names) in tool_specs {
+        if let Some(found) = locate_tool_binary(&enriched_path, names) {
+            cmd.env(env_key, &found);
+            append_log(log_path, &format!("Discovered {env_key}={}", found.display()));
+        }
+    }
 
     #[cfg(windows)]
     {
@@ -416,7 +643,7 @@ fn main() -> ExitCode {
         &format!("GladronCore.exe v{APP_VERSION} starting (repo_root={})", repo_root.display()),
     );
 
-    let child = match spawn_backend_process(&repo_root) {
+    let child = match spawn_backend_process(&repo_root, &log_path) {
         Ok(proc_child) => proc_child,
         Err(err) => {
             append_log(&log_path, &format!("ERROR: Failed to spawn backend process: {err}"));

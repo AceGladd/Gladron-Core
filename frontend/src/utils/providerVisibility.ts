@@ -1,12 +1,13 @@
 /**
- * Centralized visibility rules for LLM providers and CLI tools.
- * By default, only Antigravity (session quota / CLI) and Google Gemini API/CLI
- * are visible; all other providers remain hidden until explicitly activated in Settings.
+ * Centralized visibility rules for LLM providers and CLI tools (Gladron v2).
+ * Defaults surface official Gemini API, ChatGPT Pro Codex CLI, and Claude Code CLI.
+ * Personal Google OAuth subprocess wrappers (such as antigravity_cli) are prohibited.
  */
 
 export const DEFAULT_ENABLED_PROVIDERS: readonly string[] = [
-  "antigravity_cli",
   "gemini",
+  "codex_cli",
+  "claude_cli",
 ];
 
 export const CORE_LLM_PROVIDERS: ReadonlySet<string> = new Set(
@@ -14,26 +15,25 @@ export const CORE_LLM_PROVIDERS: ReadonlySet<string> = new Set(
 );
 
 export const CORE_CLI_TOOLS: ReadonlySet<string> = new Set([
-  "antigravity",
-  "gemini_cli",
+  "codex",
+  "claude_code",
 ]);
 
 const CLI_TOOL_TO_PROVIDER: Readonly<Record<string, string>> = {
-  antigravity: "antigravity_cli",
-  gemini_cli: "gemini",
   codex: "codex_cli",
-  claude_code: "anthropic",
+  claude_code: "claude_cli",
+  gemini_cli: "gemini",
   opencode: "openai",
   aider: "openai",
 };
 
 export function normalizeProviderId(providerId: string | null | undefined): string {
   const cleaned = (providerId ?? "").trim().toLowerCase();
-  if (cleaned === "antigravity") {
-    return "antigravity_cli";
-  }
   if (cleaned === "codex") {
     return "codex_cli";
+  }
+  if (cleaned === "claude_code") {
+    return "claude_cli";
   }
   return cleaned;
 }
@@ -102,14 +102,11 @@ export function filterVisibleBrands<T extends { id: string }>(
 }
 
 export const QUOTA_BACKED_GEMINI_PREFIXES: readonly string[] = [
+  "gemini-4-carbon",
+  "gemini-4-neon",
   "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-3-flash",
-  "gemma-4-31b",
-  "gemma-4-26b",
+  "gemma4",
 ];
 
 const EXCLUDED_GEMINI_MARKERS: readonly string[] = [
@@ -134,7 +131,7 @@ const EXCLUDED_GEMINI_MARKERS: readonly string[] = [
 
 const LEGACY_GEMINI_PREFIXES: readonly string[] = [
   "gemini-1.",
-  "gemini-2.0",
+  "gemini-2.",
   "gemma-2",
   "gemma-3",
 ];

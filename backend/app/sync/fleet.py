@@ -133,6 +133,35 @@ class FleetManager:
         self._save(kept)
         return True
 
+    def update_project_config(
+        self,
+        project_id: str,
+        *,
+        selected_ides: Sequence[IdeName] | None = None,
+        companion_enabled: bool | None = None,
+    ) -> FleetProject | None:
+        projects = self._load()
+        target: FleetProject | None = None
+        updated_list: list[FleetProject] = []
+        for p in projects:
+            if p.id == project_id:
+                target = p.model_copy(
+                    update={
+                        "selected_ides": list(selected_ides)
+                        if selected_ides is not None
+                        else p.selected_ides,
+                        "companion_enabled": companion_enabled
+                        if companion_enabled is not None
+                        else p.companion_enabled,
+                    }
+                )
+                updated_list.append(target)
+            else:
+                updated_list.append(p)
+        if target is not None:
+            self._save(updated_list)
+        return target
+
     def mark_synced(self, project_id: str, *, health_status: str | None = None) -> FleetProject | None:
         projects = self._load()
         now = to_iso_z(datetime.now(UTC))

@@ -106,10 +106,12 @@ _GLADRON_POINTER_BLOCK: Final[str] = (
     f"{_BEGIN_MARKER}\n"
     "<!-- Gladron Core regenerates this block (rules, code-map instructions, tech-lock summary). "
     "Do not edit between the markers. -->\n"
-    "- Portable Gladron v2 memory lives in `.devbrain/` "
+    "- Portable Gladron v2.0 memory lives in `.devbrain/` "
     "(`Core.md`, `Rules.md`, `Glossary.md`, `Lessons.md`, `Decisions.md`, `policy.json`).\n"
+    "- Mandatory strict hooks (`gladron-edge`) enforce git-push block, destructive-shell block, "
+    "secret/PII redaction, anti-stub, and anti-quality-weakening across all 6 IDEs.\n"
     "- Recall relevant context via `gladron_brain_recall` before multi-file edits; "
-    "record verified fixes via `gladron_brain_learn`.\n"
+    "record verified fixes via `gladron_brain_learn` and hand off via `gladron_brain_checkpoint`.\n"
     f"{_END_MARKER}"
 )
 
@@ -145,10 +147,17 @@ def _render_portable_files(repo_root: Path) -> dict[str, tuple[str, bool]]:
         f"{_GLADRON_POINTER_BLOCK}\n"
     )
     agents_md = _merge_agents_md(repo_root, default_agents_md)
-    core_md = "# Core\n\nPortable Gladron v2 memory source of truth. Keep all paths repo-relative.\n"
+    core_md = "# Core\n\nPortable Gladron v2.0 memory source of truth. Keep all paths repo-relative.\n"
     rules_md = (
-        "# Rules\n\n"
-        "- Run project lint, typecheck, and test gates before finalizing changes.\n"
+        "# Rules (Mandatory Strict Enforcement)\n\n"
+        "- All quality and safety rules are enforced automatically by `gladron-edge` "
+        "hooks across all 6 IDEs.\n"
+        "- Blocked automatically: `git push`, destructive shell (`rm -rf /`, "
+        "`git reset --hard`, `git clean -f`), `.env` exfiltration, secrets in network "
+        "commands or writes, `TODO`/`FIXME`/`NotImplementedError` stubs, bare "
+        "`# type: ignore`, `@ts-ignore`, and test skips.\n"
+        "- Run lint, strict typecheck, and tests before finalizing changes and record "
+        "handoff via `gladron_brain_checkpoint`.\n"
         "- Prefer lossless output externalization over lossy shell rewriting.\n"
     )
     glossary_md = (
@@ -161,9 +170,19 @@ def _render_portable_files(repo_root: Path) -> dict[str, tuple[str, bool]]:
         json.dumps(
             {
                 "schema_version": 2,
+                "enforcement_mode": "strict",
                 "forbidden_paths": ["archive_refs/"],
                 "block_git_push": True,
+                "block_destructive_shell": True,
                 "block_env_exfiltration": True,
+                "block_secrets_in_network_commands": True,
+                "block_secrets_in_writes": True,
+                "block_stubs_in_writes": True,
+                "block_quality_weakening": True,
+                "enforce_freshness_in_devbrain": True,
+                "auto_capture_observations": True,
+                "enforce_verify_on_stop": True,
+                "freshness_window_days": 14,
             },
             indent=2,
         )
@@ -266,20 +285,67 @@ def _render_ide_files(
             "hooks": {
                 "SessionStart": [
                     {
-                        "commandWindows": f'"{edge_cmd}" hook --client codex --event session-start',
-                        "timeout": 5,
+                        "matcher": "startup|resume|clear|compact",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client codex --event session-start',
+                                "commandWindows": f'"{edge_cmd}" hook --client codex --event session-start',
+                                "timeout": 5,
+                            }
+                        ],
                     }
                 ],
                 "PreToolUse": [
                     {
-                        "commandWindows": f'"{edge_cmd}" hook --client codex --event pre-tool-use',
-                        "timeout": 5,
+                        "matcher": ".*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client codex --event pre-tool-use',
+                                "commandWindows": f'"{edge_cmd}" hook --client codex --event pre-tool-use',
+                                "timeout": 5,
+                            }
+                        ],
+                    }
+                ],
+                "PostToolUse": [
+                    {
+                        "matcher": ".*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client codex --event post-tool-use',
+                                "commandWindows": f'"{edge_cmd}" hook --client codex --event post-tool-use',
+                                "timeout": 5,
+                            }
+                        ],
                     }
                 ],
                 "Stop": [
                     {
-                        "commandWindows": f'"{edge_cmd}" hook --client codex --event stop',
-                        "timeout": 1,
+                        "matcher": "",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client codex --event stop',
+                                "commandWindows": f'"{edge_cmd}" hook --client codex --event stop',
+                                "timeout": 5,
+                            }
+                        ],
+                    }
+                ],
+                "SessionEnd": [
+                    {
+                        "matcher": "",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client codex --event session-end',
+                                "commandWindows": f'"{edge_cmd}" hook --client codex --event session-end',
+                                "timeout": 5,
+                            }
+                        ],
                     }
                 ],
             }
@@ -297,9 +363,20 @@ def _render_ide_files(
         }
         claude_local = {
             "hooks": {
+                "SessionStart": [
+                    {
+                        "matcher": "",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client claude --event session-start',
+                            }
+                        ],
+                    }
+                ],
                 "PreToolUse": [
                     {
-                        "matcher": "Bash|PowerShell",
+                        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit",
                         "hooks": [
                             {
                                 "type": "command",
@@ -308,7 +385,40 @@ def _render_ide_files(
                             }
                         ],
                     }
-                ]
+                ],
+                "PostToolUse": [
+                    {
+                        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client claude --event post-tool-use',
+                            }
+                        ],
+                    }
+                ],
+                "Stop": [
+                    {
+                        "matcher": "",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client claude --event stop',
+                            }
+                        ],
+                    }
+                ],
+                "SessionEnd": [
+                    {
+                        "matcher": "",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f'"{edge_cmd}" hook --client claude --event session-end',
+                            }
+                        ],
+                    }
+                ],
             }
         }
         files[".mcp.json"] = json.dumps(claude_mcp, indent=2) + "\n"
@@ -324,6 +434,12 @@ def _render_ide_files(
                 }
             },
             "hooks": {
+                "SessionStart": [
+                    {
+                        "command": f'"{edge_cmd}" hook --client gemini --event SessionStart',
+                        "timeout": 5000,
+                    }
+                ],
                 "BeforeTool": [
                     {
                         "command": f'"{edge_cmd}" hook --client gemini --event BeforeTool',
@@ -333,6 +449,12 @@ def _render_ide_files(
                 "AfterTool": [
                     {
                         "command": f'"{edge_cmd}" hook --client gemini --event AfterTool',
+                        "timeout": 5000,
+                    }
+                ],
+                "SessionEnd": [
+                    {
+                        "command": f'"{edge_cmd}" hook --client gemini --event SessionEnd',
                         "timeout": 5000,
                     }
                 ],
@@ -368,6 +490,23 @@ def _render_ide_files(
                         "failClosed": True,
                     }
                 ],
+                "preToolUse": [
+                    {
+                        "command": f'"{edge_cmd}" hook --client cursor --event preToolUse',
+                        "matcher": "Shell|Write|Edit|MultiEdit",
+                        "failClosed": True,
+                    }
+                ],
+                "afterFileEdit": [
+                    {
+                        "command": f'"{edge_cmd}" hook --client cursor --event afterFileEdit',
+                    }
+                ],
+                "stop": [
+                    {
+                        "command": f'"{edge_cmd}" hook --client cursor --event stop',
+                    }
+                ],
             },
         }
         files[".cursor/mcp.json"] = json.dumps(cursor_mcp, indent=2) + "\n"
@@ -385,9 +524,12 @@ def _render_ide_files(
             },
             "permission": {"bash": "ask", "edit": "ask"},
         }
+        edge_cmd_js = json.dumps(edge_cmd)
         files["opencode.jsonc"] = json.dumps(opencode_cfg, indent=2) + "\n"
         files[".opencode/plugins/gladron-guard.ts"] = (
+            'import { spawnSync } from "node:child_process";\n'
             'import { Plugin } from "@opencode-ai/plugin";\n\n'
+            f"const EDGE_BIN = {edge_cmd_js};\n\n"
             "export default Plugin.define({\n"
             '  id: "gladron-guard",\n'
             "  setup(ctx) {\n"
@@ -396,8 +538,37 @@ def _render_ide_files(
             "        execute: {\n"
             "          before(input) {\n"
             "            const cmd = String(input?.command ?? '');\n"
-            "            if (/\\bgit\\b.*\\bpush\\b/i.test(cmd)) {\n"
-            '              throw new Error("Blocked by Gladron policy: git push forbidden.");\n'
+            "            const hookArgs = [\n"
+            "              'hook', '--client', 'opencode', '--event', 'pre-tool-use',\n"
+            "            ];\n"
+            "            const payload = JSON.stringify({\n"
+            "              tool_name: String(input?.tool ?? 'bash'),\n"
+            "              tool_input: input ?? {},\n"
+            "            });\n"
+            "            const res = spawnSync(EDGE_BIN, hookArgs, {\n"
+            "              input: payload,\n"
+            "              encoding: 'utf-8',\n"
+            "              timeout: 5000,\n"
+            "            });\n"
+            "            if (res.stdout) {\n"
+            "              try {\n"
+            "                const parsed = JSON.parse(res.stdout.trim());\n"
+            "                if (parsed?.decision === 'deny') {\n"
+            "                  const msg = String(\n"
+            "                    parsed.reason ?? 'Blocked by Gladron strict policy.',\n"
+            "                  );\n"
+            "                  throw new Error(msg);\n"
+            "                }\n"
+            "              } catch (err) {\n"
+            "                if (\n"
+            "                  err instanceof Error &&\n"
+            "                  err.message.startsWith('Blocked by Gladron')\n"
+            "                ) {\n"
+            "                  throw err;\n"
+            "                }\n"
+            "              }\n"
+            "            } else if (/\\bgit\\b.*\\bpush\\b|\\brm\\s+-rf\\s+\\/\\b/i.test(cmd)) {\n"
+            '              throw new Error("Blocked by Gladron policy: forbidden shell command.");\n'
             "            }\n"
             "            return ctx;\n"
             "          },\n"

@@ -90,6 +90,8 @@ class BrainStudioPipeline:
         run_phase_b: bool = True,
         selected_ides: Sequence[IdeName] | None = None,
         companion_enabled: bool | None = None,
+        model_id: str | None = None,
+        effort_tier: str | None = None,
     ) -> BrainJobState:
         job_id = uuid.uuid4().hex[:16]
         now = to_iso_z(datetime.now(UTC))
@@ -112,6 +114,8 @@ class BrainStudioPipeline:
                 run_phase_b=run_phase_b,
                 selected_ides=selected_ides,
                 companion_enabled=companion_enabled,
+                model_id=model_id,
+                effort_tier=effort_tier,
             )
         )
         self._tasks[job_id] = task
@@ -158,6 +162,8 @@ class BrainStudioPipeline:
         run_phase_b: bool,
         selected_ides: Sequence[IdeName] | None,
         companion_enabled: bool | None,
+        model_id: str | None = None,
+        effort_tier: str | None = None,
     ) -> None:
         proj = self._fleet.get_project(project_id)
         if proj is None:
@@ -175,6 +181,11 @@ class BrainStudioPipeline:
         repo_root = Path(proj.repo_root)
         ides = list(selected_ides) if selected_ides is not None else list(proj.selected_ides)
         companion = proj.companion_enabled if companion_enabled is None else companion_enabled
+        self._fleet.update_project_config(
+            project_id,
+            selected_ides=ides,
+            companion_enabled=companion,
+        )
 
         try:
             self._emit(
@@ -194,8 +205,19 @@ class BrainStudioPipeline:
                 return
 
             if run_phase_b:
-                self._emit(job_id, stage="phase_b", message="Running Phase B read-only audit...")
-                phase_b = await asyncio.to_thread(run_phase_b_audit, repo_root, phase_a)
+                chosen_model = model_id or "deterministic-readonly"
+                tier_note = f" (effort={effort_tier})" if effort_tier else ""
+                self._emit(
+                    job_id,
+                    stage="phase_b",
+                    message=f"Running Phase B read-only audit with {chosen_model}{tier_note}...",
+                )
+                phase_b = await asyncio.to_thread(
+                    run_phase_b_audit,
+                    repo_root,
+                    phase_a,
+                    model_used=chosen_model,
+                )
                 self._phase_b[project_id] = phase_b
                 if cancel_ev.is_set():
                     self._emit(

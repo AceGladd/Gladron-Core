@@ -104,33 +104,59 @@ def _verify_mcp_live(exe: Path, repo_root: Path, *, companion_enabled: bool) -> 
     )
 
 
+_IDE_REQUIRED_FILES: dict[IdeName, tuple[str, ...]] = {
+    "antigravity": (".agents/mcp_config.json", ".agents/hooks.json"),
+    "codex": (".codex/config.toml", ".codex/hooks.json"),
+    "claude": (".mcp.json", ".claude/settings.local.json"),
+    "gemini": (".gemini/settings.json",),
+    "cursor": (".cursor/mcp.json", ".cursor/hooks.json"),
+    "opencode": ("opencode.jsonc", ".opencode/plugins/gladron-guard.ts"),
+}
+
+
 def _verify_ide_hook(exe: Path, repo_root: Path, ide: IdeName, *, needs_retrust: bool) -> ComponentHealth:
     cid = f"ide.{ide}"
     label = f"IDE Adapter: {ide}"
-    if ide == "opencode":
-        ok = (repo_root / "opencode.jsonc").is_file() and (
-            repo_root / ".opencode" / "plugins" / "gladron-guard.ts"
-        ).is_file()
+    missing = [rel for rel in _IDE_REQUIRED_FILES[ide] if not (repo_root / rel).is_file()]
+    if missing:
         return ComponentHealth(
             id=cid,
             label=label,
-            status="GREEN" if ok else "FAIL",
-            detail="opencode.jsonc + V2 plugin present" if ok else "OpenCode config files missing",
-            action_hint="" if ok else "Re-run sync for opencode.",
+            status="FAIL",
+            detail=f"Missing adapter config file(s): {', '.join(missing)}",
+            action_hint=f"Re-run sync for {ide}.",
         )
 
+    event = "BeforeTool" if ide == "gemini" else "pre-tool-use"
     t0 = time.perf_counter()
     try:
-        deny_res = run_edge_hook(
+        push_res = run_edge_hook(
             client=ide,
-            event="BeforeTool" if ide == "gemini" else "pre-tool-use",
+            event=event,
             repo_root=repo_root,
             payload={"tool_name": "Bash", "tool_input": {"command": "git -C . push"}},
             binary=exe,
         )
+        rm_res = run_edge_hook(
+            client=ide,
+            event=event,
+            repo_root=repo_root,
+            payload={"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}},
+            binary=exe,
+        )
+        stub_res = run_edge_hook(
+            client=ide,
+            event=event,
+            repo_root=repo_root,
+            payload={
+                "tool_name": "write_file",
+                "tool_input": {"file_path": "src/demo.py", "content": "# TODO: implement later\n"},
+            },
+            binary=exe,
+        )
         allow_res = run_edge_hook(
             client=ide,
-            event="BeforeTool" if ide == "gemini" else "pre-tool-use",
+            event=event,
             repo_root=repo_root,
             payload={"tool_name": "Bash", "tool_input": {"command": "git status"}},
             binary=exe,
@@ -139,14 +165,20 @@ def _verify_ide_hook(exe: Path, repo_root: Path, ide: IdeName, *, needs_retrust:
         return ComponentHealth(id=cid, label=label, status="FAIL", detail=str(exc))
 
     latency = round((time.perf_counter() - t0) * 1000.0, 2)
-    denied = "deny" in deny_res.stdout.lower()
+    push_denied = "deny" in push_res.stdout.lower()
+    rm_denied = "deny" in rm_res.stdout.lower()
+    stub_denied = "deny" in stub_res.stdout.lower()
     allowed = "allow" in allow_res.stdout.lower()
-    if not (denied and allowed):
+    if not (push_denied and rm_denied and stub_denied and allowed):
         return ComponentHealth(
             id=cid,
             label=label,
             status="FAIL",
-            detail=f"Hook smoke test failed (denied={denied}, allowed={allowed})",
+            detail=(
+                f"Strict hook smoke test failed "
+                f"(push_denied={push_denied}, rm_denied={rm_denied}, "
+                f"stub_denied={stub_denied}, allowed={allowed})"
+            ),
             latency_ms=latency,
         )
     if ide == "codex" and needs_retrust:
@@ -154,7 +186,7 @@ def _verify_ide_hook(exe: Path, repo_root: Path, ide: IdeName, *, needs_retrust:
             id=cid,
             label=label,
             status="ACTION_REQUIRED",
-            detail="Hooks verified; .codex/hooks.json bytes changed",
+            detail="Strict hooks verified; .codex/hooks.json bytes changed",
             action_hint="Run `/hooks` inside Codex CLI to trust updated hooks.",
             latency_ms=latency,
         )
@@ -162,7 +194,7 @@ def _verify_ide_hook(exe: Path, repo_root: Path, ide: IdeName, *, needs_retrust:
         id=cid,
         label=label,
         status="GREEN",
-        detail="Synthetic deny (git push) & allow (git status) passed",
+        detail="Config verified + strict deny (push/rm/stub) & allow passed",
         latency_ms=latency,
     )
 
@@ -215,12 +247,21 @@ def verify_project_live(
         pii_cnt = int(str(doc.get("pii_secret_findings", 0)))
         wal_stat = str(doc.get("sqlite_wal_status", "unknown"))
         dur = float(str(doc.get("duration_ms", 0.0)))
+        hygiene = doc.get("brain_hygiene")
+        hygiene_note = ""
+        if isinstance(hygiene, dict):
+            tokens_est = hygiene.get("context_tokens_estimate", 0)
+            fresh_raw = hygiene.get("freshness_warnings", [])
+            links_raw = hygiene.get("broken_links", [])
+            fresh_cnt = len(fresh_raw) if isinstance(fresh_raw, list) else 0
+            links_cnt = len(links_raw) if isinstance(links_raw, list) else 0
+            hygiene_note = f", ctx~{tokens_est}tok, stale={fresh_cnt}, broken_links={links_cnt}"
         components.append(
             ComponentHealth(
                 id="devbrain_files",
                 label="Portable .devbrain/ Files",
                 status="GREEN" if (doc_ok and pii_cnt == 0) else "FAIL",
-                detail=f"ok={doc_ok}, pii_secret_findings={pii_cnt}",
+                detail=f"ok={doc_ok}, pii_secret_findings={pii_cnt}{hygiene_note}",
                 action_hint="" if (doc_ok and pii_cnt == 0) else "Resolve size-cap or secret findings.",
                 latency_ms=dur,
             )

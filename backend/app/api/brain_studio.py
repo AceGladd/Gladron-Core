@@ -23,7 +23,8 @@ from app.core.edge_binary import resolve_edge_binary
 from app.core.errors import AuthError
 from app.core.middleware import make_auth_dependency
 from app.core.types import FrozenModel
-from app.llm.registry import ModelRegistry
+from app.llm.registry import DEFAULT_OVERRIDES_PATH, ModelRegistry, load_overrides
+from app.llm.types import ModelInfo
 from app.sync.compiler import ALL_IDES, IdeName
 from app.sync.fleet import FleetManager
 
@@ -47,6 +48,29 @@ class RunPipelineRequest(FrozenModel):
     run_phase_b: bool = True
     selected_ides: list[IdeName] | None = None
     companion_enabled: bool | None = None
+    model_id: str | None = None
+    effort_tier: str | None = None
+
+
+_PROVIDER_ORDER: tuple[str, ...] = (
+    "anthropic",
+    "openai",
+    "gemini",
+    "codex_cli",
+    "claude_cli",
+    "deepseek",
+    "zhipu",
+    "ollama",
+    "xai",
+    "mistral",
+    "qwen",
+    "groq",
+    "meta",
+    "openrouter",
+)
+_PROVIDER_RANK: dict[str, int] = {name: idx for idx, name in enumerate(_PROVIDER_ORDER)}
+_BANNED_BRAIN_PROVIDERS: frozenset[str] = frozenset({"antigravity_cli"})
+_MAX_OPENROUTER_MODELS = 25
 
 
 class ApplyFindingRequest(FrozenModel):
@@ -148,6 +172,8 @@ def build_brain_studio_router(
             run_phase_b=body.run_phase_b,
             selected_ides=body.selected_ides,
             companion_enabled=body.companion_enabled,
+            model_id=body.model_id,
+            effort_tier=body.effort_tier,
         )
         return state.model_dump(mode="json")
 
@@ -365,9 +391,33 @@ def build_brain_studio_router(
 
     @router.get("/models", dependencies=[auth_dep])
     async def list_brain_models() -> dict[str, object]:
-        if model_registry is None:
-            return {"models": []}
-        models = [m.model_dump(mode="json") for m in model_registry.list()]
-        return {"models": models}
+        merged: dict[tuple[str, str], ModelInfo] = {}
+        try:
+            seed_models, _ = load_overrides(DEFAULT_OVERRIDES_PATH)
+            for sm in seed_models:
+                if sm.provider not in _BANNED_BRAIN_PROVIDERS:
+                    merged[(sm.provider, sm.id)] = sm
+        except Exception:
+            seed_models = []
+        if model_registry is not None:
+            for rm in model_registry.list():
+                if rm.provider not in _BANNED_BRAIN_PROVIDERS:
+                    merged[(rm.provider, rm.id)] = rm
+
+        ordered = sorted(
+            merged.values(),
+            key=lambda m: (_PROVIDER_RANK.get(m.provider, 999), m.provider, m.id),
+        )
+        result: list[dict[str, object]] = []
+        openrouter_count = 0
+        for m in ordered:
+            if m.provider == "openrouter":
+                if openrouter_count >= _MAX_OPENROUTER_MODELS:
+                    continue
+                openrouter_count += 1
+            d = m.model_dump(mode="json")
+            d["display_name"] = d.get("display_name") or m.id
+            result.append(d)
+        return {"models": result}
 
     return router

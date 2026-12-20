@@ -86,7 +86,9 @@ class UiPreferencesResponse(FrozenModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     show_extra_providers: bool = False
-    enabled_providers: list[str] = Field(default_factory=lambda: ["antigravity_cli", "gemini"])
+    enabled_providers: list[str] = Field(
+        default_factory=lambda: ["gemini", "codex_cli", "claude_cli"]
+    )
     security_gates_enabled: bool = False
     advanced_workspace_enabled: bool = False
     gemini_quota_only_models: bool = True

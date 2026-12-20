@@ -1,4 +1,4 @@
-# Gladron Core
+# Gladron Core v2.0
 
 [English](#english) · [Türkçe](#türkçe)
 
@@ -6,14 +6,16 @@
 
 [Architecture](#architecture) · [Requirements](#requirements) · [Installation and build](#quick-start-and-build) · [Usage](#usage) · [Troubleshooting](#troubleshooting) · [Uninstall](#uninstall) · [Upstream projects](#upstream-projects) · [Documentation](#documentation)
 
-Gladron Core is a local-first Windows workspace for AI-assisted software development. Use the chat workspace for individual tasks or define a module dependency graph for a project. The module pipeline prepares worker context, runs verification gates, and surfaces failures and approval requests for operator review.
+Gladron Core v2.0 is a local-first Windows desktop workspace for AI-assisted software development and multi-IDE memory orchestration. It ships a dual-panel native interface (**Gladron Brain Studio** and **Gladron Core Inspector**) with frameless window chrome, a compiled Rust **`gladron-edge` v2.0** hook & MCP binary, and **strict mandatory enforcement** across all 6 supported IDEs (**Antigravity, Codex Desktop/CLI, Claude Code, Gemini CLI, Cursor, and OpenCode**).
 
 ### Architecture
 
-- **Local API.** A FastAPI backend serves HTTP and WebSocket endpoints on loopback. The launch flow provides a per-session bearer token. The security documentation describes origin and host validation and WebSocket authentication.
-- **Project execution.** The Commander schedules modules in dependency order and uses Git branches and isolated worktrees for module execution and verification. The configured gates check contracts, code quality, tests, dependencies, and secrets. A blocked run can be inspected from Triage.
-- **Credentials.** Provider credentials are stored through Python keyring in Windows Credential Manager, backed by Windows Data Protection API (DPAPI). Backend environment and log handling are documented in the security model.
-- **Code map.** The Code Map indexes supported repositories for symbol and relationship queries. Graphify runs as a separately managed provider. The built-in parsers can supply structural information when configured. Worker requests to a remote model or external CLI are subject to the selected provider's configuration.
+- **Dual-panel desktop UI.** Launch into **Gladron Brain Studio** (6-IDE adapter matrix, multi-provider model picker, Tech-Stack & Dependency Radar, and blocking Verify-Until-GREEN pipeline) or switch to **Gladron Core Inspector** (`.devbrain/` viewer, hook JSONL logs, and MCP `SEP-2640` skills). Both panels share a native draggable `WindowTitleBar` with minimize, maximize, and close (`×`) controls.
+- **Rust `gladron-edge` v2.0 binary.** Synchronous `<15 ms` multi-IDE lifecycle hooks, dual-era MCP (`2026-07-28` + `2025-11-25`) with `SEP-2640` skills (`skill://gladron/...`), lossless `>4 KB` FTS5 command output externalization, and SQLite WAL + `BEGIN IMMEDIATE` indexing.
+- **Strict mandatory enforcement (all 6 IDEs).** Every quality and safety rule in `.devbrain/policy.json` is enforced technically by `gladron-edge` (not merely advisory): blocks `git push`, destructive shell commands (`rm -rf /`, `git reset --hard`, `git clean -f`, pipe-to-shell, `DROP DATABASE`), `.env` and outbound secret exfiltration, secrets/`<private>` blocks in writes, `TODO`/`FIXME`/`NotImplementedError`/`todo!()` stubs, bare `# type: ignore`, `@ts-ignore`, and test skips.
+- **Persistent observation memory & hygiene lint.** Automatically captures redacted session observations for 3-tier progressive recall (`search` → `timeline` → `get`), checks OKM `(as of YYYY-MM-DD)` freshness stamps, detects broken `[[wikilinks]]`, and tracks context token budgets.
+- **Multi-provider model catalog.** Surfaces curated models grouped by provider (**Anthropic · Claude, OpenAI · GPT, Google · Gemini API, Codex CLI, Claude CLI, DeepSeek, Zhipu GLM, Local Ollama**) in the Brain Studio selector. Personal Google OAuth subprocess wrappers are excluded.
+- **Local API & credentials.** FastAPI backend on loopback with per-session Bearer token authentication; provider keys stored via Python keyring in Windows Credential Manager (DPAPI).
 
 ### Requirements
 
@@ -117,14 +119,16 @@ See [Third-party notices](THIRD_PARTY_NOTICES.md) for the complete direct depend
 
 [Mimari](#mimari) · [Gereksinimler](#gereksinimler) · [Kurulum ve derleme](#hızlı-başlangıç-ve-derleme) · [Kullanım](#kullanım) · [Sorun giderme](#sorun-giderme) · [Kaldırma](#kaldırma) · [Kaynak projeler](#kaynak-projeler) · [Belgeler](#belgeler)
 
-Gladron Core, yapay zekâ destekli yazılım geliştirme için Windows üzerinde çalışan, yerel öncelikli bir çalışma ortamıdır. Tekil işler için sohbet alanını kullanabilir, proje çalışmaları için modül bağımlılık grafiği tanımlayabilirsin. Modül iş akışı, CLI çalışanlarına bağlam hazırlar, doğrulama kontrollerini çalıştırır ve inceleme gerektiren hataları ve onayları gösterir.
+Gladron Core v2.0, yapay zekâ destekli yazılım geliştirme ve çoklu IDE hafıza yönetimi için Windows üzerinde çalışan, yerel öncelikli bir masaüstü çalışma ortamıdır. Çerçevesiz yerel pencere çubuğuna sahip çift panelli arayüz (**Gladron Brain Studio** ve **Gladron Core Inspector**), derlenmiş Rust **`gladron-edge` v2.0** hook/MCP ikilisi ve desteklenen 6 IDE'nin tamamında (**Antigravity, Codex Desktop/CLI, Claude Code, Gemini CLI, Cursor ve OpenCode**) **zorunlu katı kural denetimi** sunar.
 
 ### Mimari
 
-- **Yerel API.** FastAPI arka ucu HTTP ve WebSocket uç noktalarını geri döngü adresinde sunar. Başlatıcı oturuma özel bir bearer belirteci sağlar. Origin ve Host doğrulaması ile WebSocket kimlik doğrulamasının ayrıntıları güvenlik belgesindedir.
-- **Proje yürütme.** Commander, modülleri bağımlılık sırasına göre planlar ve yürütme ile doğrulama için Git dalları ve yalıtılmış worktree’ler kullanır. Yapılandırılan kontroller sözleşmeleri, kod kalitesini, testleri, bağımlılıkları ve sırları denetler. Engellenen çalıştırmaları Triage panelinden inceleyebilirsin.
-- **Kimlik bilgileri.** Sağlayıcı kimlik bilgileri Python keyring aracılığıyla Windows Kimlik Bilgileri Yöneticisi’nde saklanır. Windows bu depolamayı Data Protection API (DPAPI) ile korur. Ortam ve günlük işleme kuralları güvenlik belgesinde açıklanır.
-- **Kod haritası.** Code Map, desteklenen depoları sembol ve ilişki sorguları için dizinler. Graphify ayrı yönetilen bir sağlayıcıdır. Uygun yapılandırmayla yerleşik ayrıştırıcılar da yapısal bilgi sağlar. Uzak modele veya harici CLI aracına yapılan istekler seçilen sağlayıcının yapılandırmasına bağlıdır.
+- **Çift panelli masaüstü arayüz.** **Gladron Brain Studio** (6 IDE adaptör matrisi, çok sağlayıcılı model seçici, Tech-Stack & Dependency Radar ve Verify-Until-GREEN hattı) ile **Gladron Core Inspector** (`.devbrain/` görüntüleyici, hook JSONL kayıtları ve MCP `SEP-2640` yetenekleri) arasında tek tıkla geçiş yapılır. Üst çubuk (`WindowTitleBar`) sürükleme, küçültme, büyütme ve kapatma (`×`) düğmelerini içerir.
+- **Rust `gladron-edge` v2.0 ikilisi.** Senkron `<15 ms` çoklu IDE yaşam döngüsü hook'ları, çift dönem MCP (`2026-07-28` + `2025-11-25`) ve `SEP-2640` yetenekleri (`skill://gladron/...`), kayıpsız `>4 KB` FTS5 çıktı haricileştirme ve SQLite WAL + `BEGIN IMMEDIATE` indeksleme.
+- **Zorunlu katı kural denetimi (6 IDE).** `.devbrain/policy.json` içindeki tüm kalite ve güvenlik kuralları `gladron-edge` tarafından teknik olarak zorunlu uygulanır: `git push`, yıkıcı kabuk komutları (`rm -rf /`, `git reset --hard`, `git clean -f`, pipe-to-shell, `DROP DATABASE`), `.env` ve ağ üzerinden sır sızıntısı, yazmalarda sır/`<private>` blokları, `TODO`/`FIXME`/`NotImplementedError`/`todo!()` taslakları, bare `# type: ignore`, `@ts-ignore` ve test atlamaları otomatik engellenir.
+- **Kalıcı gözlem hafızası ve hijyen denetimi.** Düzenlemeler ve doğrulama komutları redakte edilerek otomatik gözlem olarak kaydedilir (`search` → `timeline` → `get` 3 katmanlı geri çağırma). OKM `(as of YYYY-MM-DD)` güncellik damgaları, kırık `[[wikilink]]` bağlantıları ve bağlam token bütçesi otomatik denetlenir.
+- **Çok sağlayıcılı model kataloğu.** Brain Studio seçicisinde **Anthropic · Claude, OpenAI · GPT, Google · Gemini API, Codex CLI, Claude CLI, DeepSeek, Zhipu GLM ve Local Ollama** modelleri sağlayıcı bazlı gruplanarak listelenir.
+- **Yerel API ve kimlik bilgileri.** Oturuma özel Bearer belirteçli geri döngü FastAPI arka ucu; sağlayıcı anahtarları Python keyring ile Windows Kimlik Bilgileri Yöneticisi'nde (DPAPI) saklanır.
 
 ### Gereksinimler
 

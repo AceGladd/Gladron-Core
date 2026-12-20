@@ -126,12 +126,12 @@ export function ModelPicker({
           const next = firstModelSlot(event.target.value, models);
           if (next) onChange(next);
         }}
-        className={className}
+        className={`picker ${className}`}
       >
         {!onInherit && <option value="" disabled>Select provider…</option>}
         {onInherit && <option value="__inherit__">Inherit Global</option>}
-        {cliProviders.length > 0 && <optgroup label="CLI / IDE">{cliProviders.map(renderProvider)}</optgroup>}
-        {apiProviders.length > 0 && <optgroup label="API">{apiProviders.map(renderProvider)}</optgroup>}
+        {cliProviders.length > 0 && <optgroup label="CLI Subscription">{cliProviders.map(renderProvider)}</optgroup>}
+        {apiProviders.length > 0 && <optgroup label="API Key / Local Ollama">{apiProviders.map(renderProvider)}</optgroup>}
         {!inherited && provider && !providers.some(({ id }) => id === provider) && (
           <option value={provider} disabled>
             {providerLabel(brands.find(({ id }) => id === provider) ?? { id: provider, label: provider }) + " (unavailable)"}
@@ -151,7 +151,7 @@ export function ModelPicker({
             onChange({ ...slot, provider, model: preserved?.id ?? defaultVariant(provider, next) });
           }
         }}
-        className={className}
+        className={`picker ${className}`}
       >
         {!model && <option value="">Select model…</option>}
         {groups.map(({ base }) => <option key={base} value={base}>{base}</option>)}
@@ -164,7 +164,7 @@ export function ModelPicker({
           value={selectedVariant}
           disabled={disabled || inherited || !providers.some(({ id }) => id === provider)}
           onChange={(event) => onChange({ ...slot, provider, model: event.target.value })}
-          className={className}
+          className={`picker ${className}`}
         >
           {efforts.map(({ effort, id }) => (
             <option key={id} value={id}>

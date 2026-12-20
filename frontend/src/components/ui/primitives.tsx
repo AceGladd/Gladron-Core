@@ -1,3 +1,4 @@
+import { Inbox } from 'lucide-react';
 import React, { useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { logUiEvent } from '../../api/uiLogger';
@@ -11,7 +12,7 @@ export type { SafeMarkdownProps } from '../SafeMarkdown';
 
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  variant?: 'brand' | 'primary' | 'secondary' | 'danger' | 'ghost';
   size?: 'sm' | 'md';
   loading?: boolean;
   icon?: ReactNode;
@@ -21,22 +22,6 @@ export interface ButtonProps
   children?: ReactNode;
   type?: 'button' | 'submit';
 }
-
-const BUTTON_VARIANTS: Record<NonNullable<ButtonProps['variant']>, string> = {
-  primary:
-    'bg-[var(--color-accent)] text-[var(--color-bg)] hover:opacity-90 font-medium shadow-sm',
-  secondary:
-    'bg-[var(--color-surface)] text-[var(--color-fg)] border border-[var(--color-border)] hover:bg-[var(--color-surface-hover)]',
-  danger:
-    'bg-[var(--color-danger)] text-white hover:opacity-90 font-medium shadow-sm',
-  ghost:
-    'bg-transparent text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]',
-};
-
-const BUTTON_SIZES: Record<NonNullable<ButtonProps['size']>, string> = {
-  sm: 'px-2.5 py-1 text-xs gap-1.5 rounded',
-  md: 'px-3.5 py-2 text-sm gap-2 rounded-md',
-};
 
 export function Button({
   variant = 'primary',
@@ -131,12 +116,12 @@ export function Button({
         aria-busy={loading ? 'true' : undefined}
         aria-label={ariaLabel}
         onClick={handleClick}
-        className={`inline-flex items-center justify-center font-medium transition-colors cursor-pointer select-none focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className ?? ''}`.trim()}
+        className={`btn ${variant} ${size} ${className ?? ''}`.trim()}
         {...rest}
       >
         {loading ? (
           <span
-            className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+            className="inline-block h-3.5 w-3.5 motion-safe:animate-spin rounded-full border-2 border-current border-t-transparent"
             aria-hidden="true"
           />
         ) : (
@@ -171,14 +156,14 @@ export function Button({
               <button
                 type="button"
                 onClick={handleCancel}
-                className="cursor-pointer rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-sm font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)] focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                className="btn secondary md"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleConfirm}
-                className="cursor-pointer rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-[var(--color-bg)] hover:opacity-90 focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                className="btn primary md"
               >
                 Confirm
               </button>
@@ -201,19 +186,6 @@ export interface BadgeProps {
   className?: string;
 }
 
-const BADGE_TONES: Record<NonNullable<BadgeProps['tone']>, string> = {
-  neutral:
-    'bg-[var(--color-surface)] text-[var(--color-fg-muted)] border border-[var(--color-border)]',
-  info:
-    'bg-[var(--color-surface)] text-[var(--color-info)] border border-[var(--color-info)]/40',
-  success:
-    'bg-[var(--color-surface)] text-[var(--color-success)] border border-[var(--color-success)]/40',
-  warning:
-    'bg-[var(--color-surface)] text-[var(--color-warning)] border border-[var(--color-warning)]/40',
-  danger:
-    'bg-[var(--color-surface)] text-[var(--color-danger)] border border-[var(--color-danger)]/40',
-};
-
 export function Badge({
   tone = 'neutral',
   icon,
@@ -222,7 +194,7 @@ export function Badge({
 }: BadgeProps): ReactElement {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-full ${BADGE_TONES[tone]} ${className ?? ''}`.trim()}
+      className={`chip ${tone} ${className ?? ''}`.trim()}
     >
       {icon && (
         <span aria-hidden="true" className="shrink-0">
@@ -259,7 +231,7 @@ export function Card({
   return (
     <Component
       aria-labelledby={title ? headingId : undefined}
-      className={`rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5 text-[var(--color-fg)] shadow-sm ${className ?? ''}`.trim()}
+      className={`surface p-5 ${className ?? ''}`.trim()}
     >
       {title && (
         <div className="mb-4 flex items-center justify-between border-b border-[var(--color-border)] pb-3">
@@ -300,13 +272,9 @@ export function EmptyState({
     <div
       role="region"
       aria-label={title}
-      className={`flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface)]/30 p-8 text-center text-[var(--color-fg)] ${className ?? ''}`.trim()}
+      className={`empty-state ${className ?? ''}`.trim()}
     >
-      {icon && (
-        <div className="mb-3 text-[var(--color-fg-muted)]" aria-hidden="true">
-          {icon}
-        </div>
-      )}
+      <div className="empty-icon" aria-hidden="true">{icon ?? <Inbox size={21} />}</div>
       <h3 className="text-base font-semibold text-[var(--color-fg)]">
         {title}
       </h3>
@@ -385,7 +353,7 @@ export class ErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={this.reset}
-            className="mt-4 cursor-pointer rounded bg-[var(--color-accent)] px-3.5 py-1.5 text-sm font-medium text-[var(--color-bg)] hover:opacity-90 focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            className="btn primary md mt-4"
           >
             Reload view
           </button>
@@ -394,4 +362,20 @@ export class ErrorBoundary extends React.Component<
     }
     return this.props.children;
   }
+}
+
+export function Skeleton({ label }: { label: string }): ReactElement {
+  return (
+    <div role="status" className="skeleton">
+      <span>{label}</span>
+      <div /><div /><div />
+    </div>
+  );
+}
+
+export function displayFile(path: string): string {
+  const normalized = path.replaceAll("\\", "/");
+  return /^(?:[a-z]:|\/|~)/i.test(normalized)
+    ? normalized.split("/").filter(Boolean).at(-1) ?? ""
+    : normalized;
 }

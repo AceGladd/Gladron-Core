@@ -866,13 +866,13 @@ export function SettingsModal({
       }
     >
       <div
-        className={`flex h-[68vh] min-h-[480px] flex-col rounded-lg bg-[var(--color-surface)]/80 backdrop-blur-md ${className ?? ""}`}
+        className={`flex h-full min-h-0 flex-col rounded-lg bg-[var(--color-surface)]/80 backdrop-blur-md ${className ?? ""}`}
         data-testid="settings-modal"
       >
         <div className="flex min-h-0 flex-1">
           <nav
             aria-label="Settings sections"
-            className="flex w-60 shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-border/80 bg-background/40 p-2.5"
+            className="flex w-60 shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-border p-3"
           >
             <div className="space-y-1">
               {navItems.map((item) => {
@@ -898,7 +898,7 @@ export function SettingsModal({
                         detail: { tab: item.id },
                       });
                     }}
-                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs motion-safe:transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       isSelected
                         ? "border-l-2 border-primary bg-primary/12 font-semibold text-foreground"
                         : "text-muted hover:bg-muted-bg hover:text-foreground"
@@ -933,7 +933,7 @@ export function SettingsModal({
                             setProjectSettingsStatus("idle");
                             setProjectSettingsError(null);
                           }}
-                          className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs motion-safe:transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                             isProjectActive
                               ? "bg-muted-bg font-medium text-foreground"
                               : "text-muted hover:bg-muted-bg/60 hover:text-foreground"
@@ -1073,7 +1073,7 @@ export function SettingsModal({
                         onClick={() => {
                           setDefaultExecutionPolicy(opt.id);
                         }}
-                        className={`flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        className={`flex flex-col gap-1 rounded-lg border p-3 text-left motion-safe:transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                           selected
                             ? "border-primary bg-primary/10"
                             : "border-border bg-[var(--color-surface)] hover:border-primary/50 hover:bg-raised"
@@ -1081,7 +1081,7 @@ export function SettingsModal({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-foreground">{opt.title}</span>
-                          {selected && <Badge tone="success">Selected</Badge>}
+                          {selected && <Badge tone="info">Selected</Badge>}
                         </div>
                         <p className="text-[11px] text-[var(--color-fg-muted)]">
                           {opt.description}
@@ -1099,13 +1099,13 @@ export function SettingsModal({
                     data-testid="theme-option-dark"
                     aria-pressed={theme === "dark"}
                     onClick={() => setTheme("dark")}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-primary/50 bg-primary/12 px-3 py-2 text-xs font-medium text-foreground transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-primary/50 bg-primary/12 px-3 py-2 text-xs font-medium text-foreground motion-safe:transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <span
                       aria-hidden="true"
                       className="h-3.5 w-3.5 rounded-full border border-primary/60"
                       style={{
-                        background: "linear-gradient(135deg, #070709 50%, #e11d48 50%)",
+                        background: "linear-gradient(135deg, var(--bg-canvas) 50%, var(--crimson-core) 50%)",
                       }}
                     />
                     <span>Crimson &amp; Obsidian</span>
@@ -1190,7 +1190,7 @@ export function SettingsModal({
                               }
                               setProviderEnabled(provider, !isProviderActive);
                             }}
-                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border motion-safe:transition-colors ${
                               isProviderActive
                                 ? "border-emerald-500/60 bg-emerald-500/80"
                                 : "border-[var(--color-border)] bg-[var(--color-surface-hover)]"
@@ -1809,7 +1809,7 @@ export function SettingsModal({
                           [scopeProjectId]: "turbo",
                         }));
                       }}
-                      className={`rounded-lg border p-3 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      className={`rounded-lg border p-3 text-left motion-safe:transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                         effectivePolicy === "turbo"
                           ? "border-primary bg-primary/12"
                           : "border-border bg-[var(--color-surface)] hover:bg-raised"
@@ -1835,7 +1835,7 @@ export function SettingsModal({
                           [scopeProjectId]: "manual",
                         }));
                       }}
-                      className={`rounded-lg border p-3 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      className={`rounded-lg border p-3 text-left motion-safe:transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                         effectivePolicy === "manual"
                           ? "border-primary bg-primary/12"
                           : "border-border bg-[var(--color-surface)] hover:bg-raised"
@@ -2591,7 +2591,7 @@ export function Onboarding({
               aria-label="Repository path input"
               value={repoPathInput}
               onChange={(e) => setRepoPathInput(e.target.value)}
-              placeholder="e.g. C:\Users\operator\repos\my-project"
+              placeholder="Absolute repository path"
               className="w-full px-3 py-1.5 bg-[var(--color-surface-hover)] border border-[var(--color-border)] rounded text-[var(--color-fg)]"
             />
           </div>

@@ -1,5 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import * as api from "../../api/brainApi";
+import { StartupSplash } from "../../components/ui/StartupSplash";
+import { FleetSidebar } from "./FleetSidebar";
+import { MemoryInspectorTab } from "./MemoryInspectorTab";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuditFindingsTab } from "./AuditFindingsTab";
 import { ComponentHealthTab } from "./ComponentHealthTab";
@@ -7,10 +11,14 @@ import { IntegrationControls } from "./IntegrationControls";
 import { LivePipelineBanner } from "./LivePipelineBanner";
 import { TechRadarTab } from "./TechRadarTab";
 
+afterEach(cleanup);
+
 describe("Gladron Brain Studio components", () => {
   it("IntegrationControls renders 6 IDE cards and model cliff/ZDR badges", () => {
     const onToggleIde = vi.fn();
     const onSelectAll = vi.fn();
+    const changeEffort = vi.fn();
+    const changeModel = vi.fn();
     const { container } = render(
       <IntegrationControls
         selectedIdes={["antigravity", "codex"]}
@@ -40,8 +48,8 @@ describe("Gladron Brain Studio components", () => {
         onSelectAllIdes={onSelectAll}
         onToggleCompanion={vi.fn()}
         onTogglePhaseB={vi.fn()}
-        onChangeModel={vi.fn()}
-        onChangeEffort={vi.fn()}
+        onChangeModel={changeModel}
+        onChangeEffort={changeEffort}
         onRunPipeline={vi.fn()}
       />,
     );
@@ -49,6 +57,11 @@ describe("Gladron Brain Studio components", () => {
     expect(screen.getByTestId("badge-retention")).toBeInTheDocument();
     expect(screen.getByTestId("badge-cliff")).toHaveTextContent("100K Cliff");
     expect(container.querySelectorAll("optgroup").length).toBe(3);
+    fireEvent.change(screen.getByTestId("brain-model-select"), { target: { value: "openai:gpt-6.3-astra" } });
+    expect(changeModel).toHaveBeenCalledWith("openai:gpt-6.3-astra");
+    fireEvent.click(screen.getByTestId("effort-xhigh"));
+    expect(changeEffort).toHaveBeenCalledWith("xhigh");
+    expect(screen.getByRole("button", { name: "Pro" })).toBeDisabled();
     fireEvent.click(screen.getByTestId("select-all-ides-btn"));
     expect(onSelectAll).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("ide-card-claude"));
@@ -163,6 +176,11 @@ describe("Gladron Brain Studio components", () => {
     );
     expect(screen.getByTestId("hazard-h1")).toBeInTheDocument();
 
+    const search = screen.getByRole("searchbox", { name: "Search dependencies" });
+    fireEvent.change(search, { target: { value: "other" } });
+    expect(screen.queryByText("serde")).toBeNull();
+    fireEvent.change(search, { target: { value: "SER" } });
+    expect(screen.getByText("serde")).toBeInTheDocument();
     const onReview = vi.fn();
     render(
       <AuditFindingsTab
@@ -182,7 +200,80 @@ describe("Gladron Brain Studio components", () => {
         onReviewDiff={onReview}
       />,
     );
+    fireEvent.click(screen.getByTestId("severity-filter-critical"));
+    expect(screen.queryByTestId("finding-card-F-001")).toBeNull();
+    fireEvent.click(screen.getByTestId("severity-filter-high"));
     fireEvent.click(screen.getByTestId("review-diff-F-001"));
     expect(onReview).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Studio interactions", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("preserves launcher shortcuts and the remembered choice callback", () => {
+    const choose = vi.fn();
+    const remember = vi.fn();
+    render(<StartupSplash ready onSelectPanel={choose} onToggleRemember={remember} />);
+    fireEvent.click(screen.getByTestId("remember-choice-checkbox"));
+    expect(remember).toHaveBeenCalledWith(true);
+    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.keyDown(window, { key: "2" });
+    expect(choose.mock.calls).toEqual([["brain"], ["core"]]);
+    expect(screen.getByTestId("window-titlebar")).toHaveAttribute("data-tauri-drag-region");
+  });
+
+  it("submits a trimmed repository and preserves selected adapters and companion", async () => {
+    const attach = vi.fn().mockResolvedValue(undefined);
+    render(<FleetSidebar projects={[]} selectedId={null} selectedIdes={["codex"]} languages={[]}
+      healthByProject={{}} companionEnabled onSelect={vi.fn()} onAttach={attach} onUpgradeAll={vi.fn()} />);
+    const button = screen.getByTestId("attach-project-btn");
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByTestId("attach-repo-input"), { target: { value: "  example  " } });
+    fireEvent.click(button);
+    expect(attach).toHaveBeenCalledWith("example", ["codex"], true);
+    expect(await screen.findByDisplayValue("")).toBeInTheDocument();
+  });
+
+  it("requests the selected memory tier and displays temporal metadata", async () => {
+    vi.spyOn(api, "fetchProjectMemory").mockResolvedValue({
+      files: { "tasks.jsonl": '{"status":"active","valid_from":"2026-01-01"}' },
+    });
+    const recall = vi.spyOn(api, "recallProjectMemory").mockResolvedValue({ result: { count: 2 } });
+    render(<MemoryInspectorTab projectId="p1" />);
+    expect(await screen.findByText("valid_from · 2026-01-01")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("recall-query-input"), { target: { value: "a, b" } });
+    for (const mode of ["search", "timeline", "get"]) {
+      fireEvent.click(screen.getByRole("button", { name: mode }));
+      fireEvent.click(screen.getByTestId("recall-run-btn"));
+      expect(await screen.findByText(/"count": 2/)).toBeInTheDocument();
+      expect(recall).toHaveBeenLastCalledWith("p1", {
+        query: "a, b", mode, ...(mode === "search" ? {} : { ids: ["a", "b"] }),
+      });
+    }
+  });
+
+  it("exposes blocking verification status and console controls", async () => {
+    const cancel = vi.fn();
+    const logs = [{ seq: 1, ts: "", stage: "sync", message: "Wiring hooks", awaiting_green: true }];
+    const write = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: write } });
+    try {
+      render(<LivePipelineBanner job={{
+        job_id: "j", project_id: "p", status: "running", stage: "sync", awaiting_green: true,
+        repair_cycle: 0, started_at: "2026-01-01T00:00:00Z", finished_at: null, error: null, events: logs,
+      }} logs={logs} onCancel={cancel} onRetry={vi.fn()} />);
+      expect(screen.getByText("Integrate & Wire")).toHaveAttribute("aria-current", "step");
+      fireEvent.click(screen.getByRole("button", { name: "Logs (1)" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
+      expect(write).toHaveBeenCalledWith("[sync] Wiring hooks");
+      fireEvent.click(screen.getByTestId("pipeline-cancel-btn"));
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 });

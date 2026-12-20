@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+import { Skeleton } from "./components/ui/primitives";
 /**
  * Gladron v2 dual-panel application shell (<150 lines).
  * Routes between StartupSplash, Panel 1 (Gladron Brain Studio), and lazy Panel 2 (Gladron Core).
@@ -24,7 +26,7 @@ function CoreFallback(): ReactElement {
       className="flex h-screen items-center justify-center bg-background text-xs text-muted"
       data-testid="core-panel-loading"
     >
-      Loading Gladron Core inspector…
+      <Skeleton label="Loading Gladron Core inspector…" />
     </div>
   );
 }
@@ -67,9 +69,17 @@ export function App(): ReactElement {
 
   const ready = sessionStatus === "ready";
 
+  const navigate = (panel: "splash" | "brain" | "core"): void => {
+    if (document.startViewTransition && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      document.startViewTransition(() => flushSync(() => setActivePanel(panel)));
+    } else {
+      setActivePanel(panel);
+    }
+  };
+
   const handleSelectPanel = (panel: "brain" | "core"): void => {
     setDefaultPanel(panel);
-    setActivePanel(panel);
+    navigate(panel);
   };
 
   return (
@@ -83,15 +93,15 @@ export function App(): ReactElement {
         />
       ) : activePanel === "brain" ? (
         <BrainStudioApp
-          onGoHome={() => setActivePanel("splash")}
-          onSwitchToCore={() => setActivePanel("core")}
+          onGoHome={() => navigate("splash")}
+          onSwitchToCore={() => navigate("core")}
           onOpenSettings={openSettings}
         />
       ) : (
         <Suspense fallback={<CoreFallback />}>
           <LazyClassicCoreApp
-            onGoHome={() => setActivePanel("splash")}
-            onSwitchToBrain={() => setActivePanel("brain")}
+            onGoHome={() => navigate("splash")}
+            onSwitchToBrain={() => navigate("brain")}
             onOpenSettings={openSettings}
           />
         </Suspense>

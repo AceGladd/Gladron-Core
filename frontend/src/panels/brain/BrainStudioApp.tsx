@@ -1,8 +1,10 @@
+import { Activity, Database, FileSearch, FolderPlus, Radar } from "lucide-react";
+import { Button, EmptyState, Skeleton } from "../../components/ui/primitives";
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import { LazyDiffModal } from "../../shared/LazyDiffModal";
-import { WindowTitleBar } from "../../components/shell/WindowTitleBar";
+import { StudioBar } from "../../components/shell/WindowTitleBar";
 import { useAuditStore } from "../../store/useAuditStore";
 import { useBrainFleetStore } from "../../store/useBrainFleetStore";
 import { useSessionStore } from "../../store/session";
@@ -30,6 +32,7 @@ export function BrainStudioApp({
   const [tab, setTab] = useState<BrainTab>("health");
   const sessionStatus = useSessionStore((s) => s.status);
 
+  const loading = useBrainFleetStore((s) => s.loading);
   const projects = useBrainFleetStore((s) => s.projects);
   const selectedId = useBrainFleetStore((s) => s.selectedId);
   const healthByProject = useBrainFleetStore((s) => s.healthByProject);
@@ -100,46 +103,22 @@ export function BrainStudioApp({
     });
   };
 
+  const project = projects.find((p) => p.id === selectedId);
+  const ledger = selectedId ? healthByProject[selectedId] : undefined;
+  const currentRadar = project && techRadar?.repo_root === project.repo_root ? techRadar : null;
+  const openAttach = (): void => document.getElementById("attach-path")?.focus();
+
   return (
     <div data-testid="brain-studio-app" className="flex h-screen flex-col bg-background text-foreground">
-      <WindowTitleBar
-        title="Gladron Brain Studio"
-        version="v2.0"
-        actions={
-          <>
-            {onGoHome && (
-              <button
-                type="button"
-                data-testid="go-home-btn"
-                onClick={onGoHome}
-                className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-              >
-                Home
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="switch-to-core-btn"
-              onClick={onSwitchToCore}
-              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-            >
-              Brain ⇄ Core
-            </button>
-            <button
-              type="button"
-              data-testid="open-settings-btn"
-              onClick={onOpenSettings}
-              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-            >
-              Settings
-            </button>
-          </>
-        }
-      />
+      <StudioBar mode="brain" project={project?.name} ready={sessionStatus === "ready"}
+        components={ledger?.components} onGoHome={onGoHome}
+        onSwitch={onSwitchToCore} onOpenSettings={onOpenSettings} />
 
       <div className="flex min-h-0 flex-1">
         <FleetSidebar
           projects={projects}
+          languages={currentRadar?.languages ?? []}
+          healthByProject={healthByProject}
           selectedId={selectedId}
           selectedIdes={selectedIdes}
           companionEnabled={companionEnabled}
@@ -148,80 +127,81 @@ export function BrainStudioApp({
           onUpgradeAll={upgradeAll}
         />
 
-        <main className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-          <IntegrationControls
-            selectedIdes={selectedIdes}
-            companionEnabled={companionEnabled}
-            includePhaseB={includePhaseB}
-            selectedModel={selectedModel}
-            effortTier={effortTier}
-            models={models}
-            disabled={!selectedId || isRunning}
-            onToggleIde={toggleIde}
-            onSelectAllIdes={() => setSelectedIdes(["antigravity", "codex", "claude", "gemini", "cursor", "opencode"])}
-            onRefreshModels={() => void loadModels()}
-            onToggleCompanion={setCompanionEnabled}
-            onTogglePhaseB={setIncludePhaseB}
-            onChangeModel={setSelectedModel}
-            onChangeEffort={setEffortTier}
-            onRunPipeline={handleRun}
-          />
-
-          <LivePipelineBanner
-            job={activeJob}
-            logs={jobLogs}
-            onCancel={() => void cancelActiveJob()}
-            onRetry={handleRun}
-          />
-
-          <div className="flex gap-2 border-b border-border pb-1 text-xs">
-            {(
-              [
-                ["health", "Health"],
-                ["radar", "Tech Radar"],
-                ["findings", "Findings"],
-                ["memory", "Memory"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                data-testid={`brain-tab-${key}`}
-                onClick={() => setTab(key)}
-                className={`rounded-t px-3 py-1 font-medium ${
-                  tab === key
-                    ? "border-b-2 border-accent text-foreground"
-                    : "text-muted hover:text-foreground"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {!selectedId ? (
-            <div className="rounded border border-dashed border-border p-6 text-center text-xs text-muted">
-              Attach a project from the sidebar to begin analysis and 6-IDE integration.
+        <main className="studio-main">
+          <div className="workspace">
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="text-[24px]">Project Doctor</h1>
+              {project && <span className="micro">Strict hooks · {project.name}</span>}
             </div>
-          ) : tab === "health" ? (
-            <ComponentHealthTab
-              ledger={healthByProject[selectedId] ?? null}
-              onReverify={() => void reverify(selectedId)}
-              onRollback={() => void rollback(selectedId)}
+            <LivePipelineBanner
+              job={activeJob}
+              logs={jobLogs}
+              onCancel={() => void cancelActiveJob()}
+              onRetry={handleRun}
+              ledger={healthByProject[activeJob?.project_id ?? ""]}
             />
-          ) : tab === "radar" ? (
-            <TechRadarTab
-              report={techRadar}
-              onRefresh={() => void loadTechRadar(selectedId, true)}
+            <IntegrationControls
+              probes={currentRadar?.toolchains}
+              selectedIdes={selectedIdes}
+              companionEnabled={companionEnabled}
+              includePhaseB={includePhaseB}
+              selectedModel={selectedModel}
+              effortTier={effortTier}
+              models={models}
+              disabled={!selectedId || isRunning}
+              onToggleIde={toggleIde}
+              onSelectAllIdes={() => setSelectedIdes(["antigravity", "codex", "claude", "gemini", "cursor", "opencode"])}
+              onRefreshModels={() => void loadModels()}
+              onToggleCompanion={setCompanionEnabled}
+              onTogglePhaseB={setIncludePhaseB}
+              onChangeModel={setSelectedModel}
+              onChangeEffort={setEffortTier}
+              onRunPipeline={handleRun}
             />
-          ) : tab === "findings" ? (
-            <AuditFindingsTab
-              findings={findingsReport?.findings ?? []}
-              onReviewDiff={openDiffModal}
-            />
-          ) : (
-            <MemoryInspectorTab projectId={selectedId} />
-          )}
+
+            <nav className="workspace-tabs" aria-label="Project Doctor">
+              {([
+                ["health", "Health", Activity],
+                ["radar", "Tech Radar", Radar],
+                ["findings", "Findings", FileSearch],
+                ["memory", "Memory", Database],
+              ] as const).map(([key, label, Icon]) => (
+                <button key={key} type="button" data-testid={`brain-tab-${key}`}
+                  aria-current={key === tab ? "page" : undefined} onClick={() => setTab(key)}>
+                  <Icon size={16} /> {label}
+                  {key === "findings" && findingsReport && <span className="chip">{findingsReport.findings.length}</span>}
+                </button>
+              ))}
+            </nav>
+            <div className="tab-page" key={tab}>
+              {!selectedId ? (
+                loading ? <Skeleton label="Loading projects…" /> : (
+                  <EmptyState title="Attach your first project" icon={<FolderPlus size={22} />}
+                    description="Choose a repository to scan its stack and verify your integrations."
+                    action={<Button variant="brand" onClick={openAttach}>Choose repository</Button>} />
+                )
+              ) : tab === "health" ? (
+                <ComponentHealthTab
+                  ledger={ledger ?? null}
+                  onUpgrade={upgradeAll}
+                  onReverify={() => void reverify(selectedId)}
+                  onRollback={() => void rollback(selectedId)}
+                />
+              ) : tab === "radar" ? (
+                <TechRadarTab
+                  report={techRadar}
+                  onRefresh={() => void loadTechRadar(selectedId, true)}
+                />
+              ) : tab === "findings" ? (
+                <AuditFindingsTab
+                  findings={findingsReport?.findings ?? []}
+                  onReviewDiff={openDiffModal}
+                />
+              ) : (
+                <MemoryInspectorTab key={selectedId} projectId={selectedId} />
+              )}
+            </div>
+          </div>
         </main>
       </div>
 
@@ -230,7 +210,8 @@ export function BrainStudioApp({
           finding={diffModalFinding}
           onReject={closeDiffModal}
           onApprove={async (content) => {
-            await approveAndApplyFinding(selectedId, diffModalFinding.id, content);
+            const applied = await approveAndApplyFinding(selectedId, diffModalFinding.id, content);
+            if (!applied) throw new Error("Patch could not be applied.");
           }}
         />
       )}

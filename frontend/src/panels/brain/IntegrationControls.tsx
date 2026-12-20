@@ -1,18 +1,29 @@
+import { Aperture, Check, CodeXml, Command, Cpu, Database, Orbit, RefreshCw, ScanLine, Sparkles, Terminal, TriangleAlert } from "lucide-react";
+import { Button } from "../../components/ui/primitives";
+import type { ToolchainProbe } from "../../api/brainApi";
 import type { ReactElement } from "react";
 
 import { ALL_IDES } from "../../api/brainApi";
 import type { BrainModelInfo, EffortTier, IdeName } from "../../api/brainApi";
 
-const IDE_LABELS: Record<IdeName, string> = {
-  antigravity: "Antigravity 2.0",
-  codex: "Codex Desktop/CLI",
-  claude: "Claude Code",
-  gemini: "Gemini CLI",
-  cursor: "Cursor / Grok Build",
-  opencode: "OpenCode V1/V2",
-};
+const IDE_CARDS = {
+  antigravity: ["Antigravity", "2.0", Aperture],
+  codex: ["Codex", "Desktop / CLI", Command],
+  claude: ["Claude Code", "CLI", Orbit],
+  gemini: ["Gemini", "CLI", Sparkles],
+  cursor: ["Cursor", "Grok Build", CodeXml],
+  opencode: ["OpenCode", "V1 / V2", Terminal],
+} as const;
 
-const EFFORT_TIERS: readonly EffortTier[] = ["low", "medium", "high", "xhigh"];
+const EFFORT_TIERS = [
+  ["low", "Low"], ["medium", "Med"], ["high", "High"], ["xhigh", "xHigh"],
+] as const;
+
+const sources = ["CLI Subscription", "API Key", "Local Ollama"] as const;
+function sourceOf(provider: string): typeof sources[number] {
+  if (provider === "ollama") return "Local Ollama";
+  return provider.endsWith("_cli") ? "CLI Subscription" : "API Key";
+}
 
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic · Claude",
@@ -38,6 +49,7 @@ interface IntegrationControlsProps {
   selectedModel: string;
   effortTier: EffortTier;
   models: BrainModelInfo[];
+  probes?: ToolchainProbe[] | undefined;
   disabled: boolean;
   onToggleIde: (ide: IdeName) => void;
   onSelectAllIdes?: () => void;
@@ -56,6 +68,7 @@ export function IntegrationControls({
   selectedModel,
   effortTier,
   models,
+  probes = [],
   disabled,
   onToggleIde,
   onSelectAllIdes,
@@ -70,172 +83,124 @@ export function IntegrationControls({
   const activeModel = safeModels.find(
     (m) => `${m.provider}:${m.id}` === selectedModel || m.id === selectedModel,
   );
+  const source = sourceOf(activeModel?.provider ?? selectedModel.split(":")[0] ?? "");
   const groupedModels = new Map<string, BrainModelInfo[]>();
   for (const m of safeModels) {
-    const existing = groupedModels.get(m.provider);
-    if (existing) {
-      existing.push(m);
-    } else {
-      groupedModels.set(m.provider, [m]);
-    }
+    if (sourceOf(m.provider) !== source) continue;
+    const items = groupedModels.get(m.provider) ?? [];
+    items.push(m);
+    groupedModels.set(m.provider, items);
   }
   const selectValue = activeModel ? `${activeModel.provider}:${activeModel.id}` : selectedModel;
+  const context = activeModel && "num_ctx" in activeModel ? activeModel.num_ctx : undefined;
 
   return (
-    <section
-      data-testid="integration-controls"
-      className="rounded-lg border border-border bg-surface p-3"
-    >
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-            6-IDE Adapter Matrix (Strict Hooks)
-          </span>
+    <section data-testid="integration-controls" className="surface integration" aria-label="Integration settings">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h2 className="text-lg">IDE integrations</h2>
+          <span className="chip font-mono">{selectedIdes.length} / {ALL_IDES.length}</span>
           {onSelectAllIdes && (
-            <button
-              type="button"
-              data-testid="select-all-ides-btn"
-              onClick={onSelectAllIdes}
-              className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground"
-            >
+            <Button size="sm" variant="ghost" data-testid="select-all-ides-btn" onClick={onSelectAllIdes}>
               All 6 IDEs
-            </button>
+            </Button>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <label className="flex cursor-pointer items-center gap-1.5">
-            <input
-              type="checkbox"
-              data-testid="companion-toggle"
-              checked={companionEnabled}
-              onChange={(e) => onToggleCompanion(e.target.checked)}
-            />
-            <span>codebase-memory-mcp companion</span>
-          </label>
-          <label className="flex cursor-pointer items-center gap-1.5">
-            <input
-              type="checkbox"
-              data-testid="phase-b-toggle"
-              checked={includePhaseB}
-              onChange={(e) => onTogglePhaseB(e.target.checked)}
-            />
-            <span>Include Phase B Read-Only Audit</span>
-          </label>
-        </div>
+        <label className="companion">
+          <Database size={16} />
+          <span><code>codebase-memory-mcp</code><small>Auto-dedupes search tools</small></span>
+          <input className="switch" type="checkbox" data-testid="companion-toggle" checked={companionEnabled}
+            onChange={(e) => onToggleCompanion(e.target.checked)} />
+        </label>
       </div>
-
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+      <div className="ide-grid">
         {ALL_IDES.map((ide) => {
           const on = selectedIdes.includes(ide);
+          const [name, detail, Icon] = IDE_CARDS[ide];
+          const probe = probes.find((p) => p.name.toLowerCase().includes(ide));
+          const detection = !probe ? "Detection unavailable" : probe.installed ? "Detected on disk" : "Not detected";
           return (
-            <button
-              key={ide}
-              type="button"
-              data-testid={`ide-card-${ide}`}
-              aria-pressed={on}
-              onClick={() => onToggleIde(ide)}
-              className={`rounded-md border px-2.5 py-2 text-left text-xs transition ${
-                on
-                  ? "border-accent bg-accent/15 text-foreground"
-                  : "border-border bg-background text-muted hover:text-foreground"
-              }`}
-            >
-              <div className="font-medium">{IDE_LABELS[ide]}</div>
-              <div className="text-[10px]">{on ? "Hooks + MCP Active" : "Off"}</div>
+            <button key={ide} type="button" data-testid={`ide-card-${ide}`} aria-pressed={on}
+              onClick={() => onToggleIde(ide)} className="ide-card" title={detection}>
+              <span className="flex w-full items-center justify-between">
+                <span className="ide-symbol"><Icon size={19} />
+                  <span aria-label={detection} role="img" className={probe?.installed ? "dot success" : "dot"} />
+                </span>
+                <span className="check-mark">{on && <Check size={12} strokeWidth={3} />}</span>
+              </span>
+              <strong>{name}</strong>
+              {ide === "codex" && on
+                ? <span className="flex items-center gap-1 text-warning"><TriangleAlert size={11} /> Trust /hooks</span>
+                : <span className="text-muted">{detail}</span>}
             </button>
           );
         })}
       </div>
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
-            aria-label="Audit model"
-            data-testid="brain-model-select"
-            value={selectValue}
-            onChange={(e) => onChangeModel(e.target.value)}
-            className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-          >
-            {safeModels.length === 0 && <option value={selectedModel}>{selectedModel}</option>}
-            {Array.from(groupedModels.entries()).map(([provider, items]) => (
-              <optgroup key={provider} label={PROVIDER_LABELS[provider] ?? provider}>
-                {items.map((m) => (
-                  <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>
-                    {m.display_name ?? m.id}
-                  </option>
-                ))}
-              </optgroup>
+      <div className="model-strip glass">
+        <label className="min-w-0">
+          <span className="micro">Source</span>
+          <select className="picker w-full" value={source} aria-label="Model source"
+            onChange={(e) => {
+              const model = safeModels.find((m) => sourceOf(m.provider) === e.target.value);
+              if (model) onChangeModel(`${model.provider}:${model.id}`);
+            }}>
+            {sources.map((item) => (
+              <option key={item} disabled={!safeModels.some((m) => sourceOf(m.provider) === item)}>{item}</option>
             ))}
           </select>
-          {onRefreshModels && (
-            <button
-              type="button"
-              data-testid="refresh-models-btn"
-              aria-label="Refresh models"
-              title="Refresh models"
-              onClick={onRefreshModels}
-              className="rounded border border-border px-1.5 py-1 text-[11px] text-muted hover:text-foreground"
-            >
-              ↻
-            </button>
-          )}
-
-          <div className="flex overflow-hidden rounded border border-border" role="group">
-            {EFFORT_TIERS.map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                data-testid={`effort-${tier}`}
-                onClick={() => onChangeEffort(tier)}
-                className={`px-2 py-1 text-[10px] uppercase ${
-                  effortTier === tier ? "bg-accent text-white" : "bg-background text-muted"
-                }`}
-              >
-                {tier}
-              </button>
-            ))}
+        </label>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2"><Cpu size={12} /><span className="micro">Model</span></div>
+          <div className="flex items-center gap-1">
+            <select aria-label="Audit model" data-testid="brain-model-select" value={selectValue}
+              onChange={(e) => onChangeModel(e.target.value)} className="picker flex-1 font-mono">
+              {!activeModel && <option value={selectedModel}>{selectedModel}</option>}
+              {Array.from(groupedModels.entries()).map(([provider, items]) => (
+                <optgroup key={provider} label={PROVIDER_LABELS[provider] ?? provider}>
+                  {items.map((m) => (
+                    <option key={m.id} value={`${m.provider}:${m.id}`}>{m.display_name ?? m.id}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            {onRefreshModels && (
+              <button type="button" data-testid="refresh-models-btn" aria-label="Refresh models"
+                title="Refresh models" onClick={onRefreshModels} className="icon-btn"><RefreshCw size={14} /></button>
+            )}
           </div>
-
-          {activeModel?.zdr_supported && (
-            <span
-              data-testid="badge-zdr"
-              className="rounded bg-emerald-600/20 px-1.5 py-0.5 text-[10px] text-emerald-400"
-            >
-              ZDR
-            </span>
-          )}
-          {activeModel?.retention_warning && (
-            <span
-              data-testid="badge-retention"
-              className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300"
-            >
-              30d Retention
-            </span>
-          )}
-          {activeModel?.price_cliff_tokens && (
-            <span
-              data-testid="badge-cliff"
-              className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300"
-            >
-              {Math.round(activeModel.price_cliff_tokens / 1000)}K Cliff
-            </span>
-          )}
-          {activeModel?.provider === "gemini" && (
-            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300">
-              API Key Only
-            </span>
-          )}
         </div>
-
-        <button
-          type="button"
-          data-testid="run-pipeline-btn"
-          disabled={disabled || selectedIdes.length === 0}
-          onClick={onRunPipeline}
-          className="rounded-md bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-        >
-          Deep Analyze, Integrate & Verify
-        </button>
+        <div>
+          <div className="micro">Reasoning effort</div>
+          <div className="segments" role="group" aria-label="Reasoning effort">
+            {EFFORT_TIERS.map(([tier, label]) => (
+              <button key={tier} type="button" data-testid={`effort-${tier}`} aria-pressed={effortTier === tier}
+                onClick={() => onChangeEffort(tier)}>{label}</button>
+            ))}
+            <button type="button" disabled title="Pro is unavailable for this pipeline">Pro</button>
+          </div>
+        </div>
+        <div className="model-notes flex flex-wrap gap-1.5">
+          {activeModel?.zdr_supported && <span data-testid="badge-zdr" className="chip success">ZDR</span>}
+          {activeModel?.retention_warning && (
+            <span data-testid="badge-retention" className="chip warning" title={activeModel.retention_warning}>30d Retention</span>
+          )}
+          {!!activeModel?.price_cliff_tokens && (
+            <span data-testid="badge-cliff" className="chip danger">{Math.round(activeModel.price_cliff_tokens / 1000)}K Cliff</span>
+          )}
+          {activeModel?.provider === "gemini" && <span className="chip">API Key Only</span>}
+          {typeof context === "number" && <span className="chip info font-mono">num_ctx {Math.round(context / 1024)}K</span>}
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold">
+          <input type="checkbox" data-testid="phase-b-toggle" className="switch" checked={includePhaseB}
+            onChange={(e) => onTogglePhaseB(e.target.checked)} />
+          Include Phase B Deep Audit <span className="chip">Read-only</span>
+        </label>
+        <Button data-testid="run-pipeline-btn" disabled={disabled || selectedIdes.length === 0}
+          icon={<ScanLine size={17} />} className="hero" onClick={onRunPipeline}>
+          Deep Analyze, Integrate &amp; Verify
+        </Button>
       </div>
     </section>
   );

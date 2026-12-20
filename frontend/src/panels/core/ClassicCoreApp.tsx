@@ -1,7 +1,10 @@
+import { Blocks, BookOpen, Braces, Network, RefreshCw } from "lucide-react";
+import { Button, EmptyState, Skeleton } from "../../components/ui/primitives";
+import { MemoryFiles } from "../brain/MemoryInspectorTab";
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
-import { WindowTitleBar } from "../../components/shell/WindowTitleBar";
+import { StudioBar } from "../../components/shell/WindowTitleBar";
 import { useBrainFleetStore } from "../../store/useBrainFleetStore";
 import { useCoreStore } from "../../store/useCoreStore";
 import { useSessionStore } from "../../store/session";
@@ -23,6 +26,8 @@ export function ClassicCoreApp({
   const selectedId = useBrainFleetStore((s) => s.selectedId);
   const loadFleet = useBrainFleetStore((s) => s.loadFleet);
 
+  const loading = useCoreStore((s) => s.loading);
+  const healthByProject = useBrainFleetStore((s) => s.healthByProject);
   const memoryFiles = useCoreStore((s) => s.memoryFiles);
   const hookLogs = useCoreStore((s) => s.hookLogs);
   const mcpInspect = useCoreStore((s) => s.mcpInspect);
@@ -39,96 +44,112 @@ export function ClassicCoreApp({
     }
   }, [selectedId, projects, loadAll]);
 
+  const project = projects.find((p) => p.id === selectedId) ?? projects[0];
+  const sections = [
+    ["memory", ".devbrain/ Inspector", BookOpen],
+    ["hooks", "Hook JSONL Log", Braces],
+    ["mcp", "MCP & SEP-2640 Skills", Network],
+  ] as const;
   return (
-    <div data-testid="classic-core-app" className="flex h-screen flex-col bg-background text-foreground">
-      <WindowTitleBar
-        title="Gladron Core Inspector"
-        version="v2.0"
-        actions={
-          <>
-            {onGoHome && (
-              <button
-                type="button"
-                data-testid="core-go-home-btn"
-                onClick={onGoHome}
-                className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-              >
-                Home
+    <div data-testid="classic-core-app" className="flex h-screen flex-col">
+      <StudioBar mode="core" project={project?.name} ready={sessionStatus === "ready"}
+        components={project ? healthByProject[project.id]?.components : undefined} onGoHome={onGoHome}
+        onSwitch={onSwitchToBrain} onOpenSettings={onOpenSettings} />
+      <div className="flex min-h-0 flex-1">
+        <aside className="rail">
+          <h2 className="micro">Core inspector</h2>
+          <nav className="space-y-1" aria-label="Core inspector">
+            {sections.map(([key, label, Icon]) => (
+              <button key={key} type="button" onClick={() => setSection(key)} className="nav-link"
+                aria-current={section === key ? "page" : undefined}>
+                <Icon size={16} />{label}
               </button>
-            )}
-            <button
-              type="button"
-              data-testid="switch-to-brain-btn"
-              onClick={onSwitchToBrain}
-              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-            >
-              Brain ⇄ Core
-            </button>
-            <button
-              type="button"
-              data-testid="core-open-settings-btn"
-              onClick={onOpenSettings}
-              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-            >
-              Settings
-            </button>
-          </>
-        }
-      />
-
-      <div className="flex gap-2 border-b border-border bg-surface px-4 py-1.5 text-xs">
-        {(
-          [
-            ["memory", ".devbrain/ Inspector"],
-            ["hooks", "Hook JSONL Log"],
-            ["mcp", "MCP & SEP-2640 Skills"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setSection(key)}
-            className={`rounded px-2.5 py-1 ${
-              section === key ? "bg-accent/15 text-foreground font-medium" : "text-muted"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <main className="flex-1 overflow-auto p-4 text-xs">
-        {section === "memory" && (
-          <div className="space-y-3">
-            {Object.keys(memoryFiles).length === 0 ? (
-              <div className="text-muted">No `.devbrain/` files loaded.</div>
-            ) : (
-              Object.entries(memoryFiles).map(([name, text]) => (
-                <div key={name} className="rounded border border-border bg-surface p-3">
-                  <div className="mb-1 font-mono font-semibold">{name}</div>
-                  <pre className="max-h-48 overflow-auto bg-background p-2 font-mono text-[11px]">
-                    {text}
-                  </pre>
-                </div>
-              ))
-            )}
+            ))}
+          </nav>
+        </aside>
+        <main className="studio-main">
+          <div className="workspace">
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="text-[24px]">
+                {section === "hooks" ? "Hook JSONL Decision Log" : section === "memory" ? "Project memory" : "MCP & SEP-2640 Skills"}
+              </h1>
+              {project && <Button variant="secondary" size="sm" icon={<RefreshCw size={13} />}
+                disabled={loading} onClick={() => void loadAll(project.id)}>Refresh</Button>}
+            </div>
+            {loading ? <Skeleton label="Loading inspector…" /> : !project ? (
+              <EmptyState title="No project attached" description="Attach a project in Brain to inspect its memory, hooks and tools."
+                action={<Button onClick={onSwitchToBrain}>Open Brain</Button>} />
+            ) : section === "memory" ? (
+              <MemoryFiles key={project.id} files={memoryFiles} />
+            ) : section === "hooks" ? (
+              <HookTable logs={hookLogs} />
+            ) : mcpInspect ? (
+              <div className="grid gap-4 lg:grid-cols-2">
+                <article className="tile lg:col-span-2">
+                  <h2 className="mb-3 flex items-center gap-2 text-base"><Network size={17} />server/discover</h2>
+                  <pre className="console max-h-60 overflow-auto p-3 text-xs">{JSON.stringify(mcpInspect.discover, null, 2)}</pre>
+                </article>
+                <InspectorList title="MCP tools" items={mcpInspect.tools} />
+                <InspectorList title="SEP-2640 Skills" items={mcpInspect.skills} />
+              </div>
+            ) : <EmptyState title="MCP inspector idle." description="Refresh to request server discovery." />}
           </div>
-        )}
+        </main>
+      </div>
+    </div>
+  );
+}
 
-        {section === "hooks" && (
-          <pre className="rounded border border-border bg-surface p-3 font-mono text-[11px]">
-            {hookLogs.length === 0
-              ? "No hook decisions recorded yet."
-              : hookLogs.map((l) => JSON.stringify(l)).join("\n")}
-          </pre>
-        )}
+type Entry = Record<string, unknown>;
 
-        {section === "mcp" && (
-          <pre className="rounded border border-border bg-surface p-3 font-mono text-[11px]">
-            {mcpInspect ? JSON.stringify(mcpInspect, null, 2) : "MCP inspector idle."}
-          </pre>
-        )}
-      </main>
+function field(item: Entry, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = item[key];
+    if (typeof value === "string" || typeof value === "number") return String(value);
+  }
+  return "—";
+}
+
+function InspectorList({ title, items }: { title: string; items: Entry[] }): ReactElement {
+  return (
+    <section className="tile space-y-2">
+      <h2 className="mb-3 flex items-center gap-2 text-base"><Blocks size={17} />{title} <span className="chip">{items.length}</span></h2>
+      {!items.length && <p className="text-muted">No entries reported.</p>}
+      {items.map((entry, i) => (
+        <details key={i} className="console p-3 text-xs">
+          <summary className="font-mono">{field(entry, "name", "id", "title")}</summary>
+          <pre className="mt-2 text-muted">{JSON.stringify(entry, null, 2)}</pre>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+function HookTable({ logs }: { logs: Entry[] }): ReactElement {
+  if (!logs.length) return <EmptyState title="No hook decisions recorded yet." icon={<Braces size={20} />}
+    description="Refresh after running a managed IDE hook." />;
+  return (
+    <div className="surface max-h-[75vh] overflow-auto">
+      <table aria-label="Hook decisions" className="studio-table font-mono text-xs">
+        <thead><tr><th>Time</th><th>Decision</th><th>Hook</th><th>Latency</th><th>Record</th></tr></thead>
+        <tbody>
+          {logs.map((entry, i) => {
+            const decision = field(entry, "decision", "action", "verdict").toUpperCase();
+            const latency = field(entry, "latency_ms", "duration_ms", "elapsed_ms");
+            return (
+              <tr key={i}>
+                <td>{field(entry, "timestamp", "ts", "time")}</td>
+                <td><span className={`chip ${decision === "ALLOW" ? "success" : decision === "DENY" ? "danger" : "neutral"}`}>
+                  {decision}
+                </span></td>
+                <td>{field(entry, "hook", "event", "tool", "tool_name")}</td>
+                <td>{latency}{latency !== "—" && " ms"}</td>
+                <td><details><summary>JSONL</summary><pre className="mt-2 max-w-md">{JSON.stringify(entry)}</pre></details></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

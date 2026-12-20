@@ -1,3 +1,5 @@
+import { BrainCircuit, ChevronRight, FolderGit2, House, Layers3, Minus, Settings2, Square, X } from "lucide-react";
+import type { ComponentHealth } from "../../api/brainApi";
 import type { ReactElement, ReactNode } from "react";
 
 interface TauriInternalsBridge {
@@ -28,81 +30,89 @@ export interface WindowTitleBarProps {
   title: string;
   version?: string;
   actions?: ReactNode;
+  center?: ReactNode;
+  project?: string | undefined;
 }
 
 export function WindowTitleBar({
-  title,
-  version = "v2.0",
-  actions,
+  title, version = "v2.0", actions, center, project,
 }: WindowTitleBarProps): ReactElement {
   return (
-    <header
-      data-testid="window-titlebar"
-      data-tauri-drag-region=""
-      className="agy-titlebar-drag flex h-10 shrink-0 select-none items-center justify-between border-b border-border bg-surface px-3"
-    >
-      <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground">
-        <img src="/gladron_core_logo.png" alt="" width={22} height={16} />
+    <header data-testid="window-titlebar" data-tauri-drag-region="" className="chrome agy-titlebar-drag">
+      <div data-tauri-drag-region="" className="chrome-brand">
+        <img src="/gladron_core_logo.png" alt="" width={28} height={20} />
         <span className="truncate">{title}</span>
-        {version && (
-          <span className="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-accent">
-            {version}
+        {version && <span className="font-mono text-[11px] text-muted">{version}</span>}
+        {project && (
+          <span className="crumb">
+            <ChevronRight size={14} /><FolderGit2 size={14} /><span className="truncate">{project}</span>
           </span>
         )}
       </div>
-
-      <div
-        data-tauri-drag-region=""
-        className="h-full min-w-4 flex-1"
-      />
-
-      <div className="agy-titlebar-nodrag flex shrink-0 items-center gap-2">
+      {center}
+      <div className="agy-titlebar-nodrag ml-auto flex shrink-0 items-center gap-1">
         {actions}
-
-        <div
-          data-testid="window-controls"
-          className="agy-titlebar-nodrag ml-1 flex shrink-0 items-center gap-0.5 border-l border-border pl-2"
-        >
-          <button
-            type="button"
-            data-testid="window-minimize"
-            aria-label="Minimize window"
-            title="Minimize window"
-            onClick={() => invokeWindowCommand("plugin:window|minimize")}
-            className="agy-titlebar-nodrag inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted transition-colors hover:bg-muted/20 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <path d="M2.5 6.5H9.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-            </svg>
+        <div data-testid="window-controls" className="agy-titlebar-nodrag ml-2 flex border-l border-border pl-2">
+          <button type="button" data-testid="window-minimize" aria-label="Minimize window" title="Minimize window"
+            onClick={() => invokeWindowCommand("plugin:window|minimize")} className="icon-btn">
+            <Minus size={15} />
           </button>
-
-          <button
-            type="button"
-            data-testid="window-maximize"
-            aria-label="Maximize window"
-            title="Maximize window"
-            onClick={() => invokeWindowCommand("plugin:window|toggle_maximize")}
-            className="agy-titlebar-nodrag inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted transition-colors hover:bg-muted/20 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <rect x="2.5" y="2.5" width="7" height="7" rx="0.75" stroke="currentColor" strokeWidth="1.2" />
-            </svg>
+          <button type="button" data-testid="window-maximize" aria-label="Maximize window" title="Maximize window"
+            onClick={() => invokeWindowCommand("plugin:window|toggle_maximize")} className="icon-btn">
+            <Square size={12} />
           </button>
-
-          <button
-            type="button"
-            data-testid="window-close"
-            aria-label="Close window"
-            title="Close window"
-            onClick={() => invokeWindowCommand("plugin:window|close")}
-            className="agy-titlebar-nodrag inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted transition-colors hover:bg-[#e11d48] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-            </svg>
+          <button type="button" data-testid="window-close" aria-label="Close window" title="Close window"
+            onClick={() => invokeWindowCommand("plugin:window|close")} className="icon-btn close">
+            <X size={16} />
           </button>
         </div>
       </div>
     </header>
+  );
+}
+
+interface StudioBarProps {
+  mode: "brain" | "core";
+  project: string | undefined;
+  ready: boolean;
+  components: ComponentHealth[] | undefined;
+  onGoHome: (() => void) | undefined;
+  onSwitch: () => void;
+  onOpenSettings: () => void;
+}
+
+export function StudioBar({
+  mode, project, ready, components, onGoHome, onSwitch, onOpenSettings,
+}: StudioBarProps): ReactElement {
+  const brain = mode === "brain";
+  const edge = components?.find((c) => /edge_binary|gladron-edge/i.test(c.id + " " + c.label));
+  const state = !ready ? "Connecting…" : edge?.status === "GREEN" ? `${edge.latency_ms}ms`
+    : edge?.status === "FAIL" ? "Failed" : edge?.status === "ACTION_REQUIRED" ? "Action" : "Session ready";
+  return (
+    <WindowTitleBar
+      title={brain ? "Gladron Brain Studio" : "Gladron Core Inspector"}
+      version="" project={project}
+      center={
+        <nav aria-label="Workspace mode" className="mode-nav agy-titlebar-nodrag" data-mode={mode}>
+          <button type="button" aria-pressed={brain} data-testid={brain ? undefined : "switch-to-brain-btn"}
+            onClick={brain ? undefined : onSwitch}><BrainCircuit size={15} /> Brain</button>
+          <button type="button" aria-pressed={!brain} data-testid={brain ? "switch-to-core-btn" : undefined}
+            onClick={brain ? onSwitch : undefined}><Layers3 size={15} /> Core</button>
+        </nav>
+      }
+      actions={
+        <>
+          <span className="edge-status" role="status" title="gladron-edge · Last verification latency">
+            <span className="dot" data-status={ready ? edge?.status : undefined} /> edge · {state}
+          </span>
+          {onGoHome && (
+            <button type="button" data-testid={brain ? "go-home-btn" : "core-go-home-btn"}
+              onClick={onGoHome} aria-label="Home" title="Home" className="icon-btn"><House size={16} /></button>
+          )}
+          <button type="button" data-testid={brain ? "open-settings-btn" : "core-open-settings-btn"}
+            onClick={onOpenSettings} aria-label="Settings" title="Settings" className="icon-btn"><Settings2 size={17} /></button>
+        </>
+      }
+    />
   );
 }

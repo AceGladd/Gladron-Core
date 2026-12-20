@@ -1,3 +1,4 @@
+import { Search, X } from 'lucide-react';
 import React, {
   useEffect,
   useId,
@@ -114,7 +115,7 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
-      className={`m-auto open:flex flex-col max-h-[88vh] rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-0 text-[var(--color-fg)] shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm focus:outline-none ${MODAL_SIZES[size]}`}
+      className={`studio-modal m-auto open:flex flex-col max-h-[88vh] rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-0 text-[var(--color-fg)] shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm focus:outline-none ${MODAL_SIZES[size]}`}
     >
       <div className="flex min-h-0 flex-1 flex-col p-6">
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] pb-3">
@@ -127,7 +128,7 @@ export function Modal({
             aria-label="Close dialog"
             className="cursor-pointer rounded p-1 text-[var(--color-fg-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-fg)] focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
           >
-            ✕
+            <X size={17} />
           </button>
         </div>
 
@@ -211,7 +212,7 @@ export function Tabs({
       <div
         role="tablist"
         aria-orientation="horizontal"
-        className="flex border-b border-[var(--color-border)] gap-2"
+        className="workspace-tabs flex border-b border-[var(--color-border)] gap-2"
       >
         {tabs.map((tab, idx) => {
           const isActive = tab.id === activeId;
@@ -229,9 +230,9 @@ export function Tabs({
               tabIndex={isActive ? 0 : -1}
               onClick={() => onChange(tab.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
-              className={`flex items-center gap-2 border-b-2 px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] ${
+              className={`flex items-center gap-2 border-b-2 px-3.5 py-2 text-sm font-medium motion-safe:transition-colors cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] ${
                 isActive
-                  ? 'border-[var(--color-accent)] text-[var(--color-accent)]'
+                  ? 'border-[var(--color-accent)] text-foreground'
                   : 'border-transparent text-[var(--color-fg-muted)] hover:border-[var(--color-border)] hover:text-[var(--color-fg)]'
               }`}
             >
@@ -300,7 +301,7 @@ export function Table<T>({
     <div
       className={`overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] ${className ?? ''}`.trim()}
     >
-      <table className="w-full border-collapse text-left text-sm text-[var(--color-fg)]">
+      <table className="studio-table w-full border-collapse text-left text-sm text-[var(--color-fg)]">
         <caption className="sr-only">{caption}</caption>
         <thead className="sticky top-0 z-10 border-b border-[var(--color-border)] bg-[var(--color-surface)] font-semibold text-[var(--color-fg-muted)]">
           <tr>
@@ -557,7 +558,7 @@ export function CommandPalette({
     >
       <div className="flex items-center border-b border-[var(--color-border)] px-4 py-3">
         <span className="mr-3 text-lg text-[var(--color-fg-muted)]" aria-hidden="true">
-          🔍
+          <Search size={16} />
         </span>
         <input
           ref={inputRef}
@@ -608,7 +609,7 @@ export function CommandPalette({
                 }}
                 className={`flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm transition-colors ${
                   isSelected
-                    ? 'bg-[var(--color-accent)] text-[var(--color-bg)]'
+                    ? 'bg-primary/15 text-foreground'
                     : 'text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]'
                 }`}
               >
@@ -617,7 +618,7 @@ export function CommandPalette({
                   <span
                     className={`text-xs ${
                       isSelected
-                        ? 'text-[var(--color-bg)]/80'
+                        ? 'text-muted'
                         : 'text-[var(--color-fg-muted)]'
                     }`}
                   >

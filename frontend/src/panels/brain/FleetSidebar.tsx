@@ -1,11 +1,15 @@
+import { FolderOpen, Layers3, Plus, RefreshCw } from "lucide-react";
+import { Button, displayFile } from "../../components/ui/primitives";
 import { useState } from "react";
 import type { ReactElement } from "react";
 
 import { pickFolder } from "../../api/brainApi";
-import type { FleetProject, IdeName } from "../../api/brainApi";
+import type { FleetProject, IdeName, ProjectHealthLedger } from "../../api/brainApi";
 
 interface FleetSidebarProps {
   projects: FleetProject[];
+  languages: string[];
+  healthByProject: Record<string, ProjectHealthLedger>;
   selectedId: string | null;
   selectedIdes: IdeName[];
   companionEnabled: boolean;
@@ -14,121 +18,89 @@ interface FleetSidebarProps {
   onUpgradeAll: () => Promise<void>;
 }
 
-function dotColor(status: string): string {
-  if (status === "GREEN") return "bg-emerald-500";
-  if (status === "ACTION_REQUIRED") return "bg-amber-400";
-  if (status === "FAIL") return "bg-rose-500";
-  return "bg-muted";
-}
+const abbreviations: Record<string, string> = { TypeScript: "TS", JavaScript: "JS", Python: "Py" };
 
 export function FleetSidebar({
-  projects,
-  selectedId,
-  selectedIdes,
-  companionEnabled,
-  onSelect,
-  onAttach,
-  onUpgradeAll,
+  projects, selectedId, selectedIdes, companionEnabled, languages, healthByProject, onSelect, onAttach, onUpgradeAll,
 }: FleetSidebarProps): ReactElement {
   const [manualPath, setManualPath] = useState("");
   const [busy, setBusy] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
+  const [error, setError] = useState("");
 
   const handleBrowse = (): void => {
+    setError("");
     void pickFolder()
       .then((res) => {
-        if (res.path) {
-          setManualPath(res.path);
-        }
+        if (res.path) setManualPath(res.path);
       })
-      .catch(() => undefined);
+      .catch(() => setError("Folder picker unavailable. Enter a repository path."));
   };
 
   const handleAttach = (): void => {
     const trimmed = manualPath.trim();
-    if (!trimmed) return;
+    if (!trimmed || busy) return;
+    setError("");
     setBusy(true);
     void onAttach(trimmed, selectedIdes, companionEnabled)
       .then(() => setManualPath(""))
+      .catch(() => setError("Could not attach project. Check the repository path."))
       .finally(() => setBusy(false));
   };
 
-  return (
-    <aside
-      data-testid="fleet-sidebar"
-      className="flex w-64 shrink-0 flex-col border-r border-border bg-surface p-3"
-    >
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-          Project Fleet
-        </span>
-        <button
-          type="button"
-          data-testid="fleet-upgrade-all-btn"
-          onClick={() => void onUpgradeAll()}
-          className="rounded border border-border px-2 py-0.5 text-[10px] hover:bg-muted/20"
-        >
-          Upgrade All
-        </button>
-      </div>
+  const handleUpgrade = (): void => {
+    setError("");
+    setUpgrading(true);
+    void onUpgradeAll()
+      .catch(() => setError("Fleet upgrade failed. Check the project health reports."))
+      .finally(() => setUpgrading(false));
+  };
 
-      <div className="flex-1 space-y-1 overflow-y-auto">
-        {projects.length === 0 && (
-          <div className="rounded border border-dashed border-border p-3 text-xs text-muted">
-            No projects attached yet.
-          </div>
-        )}
+  return (
+    <aside data-testid="fleet-sidebar" className="rail">
+      <div className="flex items-center gap-2">
+        <Layers3 size={16} className="text-muted" />
+        <h2 className="micro">Project Fleet</h2>
+        <span className="chip ml-auto font-mono">{projects.length}</span>
+      </div>
+      <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); handleAttach(); }}>
+        <div className="flex items-center gap-1">
+          <input type="text" id="attach-path" data-testid="attach-repo-input" autoComplete="off" spellCheck={false}
+            value={manualPath} onChange={(e) => setManualPath(e.target.value)}
+            aria-label="Repository path" placeholder="Repository path" className="field flex-1 font-mono" />
+          <button type="button" onClick={handleBrowse} className="icon-btn" title="Browse" aria-label="Browse">
+            <FolderOpen size={17} />
+          </button>
+        </div>
+        <Button type="submit" variant="brand" data-testid="attach-project-btn" icon={<Plus size={16} />}
+          className="w-full" loading={busy} disabled={!manualPath.trim()}>Attach Project</Button>
+      </form>
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-1">
+        {projects.length === 0 && <p className="text-center text-xs text-muted">No projects attached yet.</p>}
         {projects.map((p) => {
           const active = p.id === selectedId;
+          const status = healthByProject[p.id]?.overall_status ?? p.last_health_status;
+          const stack = active && languages.length ? languages : p.selected_ides;
           return (
-            <button
-              key={p.id}
-              type="button"
-              data-testid={`fleet-project-${p.id}`}
-              onClick={() => onSelect(p.id)}
-              className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-2 text-left text-xs ${
-                active
-                  ? "border-accent bg-accent/10 text-foreground"
-                  : "border-transparent hover:bg-muted/10 text-foreground"
-              }`}
-            >
-              <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor(p.last_health_status)}`} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{p.name}</div>
-                <div className="truncate text-[10px] text-muted">{p.last_health_status}</div>
-              </div>
+            <button key={p.id} type="button" data-testid={`fleet-project-${p.id}`} onClick={() => onSelect(p.id)}
+              className="project-row" aria-current={active ? "page" : undefined}>
+              <span className="flex items-center gap-2.5">
+                <span className="dot" data-status={status} role="img" aria-label={status} title={status} />
+                <strong className="truncate text-sm">{p.name}</strong>
+              </span>
+              <code className="my-1 block truncate text-[11px] text-muted">{displayFile(p.repo_root)}</code>
+              <span className="mt-2 flex flex-wrap gap-1">
+                {stack.slice(0, 3).map((item) => (
+                  <span key={item} className="chip capitalize">{abbreviations[item] ?? item}</span>
+                ))}
+              </span>
             </button>
           );
         })}
       </div>
-
-      <div className="mt-3 space-y-1.5 border-t border-border pt-3">
-        <input
-          type="text"
-          data-testid="attach-repo-input"
-          value={manualPath}
-          onChange={(e) => setManualPath(e.target.value)}
-          aria-label="Repository path"
-          className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-        />
-        <div className="flex gap-1.5">
-          <button
-            type="button"
-            onClick={handleBrowse}
-            className="flex-1 rounded border border-border px-2 py-1 text-[11px] hover:bg-muted/20"
-          >
-            Browse
-          </button>
-          <button
-            type="button"
-            data-testid="attach-project-btn"
-            disabled={busy || !manualPath.trim()}
-            onClick={handleAttach}
-            className="flex-1 rounded bg-accent px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
-          >
-            + Attach
-          </button>
-        </div>
-      </div>
+      <Button variant="secondary" data-testid="fleet-upgrade-all-btn" onClick={handleUpgrade}
+        loading={upgrading} icon={<RefreshCw size={14} />}>Fleet Upgrade All</Button>
     </aside>
   );
 }

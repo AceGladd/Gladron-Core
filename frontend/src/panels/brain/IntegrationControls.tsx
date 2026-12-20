@@ -118,6 +118,7 @@ export function IntegrationControls({
     activeModel?.provider ?? selectedModel.split(":")[0] ?? availableProviders[0] ?? "";
   const providerModels = safeModels.filter((m) => m.provider === activeProvider);
   const selectValue = activeModel ? `${activeModel.provider}:${activeModel.id}` : selectedModel;
+  const supportsEffort = activeProvider.endsWith("_cli");
   const context = activeModel && "num_ctx" in activeModel ? activeModel.num_ctx : undefined;
 
   return (
@@ -292,16 +293,18 @@ export function IntegrationControls({
             )}
           </div>
         </div>
-        <div>
-          <div className="micro">Reasoning effort</div>
-          <div className="segments" role="group" aria-label="Reasoning effort">
-            {EFFORT_TIERS.map(([tier, label]) => (
-              <button key={tier} type="button" data-testid={`effort-${tier}`} aria-pressed={effortTier === tier}
-                onClick={() => onChangeEffort(tier)}>{label}</button>
-            ))}
-            <button type="button" disabled title="Pro is unavailable for this pipeline">Pro</button>
+        {supportsEffort && (
+          <div>
+            <div className="micro">Reasoning effort</div>
+            <div className="segments" role="group" aria-label="Reasoning effort">
+              {EFFORT_TIERS.map(([tier, label]) => (
+                <button key={tier} type="button" data-testid={`effort-${tier}`} aria-pressed={effortTier === tier}
+                  onClick={() => onChangeEffort(tier)}>{label}</button>
+              ))}
+              <button type="button" disabled title="Pro is unavailable for this pipeline">Pro</button>
+            </div>
           </div>
-        </div>
+        )}
         <div className="model-notes flex flex-wrap gap-1.5">
           {activeModel?.zdr_supported && <span data-testid="badge-zdr" className="chip success">ZDR</span>}
           {activeModel?.retention_warning && (

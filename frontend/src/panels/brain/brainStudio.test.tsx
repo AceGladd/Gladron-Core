@@ -19,7 +19,7 @@ describe("Gladron Brain Studio components", () => {
     const onSelectAll = vi.fn();
     const changeEffort = vi.fn();
     const changeModel = vi.fn();
-    const { container } = render(
+    const { container, rerender } = render(
       <IntegrationControls
         selectedIdes={["antigravity", "codex"]}
         companionEnabled={false}
@@ -91,6 +91,45 @@ describe("Gladron Brain Studio components", () => {
     fireEvent.change(sourceSelect, { target: { value: "codex_cli" } });
     expect(changeModel).toHaveBeenCalledWith("codex_cli:gpt-6.2-sol");
 
+    expect(screen.queryByTestId("effort-xhigh")).toBeNull();
+    rerender(
+      <IntegrationControls
+        selectedIdes={["antigravity", "codex"]}
+        companionEnabled={false}
+        includePhaseB={true}
+        selectedModel="codex_cli:gpt-6.2-sol"
+        effortTier="high"
+        models={[
+          {
+            id: "claude-haiku-5-5",
+            provider: "anthropic",
+            zdr_supported: true,
+            retention_warning: "30d",
+            price_cliff_tokens: 100000,
+          },
+          {
+            id: "gpt-6.3-astra",
+            provider: "openai",
+          },
+          {
+            id: "gemini-4-neon",
+            provider: "gemini",
+          },
+          {
+            id: "gpt-6.2-sol",
+            provider: "codex_cli",
+          },
+        ]}
+        disabled={false}
+        onToggleIde={onToggleIde}
+        onSelectAllIdes={onSelectAll}
+        onToggleCompanion={vi.fn()}
+        onTogglePhaseB={vi.fn()}
+        onChangeModel={changeModel}
+        onChangeEffort={changeEffort}
+        onRunPipeline={vi.fn()}
+      />,
+    );
     fireEvent.click(screen.getByTestId("effort-xhigh"));
     expect(changeEffort).toHaveBeenCalledWith("xhigh");
     expect(screen.getByRole("button", { name: "Pro" })).toBeDisabled();

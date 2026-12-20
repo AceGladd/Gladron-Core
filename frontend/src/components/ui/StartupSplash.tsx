@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import type { ReactElement } from "react";
 
+import { WindowTitleBar } from "../shell/WindowTitleBar";
+
 interface StartupSplashProps {
   ready: boolean;
   rememberChoice?: boolean;
@@ -38,14 +40,16 @@ export function StartupSplash({
 
   return (
     <div
-      className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-foreground"
+      className="flex h-screen flex-col bg-background text-foreground"
       data-testid="startup-splash"
     >
+      <WindowTitleBar title="Gladron Core" version="v2.0" />
+      <div className="flex flex-1 flex-col items-center justify-center p-6">
       <div className="mb-4 flex items-center gap-3">
         <img src="/gladron_core_logo.png" alt="Gladron logo" width={64} height={46} />
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
-            Gladron <span className="text-accent">v2</span>
+            Gladron <span className="text-accent">v2.0</span>
           </h1>
           <div
             role="status"
@@ -105,6 +109,7 @@ export function StartupSplash({
         />
         Remember my choice on next launch
       </label>
+      </div>
     </div>
   );
 }

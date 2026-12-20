@@ -27,11 +27,13 @@ describe("Gladron v2 Dual-Panel App shell", () => {
 
     fireEvent.click(screen.getByTestId("launch-brain-card"));
     expect(screen.getByTestId("brain-studio-app")).toBeInTheDocument();
+    expect(screen.getByTestId("window-controls")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("switch-to-core-btn"));
     await waitFor(() => {
       expect(screen.getByTestId("classic-core-app")).toBeInTheDocument();
     });
+    expect(screen.getByTestId("window-controls")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("switch-to-brain-btn"));
     expect(screen.getByTestId("brain-studio-app")).toBeInTheDocument();

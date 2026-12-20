@@ -27,6 +27,7 @@ interface AuditState {
   findingsReport: PhaseBReport | null;
   diffModalFinding: AuditFinding | null;
   toggleIde: (ide: IdeName) => void;
+  setSelectedIdes: (ides: IdeName[]) => void;
   setCompanionEnabled: (enabled: boolean) => void;
   setIncludePhaseB: (enabled: boolean) => void;
   setSelectedModel: (modelId: string) => void;
@@ -43,7 +44,7 @@ export const useAuditStore = create<AuditState>((set, get) => ({
   selectedIdes: [...ALL_IDES],
   companionEnabled: false,
   includePhaseB: false,
-  selectedModel: "claude-sonnet-5-5",
+  selectedModel: "anthropic:claude-sonnet-5-5",
   effortTier: "medium",
   models: [],
   techRadar: null,
@@ -55,6 +56,7 @@ export const useAuditStore = create<AuditState>((set, get) => ({
     const next = cur.includes(ide) ? cur.filter((x) => x !== ide) : [...cur, ide];
     set({ selectedIdes: next });
   },
+  setSelectedIdes: (ides) => set({ selectedIdes: [...ides] }),
   setCompanionEnabled: (enabled) => set({ companionEnabled: enabled }),
   setIncludePhaseB: (enabled) => set({ includePhaseB: enabled }),
   setSelectedModel: (modelId) => set({ selectedModel: modelId }),
@@ -63,7 +65,21 @@ export const useAuditStore = create<AuditState>((set, get) => ({
   loadModels: async () => {
     try {
       const data = await fetchBrainModels();
-      set({ models: data.models });
+      const loaded = Array.isArray(data.models) ? data.models : [];
+      const cur = get().selectedModel;
+      const matches = loaded.some(
+        (m) => `${m.provider}:${m.id}` === cur || m.id === cur,
+      );
+      let nextModel = cur;
+      if (!matches && loaded.length > 0) {
+        const preferred =
+          loaded.find((m) => m.provider === "anthropic" && m.id === "claude-sonnet-5-5") ??
+          loaded[0];
+        if (preferred) {
+          nextModel = `${preferred.provider}:${preferred.id}`;
+        }
+      }
+      set({ models: loaded, selectedModel: nextModel });
     } catch {
       set({ models: [] });
     }

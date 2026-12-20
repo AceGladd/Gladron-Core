@@ -31,6 +31,7 @@ function CoreFallback(): ReactElement {
 
 export function App(): ReactElement {
   const sessionStatus = useSessionStore((s) => s.status);
+  const bootstrap = useSessionStore((s) => s.bootstrap);
   const connectStream = useSessionStore((s) => s.connectStream);
   const theme = useSettingsStore((s) => s.theme);
 
@@ -52,8 +53,13 @@ export function App(): ReactElement {
 
   useEffect(() => {
     if (isMiniRoute) return;
+    void bootstrap().catch(() => undefined);
+  }, [isMiniRoute, bootstrap]);
+
+  useEffect(() => {
+    if (isMiniRoute || sessionStatus !== "ready") return;
     void connectStream().catch(() => undefined);
-  }, [isMiniRoute, connectStream]);
+  }, [isMiniRoute, sessionStatus, connectStream]);
 
   if (isMiniRoute) {
     return <MiniWidget projectId="default" />;
@@ -77,12 +83,14 @@ export function App(): ReactElement {
         />
       ) : activePanel === "brain" ? (
         <BrainStudioApp
+          onGoHome={() => setActivePanel("splash")}
           onSwitchToCore={() => setActivePanel("core")}
           onOpenSettings={openSettings}
         />
       ) : (
         <Suspense fallback={<CoreFallback />}>
           <LazyClassicCoreApp
+            onGoHome={() => setActivePanel("splash")}
             onSwitchToBrain={() => setActivePanel("brain")}
             onOpenSettings={openSettings}
           />

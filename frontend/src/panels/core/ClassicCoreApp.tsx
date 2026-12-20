@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
+import { WindowTitleBar } from "../../components/shell/WindowTitleBar";
 import { useBrainFleetStore } from "../../store/useBrainFleetStore";
 import { useCoreStore } from "../../store/useCoreStore";
+import { useSessionStore } from "../../store/session";
 
 interface ClassicCoreAppProps {
+  onGoHome?: () => void;
   onSwitchToBrain: () => void;
   onOpenSettings: () => void;
 }
 
 export function ClassicCoreApp({
+  onGoHome,
   onSwitchToBrain,
   onOpenSettings,
 }: ClassicCoreAppProps): ReactElement {
   const [section, setSection] = useState<"memory" | "hooks" | "mcp">("memory");
+  const sessionStatus = useSessionStore((s) => s.status);
   const projects = useBrainFleetStore((s) => s.projects);
   const selectedId = useBrainFleetStore((s) => s.selectedId);
   const loadFleet = useBrainFleetStore((s) => s.loadFleet);
@@ -25,7 +30,7 @@ export function ClassicCoreApp({
 
   useEffect(() => {
     void loadFleet();
-  }, [loadFleet]);
+  }, [loadFleet, sessionStatus]);
 
   useEffect(() => {
     const pid = selectedId ?? projects[0]?.id;
@@ -36,30 +41,40 @@ export function ClassicCoreApp({
 
   return (
     <div data-testid="classic-core-app" className="flex h-screen flex-col bg-background text-foreground">
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-surface px-4">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <img src="/gladron_core_logo.png" alt="" width={24} height={18} />
-          <span>Gladron Core Inspector</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-testid="switch-to-brain-btn"
-            onClick={onSwitchToBrain}
-            className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-          >
-            Brain ⇄ Core
-          </button>
-          <button
-            type="button"
-            data-testid="core-open-settings-btn"
-            onClick={onOpenSettings}
-            className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-          >
-            Settings
-          </button>
-        </div>
-      </header>
+      <WindowTitleBar
+        title="Gladron Core Inspector"
+        version="v2.0"
+        actions={
+          <>
+            {onGoHome && (
+              <button
+                type="button"
+                data-testid="core-go-home-btn"
+                onClick={onGoHome}
+                className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
+              >
+                Home
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="switch-to-brain-btn"
+              onClick={onSwitchToBrain}
+              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
+            >
+              Brain ⇄ Core
+            </button>
+            <button
+              type="button"
+              data-testid="core-open-settings-btn"
+              onClick={onOpenSettings}
+              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
+            >
+              Settings
+            </button>
+          </>
+        }
+      />
 
       <div className="flex gap-2 border-b border-border bg-surface px-4 py-1.5 text-xs">
         {(

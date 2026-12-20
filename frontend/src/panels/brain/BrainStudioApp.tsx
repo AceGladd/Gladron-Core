@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import { LazyDiffModal } from "../../shared/LazyDiffModal";
+import { WindowTitleBar } from "../../components/shell/WindowTitleBar";
 import { useAuditStore } from "../../store/useAuditStore";
 import { useBrainFleetStore } from "../../store/useBrainFleetStore";
+import { useSessionStore } from "../../store/session";
 import { AuditFindingsTab } from "./AuditFindingsTab";
 import { ComponentHealthTab } from "./ComponentHealthTab";
 import { FleetSidebar } from "./FleetSidebar";
@@ -15,15 +17,18 @@ import { TechRadarTab } from "./TechRadarTab";
 type BrainTab = "health" | "radar" | "findings" | "memory";
 
 interface BrainStudioAppProps {
+  onGoHome?: () => void;
   onSwitchToCore: () => void;
   onOpenSettings: () => void;
 }
 
 export function BrainStudioApp({
+  onGoHome,
   onSwitchToCore,
   onOpenSettings,
 }: BrainStudioAppProps): ReactElement {
   const [tab, setTab] = useState<BrainTab>("health");
+  const sessionStatus = useSessionStore((s) => s.status);
 
   const projects = useBrainFleetStore((s) => s.projects);
   const selectedId = useBrainFleetStore((s) => s.selectedId);
@@ -49,6 +54,7 @@ export function BrainStudioApp({
   const findingsReport = useAuditStore((s) => s.findingsReport);
   const diffModalFinding = useAuditStore((s) => s.diffModalFinding);
   const toggleIde = useAuditStore((s) => s.toggleIde);
+  const setSelectedIdes = useAuditStore((s) => s.setSelectedIdes);
   const setCompanionEnabled = useAuditStore((s) => s.setCompanionEnabled);
   const setIncludePhaseB = useAuditStore((s) => s.setIncludePhaseB);
   const setSelectedModel = useAuditStore((s) => s.setSelectedModel);
@@ -63,13 +69,18 @@ export function BrainStudioApp({
   useEffect(() => {
     void loadFleet();
     void loadModels();
-  }, [loadFleet, loadModels]);
+  }, [loadFleet, loadModels, sessionStatus]);
 
   useEffect(() => {
     if (!selectedId) return;
+    const proj = projects.find((p) => p.id === selectedId);
+    if (proj) {
+      setSelectedIdes(proj.selected_ides);
+      setCompanionEnabled(proj.companion_enabled);
+    }
     void loadTechRadar(selectedId, false);
     void loadFindings(selectedId);
-  }, [selectedId, loadTechRadar, loadFindings]);
+  }, [selectedId, projects, setSelectedIdes, setCompanionEnabled, loadTechRadar, loadFindings]);
 
   const isRunning = Boolean(
     activeJob &&
@@ -84,35 +95,47 @@ export function BrainStudioApp({
       runPhaseB: includePhaseB,
       selectedIdes,
       companionEnabled,
+      modelId: selectedModel,
+      effortTier,
     });
   };
 
   return (
     <div data-testid="brain-studio-app" className="flex h-screen flex-col bg-background text-foreground">
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-surface px-4">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <img src="/gladron_core_logo.png" alt="" width={24} height={18} />
-          <span>Gladron Brain Studio</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-testid="switch-to-core-btn"
-            onClick={onSwitchToCore}
-            className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-          >
-            Brain ⇄ Core
-          </button>
-          <button
-            type="button"
-            data-testid="open-settings-btn"
-            onClick={onOpenSettings}
-            className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
-          >
-            Settings
-          </button>
-        </div>
-      </header>
+      <WindowTitleBar
+        title="Gladron Brain Studio"
+        version="v2.0"
+        actions={
+          <>
+            {onGoHome && (
+              <button
+                type="button"
+                data-testid="go-home-btn"
+                onClick={onGoHome}
+                className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
+              >
+                Home
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="switch-to-core-btn"
+              onClick={onSwitchToCore}
+              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
+            >
+              Brain ⇄ Core
+            </button>
+            <button
+              type="button"
+              data-testid="open-settings-btn"
+              onClick={onOpenSettings}
+              className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted/20"
+            >
+              Settings
+            </button>
+          </>
+        }
+      />
 
       <div className="flex min-h-0 flex-1">
         <FleetSidebar
@@ -135,6 +158,8 @@ export function BrainStudioApp({
             models={models}
             disabled={!selectedId || isRunning}
             onToggleIde={toggleIde}
+            onSelectAllIdes={() => setSelectedIdes(["antigravity", "codex", "claude", "gemini", "cursor", "opencode"])}
+            onRefreshModels={() => void loadModels()}
             onToggleCompanion={setCompanionEnabled}
             onTogglePhaseB={setIncludePhaseB}
             onChangeModel={setSelectedModel}

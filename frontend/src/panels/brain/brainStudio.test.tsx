@@ -10,12 +10,13 @@ import { TechRadarTab } from "./TechRadarTab";
 describe("Gladron Brain Studio components", () => {
   it("IntegrationControls renders 6 IDE cards and model cliff/ZDR badges", () => {
     const onToggleIde = vi.fn();
-    render(
+    const onSelectAll = vi.fn();
+    const { container } = render(
       <IntegrationControls
         selectedIdes={["antigravity", "codex"]}
         companionEnabled={false}
         includePhaseB={true}
-        selectedModel="claude-haiku-5-5"
+        selectedModel="anthropic:claude-haiku-5-5"
         effortTier="high"
         models={[
           {
@@ -25,9 +26,18 @@ describe("Gladron Brain Studio components", () => {
             retention_warning: "30d",
             price_cliff_tokens: 100000,
           },
+          {
+            id: "gpt-6.3-astra",
+            provider: "openai",
+          },
+          {
+            id: "gemini-4-neon",
+            provider: "gemini",
+          },
         ]}
         disabled={false}
         onToggleIde={onToggleIde}
+        onSelectAllIdes={onSelectAll}
         onToggleCompanion={vi.fn()}
         onTogglePhaseB={vi.fn()}
         onChangeModel={vi.fn()}
@@ -38,6 +48,9 @@ describe("Gladron Brain Studio components", () => {
     expect(screen.getByTestId("badge-zdr")).toBeInTheDocument();
     expect(screen.getByTestId("badge-retention")).toBeInTheDocument();
     expect(screen.getByTestId("badge-cliff")).toHaveTextContent("100K Cliff");
+    expect(container.querySelectorAll("optgroup").length).toBe(3);
+    fireEvent.click(screen.getByTestId("select-all-ides-btn"));
+    expect(onSelectAll).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("ide-card-claude"));
     expect(onToggleIde).toHaveBeenCalledWith("claude");
   });

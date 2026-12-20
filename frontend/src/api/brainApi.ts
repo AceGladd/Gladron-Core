@@ -164,7 +164,13 @@ export async function pickFolder(): Promise<{ path: string | null }> {
 
 export async function runProjectPipeline(
   projectId: string,
-  body: { run_phase_b: boolean; selected_ides: IdeName[]; companion_enabled: boolean },
+  body: {
+    run_phase_b: boolean;
+    selected_ides: IdeName[];
+    companion_enabled: boolean;
+    model_id?: string;
+    effort_tier?: EffortTier;
+  },
 ): Promise<BrainJobState> {
   return request<BrainJobState>("POST", `/api/brain/projects/${encodeURIComponent(projectId)}/run`, {
     body,

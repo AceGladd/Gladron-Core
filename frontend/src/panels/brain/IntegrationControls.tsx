@@ -14,6 +14,23 @@ const IDE_LABELS: Record<IdeName, string> = {
 
 const EFFORT_TIERS: readonly EffortTier[] = ["low", "medium", "high", "xhigh"];
 
+const PROVIDER_LABELS: Record<string, string> = {
+  anthropic: "Anthropic · Claude",
+  openai: "OpenAI · GPT",
+  gemini: "Google · Gemini API",
+  codex_cli: "Codex CLI (Subscription)",
+  claude_cli: "Claude CLI (Subscription)",
+  deepseek: "DeepSeek",
+  zhipu: "Zhipu · GLM",
+  ollama: "Local · Ollama",
+  xai: "xAI · Grok",
+  mistral: "Mistral",
+  qwen: "Qwen",
+  groq: "Groq",
+  meta: "Meta · Llama",
+  openrouter: "OpenRouter",
+};
+
 interface IntegrationControlsProps {
   selectedIdes: IdeName[];
   companionEnabled: boolean;
@@ -23,6 +40,8 @@ interface IntegrationControlsProps {
   models: BrainModelInfo[];
   disabled: boolean;
   onToggleIde: (ide: IdeName) => void;
+  onSelectAllIdes?: () => void;
+  onRefreshModels?: () => void;
   onToggleCompanion: (enabled: boolean) => void;
   onTogglePhaseB: (enabled: boolean) => void;
   onChangeModel: (modelId: string) => void;
@@ -39,6 +58,8 @@ export function IntegrationControls({
   models,
   disabled,
   onToggleIde,
+  onSelectAllIdes,
+  onRefreshModels,
   onToggleCompanion,
   onTogglePhaseB,
   onChangeModel,
@@ -46,7 +67,19 @@ export function IntegrationControls({
   onRunPipeline,
 }: IntegrationControlsProps): ReactElement {
   const safeModels = Array.isArray(models) ? models : [];
-  const activeModel = safeModels.find((m) => m.id === selectedModel);
+  const activeModel = safeModels.find(
+    (m) => `${m.provider}:${m.id}` === selectedModel || m.id === selectedModel,
+  );
+  const groupedModels = new Map<string, BrainModelInfo[]>();
+  for (const m of safeModels) {
+    const existing = groupedModels.get(m.provider);
+    if (existing) {
+      existing.push(m);
+    } else {
+      groupedModels.set(m.provider, [m]);
+    }
+  }
+  const selectValue = activeModel ? `${activeModel.provider}:${activeModel.id}` : selectedModel;
 
   return (
     <section
@@ -54,8 +87,20 @@ export function IntegrationControls({
       className="rounded-lg border border-border bg-surface p-3"
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-semibold uppercase tracking-wide text-muted">
-          6-IDE Adapter Matrix
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+            6-IDE Adapter Matrix (Strict Hooks)
+          </span>
+          {onSelectAllIdes && (
+            <button
+              type="button"
+              data-testid="select-all-ides-btn"
+              onClick={onSelectAllIdes}
+              className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground"
+            >
+              All 6 IDEs
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <label className="flex cursor-pointer items-center gap-1.5">
@@ -96,7 +141,7 @@ export function IntegrationControls({
               }`}
             >
               <div className="font-medium">{IDE_LABELS[ide]}</div>
-              <div className="text-[10px]">{on ? "Enabled" : "Off"}</div>
+              <div className="text-[10px]">{on ? "Hooks + MCP Active" : "Off"}</div>
             </button>
           );
         })}
@@ -107,17 +152,33 @@ export function IntegrationControls({
           <select
             aria-label="Audit model"
             data-testid="brain-model-select"
-            value={selectedModel}
+            value={selectValue}
             onChange={(e) => onChangeModel(e.target.value)}
             className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
           >
             {safeModels.length === 0 && <option value={selectedModel}>{selectedModel}</option>}
-            {safeModels.map((m) => (
-              <option key={`${m.provider}:${m.id}`} value={m.id}>
-                [{m.provider}] {m.display_name ?? m.id}
-              </option>
+            {Array.from(groupedModels.entries()).map(([provider, items]) => (
+              <optgroup key={provider} label={PROVIDER_LABELS[provider] ?? provider}>
+                {items.map((m) => (
+                  <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>
+                    {m.display_name ?? m.id}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
+          {onRefreshModels && (
+            <button
+              type="button"
+              data-testid="refresh-models-btn"
+              aria-label="Refresh models"
+              title="Refresh models"
+              onClick={onRefreshModels}
+              className="rounded border border-border px-1.5 py-1 text-[11px] text-muted hover:text-foreground"
+            >
+              ↻
+            </button>
+          )}
 
           <div className="flex overflow-hidden rounded border border-border" role="group">
             {EFFORT_TIERS.map((tier) => (

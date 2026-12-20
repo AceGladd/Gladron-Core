@@ -14,6 +14,7 @@ import {
 } from "../api/brainApi";
 import type {
   BrainJobState,
+  EffortTier,
   FleetProject,
   IdeName,
   JobEvent,
@@ -34,7 +35,13 @@ interface BrainFleetState {
   remove: (projectId: string) => Promise<void>;
   startPipeline: (
     projectId: string,
-    opts: { runPhaseB: boolean; selectedIdes: IdeName[]; companionEnabled: boolean },
+    opts: {
+      runPhaseB: boolean;
+      selectedIdes: IdeName[];
+      companionEnabled: boolean;
+      modelId?: string;
+      effortTier?: EffortTier;
+    },
   ) => Promise<void>;
   cancelActiveJob: () => Promise<void>;
   reverify: (projectId: string) => Promise<void>;
@@ -105,11 +112,24 @@ export const useBrainFleetStore = create<BrainFleetState>((set, get) => ({
     const controller = new AbortController();
     activeAbort = controller;
 
-    const job = await runProjectPipeline(projectId, {
+    const body: {
+      run_phase_b: boolean;
+      selected_ides: IdeName[];
+      companion_enabled: boolean;
+      model_id?: string;
+      effort_tier?: EffortTier;
+    } = {
       run_phase_b: opts.runPhaseB,
       selected_ides: opts.selectedIdes,
       companion_enabled: opts.companionEnabled,
-    });
+    };
+    if (opts.modelId) {
+      body.model_id = opts.modelId;
+    }
+    if (opts.effortTier) {
+      body.effort_tier = opts.effortTier;
+    }
+    const job = await runProjectPipeline(projectId, body);
     set({ activeJob: job, jobLogs: job.events, error: null });
 
     try {
@@ -138,6 +158,7 @@ export const useBrainFleetStore = create<BrainFleetState>((set, get) => ({
               set((s) => ({ healthByProject: { ...s.healthByProject, [projectId]: ledger } }));
             })
             .catch(() => undefined);
+          void get().loadFleet();
         },
         controller.signal,
       );

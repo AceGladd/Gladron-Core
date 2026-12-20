@@ -1,9 +1,13 @@
 [package]
-name = "gladron-core"
+name = "gladron-desktop"
 version = "0.1.0"
 edition = "2021"
 default-run = "gladron-core"
 description = "Gladron Core desktop supervisor and native launcher"
+
+[[bin]]
+name = "gladron-core"
+path = "src/main.rs"
 
 [features]
 default = []

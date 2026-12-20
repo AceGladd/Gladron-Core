@@ -44,6 +44,7 @@ spikes/**/samples-private/
 /frontend/dist.staging/
 /frontend/dist.prev/
 /src-tauri/target/
+/target/
 
 # Local agent state and scratch repositories
 /.agents/

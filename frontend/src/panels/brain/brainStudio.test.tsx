@@ -43,6 +43,14 @@ describe("Gladron Brain Studio components", () => {
             provider: "gemini",
           },
           {
+            id: "gemini-3.1-flash-image-preview",
+            provider: "gemini",
+          },
+          {
+            id: "gemini-3.5-transcribe",
+            provider: "gemini",
+          },
+          {
             id: "gpt-6.2-sol",
             provider: "codex_cli",
           },

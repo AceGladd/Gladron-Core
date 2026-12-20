@@ -6,6 +6,8 @@ import type { ReactElement } from "react";
 
 import { ALL_IDES } from "../../api/brainApi";
 import type { BrainModelInfo, EffortTier, IdeName } from "../../api/brainApi";
+import { useSettingsStore } from "../../store/settings";
+import { isCleanGeminiModel, isQuotaBackedGeminiModel } from "../../utils/providerVisibility";
 
 const IDE_CARDS = {
   antigravity: ["Antigravity", "2.0", Aperture],
@@ -85,7 +87,14 @@ export function IntegrationControls({
   onRunPipeline,
 }: IntegrationControlsProps): ReactElement {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const safeModels = Array.isArray(models) ? models : [];
+  const geminiQuotaOnly = useSettingsStore((s) => s.geminiQuotaOnlyModels);
+  const safeModels = (Array.isArray(models) ? models : []).filter((m) =>
+    m.provider === "gemini"
+      ? geminiQuotaOnly
+        ? isQuotaBackedGeminiModel(m.id)
+        : isCleanGeminiModel(m.id)
+      : true,
+  );
   const activeIdes = ALL_IDES.filter((ide) => selectedIdes.includes(ide));
   const hiddenIdes = ALL_IDES.filter((ide) => !selectedIdes.includes(ide)).sort((a, b) => {
     const aDet = probeForIde(a, probes)?.installed ? 1 : 0;

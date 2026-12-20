@@ -25,16 +25,25 @@ export function FleetSidebar({
 }: FleetSidebarProps): ReactElement {
   const [manualPath, setManualPath] = useState("");
   const [busy, setBusy] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
   const [error, setError] = useState("");
 
   const handleBrowse = (): void => {
+    if (browsing) return;
     setError("");
+    setBrowsing(true);
     void pickFolder()
       .then((res) => {
-        if (res.path) setManualPath(res.path);
+        if (res.path) {
+          setManualPath(res.path);
+        }
       })
-      .catch(() => setError("Folder picker unavailable. Enter a repository path."));
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : "";
+        setError(msg || "Folder picker unavailable. Enter a repository path.");
+      })
+      .finally(() => setBrowsing(false));
   };
 
   const handleAttach = (): void => {
@@ -44,7 +53,10 @@ export function FleetSidebar({
     setBusy(true);
     void onAttach(trimmed, selectedIdes, companionEnabled)
       .then(() => setManualPath(""))
-      .catch(() => setError("Could not attach project. Check the repository path."))
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : "";
+        setError(msg || "Could not attach project. Check the repository path.");
+      })
       .finally(() => setBusy(false));
   };
 
@@ -67,13 +79,17 @@ export function FleetSidebar({
         <div className="flex items-center gap-1">
           <input type="text" id="attach-path" data-testid="attach-repo-input" autoComplete="off" spellCheck={false}
             value={manualPath} onChange={(e) => setManualPath(e.target.value)}
-            aria-label="Repository path" placeholder="Repository path" className="field flex-1 font-mono" />
-          <button type="button" onClick={handleBrowse} className="icon-btn" title="Browse" aria-label="Browse">
+            aria-label="Repository path" placeholder="C:\path\to\repo (or click Browse)" className="field flex-1 font-mono" />
+          <button type="button" data-testid="browse-repo-btn" onClick={handleBrowse} disabled={browsing}
+            className="icon-btn" title="Browse folder" aria-label="Browse">
             <FolderOpen size={17} />
           </button>
         </div>
         <Button type="submit" variant="brand" data-testid="attach-project-btn" icon={<Plus size={16} />}
-          className="w-full" loading={busy} disabled={!manualPath.trim()}>Attach Project</Button>
+          className="w-full" loading={busy} disabled={!manualPath.trim()}
+          title={!manualPath.trim() ? "Enter a repository path or click Browse first" : "Attach this project"}>
+          Attach Project
+        </Button>
       </form>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-1">

@@ -28,7 +28,7 @@ from app.api.static import build_static_router
 from app.api.system import build_system_router
 from app.api.techintel import build_techintel_router
 from app.api.vault import build_vault_router
-from app.api.workspace import build_workspace_router
+from app.api.workspace import _default_folder_picker, build_workspace_router
 from app.brain_studio.pipeline import BrainStudioPipeline
 from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.freshness import MapManager, trusted_map_dir
@@ -853,6 +853,7 @@ def build_runtime(
             fleet=fleet_manager,
             pipeline=brain_pipeline,
             model_registry=llm_registry,
+            folder_picker=_default_folder_picker,
         ),
         build_workspace_router(
             token_auth=token_auth,

@@ -160,8 +160,13 @@ def build_brain_studio_router(
     async def pick_folder() -> dict[str, object]:
         if folder_picker is None:
             return {"path": None, "note": "Manual path input available."}
-        picked = await asyncio.to_thread(folder_picker)
-        return {"path": picked.as_posix() if picked is not None else None}
+        try:
+            picked = await asyncio.to_thread(folder_picker)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Folder picker failed: {exc}"
+            ) from exc
+        return {"path": str(picked) if picked is not None else None}
 
     @router.post("/projects/{project_id}/run", dependencies=[auth_dep])
     async def run_project_pipeline(project_id: str, body: RunPipelineRequest) -> dict[str, object]:

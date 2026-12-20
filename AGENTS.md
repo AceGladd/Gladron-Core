@@ -32,4 +32,6 @@ This file is a router plus the non-negotiable working rules. Read it fully at th
 
 <!-- GLADRON:BEGIN generated-rules -->
 <!-- Gladron Core regenerates this block (rules, code-map instructions, tech-lock summary). Do not edit between the markers. -->
+- Portable Gladron v2 memory lives in `.devbrain/` (`Core.md`, `Rules.md`, `Glossary.md`, `Lessons.md`, `Decisions.md`, `policy.json`).
+- Recall relevant context via `gladron_brain_recall` before multi-file edits; record verified fixes via `gladron_brain_learn`.
 <!-- GLADRON:END generated-rules -->

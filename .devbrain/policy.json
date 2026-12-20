@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "forbidden_paths": [
+    "archive_refs/"
+  ],
+  "block_git_push": true,
+  "block_env_exfiltration": true
+}

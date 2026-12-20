@@ -86,6 +86,11 @@ Real command output only. One section per micro-prompt, newest at the bottom.
 | M15.9c | 2026-11-14 | 6400ba0 | PASS | native Rust desktop supervisor and launcher --no-browser/--emit-ready-json handshake |
 | M15.9d | 2026-11-14 | ced9e90 | PASS | scripts/build_exe.ps1 native GladronCore.exe builder and doctor bundle check |
 | M15.10 | 2026-11-14 | pending | PASS | Visual E2E (7/7), audit hygiene gate, offline ModelRegistry test guard (pytest 1948 passed, 3 skipped), and GladronCore.exe |
+| V2-P1 | 2026-12-20 | 8dfb3dd | PASS | Prune legacy orchestrator, harden SQLite WAL, update 2026 models |
+| V2-P2 | 2026-12-20 | 45f189c | PASS | Rust gladron-edge binary, next-gen memory, MCP 2026-07-28 |
+| V2-P3 | 2026-12-20 | 7814c7e | PASS | 6-IDE sync compiler, tech radar, verify-until-green pipeline |
+| V2-P4 | 2026-12-20 | 6982096 | PASS | Dual-panel Gladron Brain studio (App.tsx 100 lines, lazy Monaco) |
+| V2-P5 | 2026-12-20 | HEAD | PASS | Self-integration, 50-worker WAL, red-team suite, v2.0-gladron-brain-green |
 
 ## Module 15 — Native Tauri v2 Desktop IDE, Antigravity Dark Crimson Theme, Hourly Live Model/Pricing Sync, Coding CLI Setup Wizard & Full-Lifecycle Flight Logger
 

@@ -100,18 +100,51 @@ def _edge_cmd_path(edge_binary_path: Path | None) -> str:
     return "gladron-edge.exe" if os.name == "nt" else "gladron-edge"
 
 
+_BEGIN_MARKER: Final[str] = "<!-- GLADRON:BEGIN generated-rules -->"
+_END_MARKER: Final[str] = "<!-- GLADRON:END generated-rules -->"
+_GLADRON_POINTER_BLOCK: Final[str] = (
+    f"{_BEGIN_MARKER}\n"
+    "<!-- Gladron Core regenerates this block (rules, code-map instructions, tech-lock summary). "
+    "Do not edit between the markers. -->\n"
+    "- Portable Gladron v2 memory lives in `.devbrain/` "
+    "(`Core.md`, `Rules.md`, `Glossary.md`, `Lessons.md`, `Decisions.md`, `policy.json`).\n"
+    "- Recall relevant context via `gladron_brain_recall` before multi-file edits; "
+    "record verified fixes via `gladron_brain_learn`.\n"
+    f"{_END_MARKER}"
+)
+
+
+def _merge_agents_md(repo_root: Path, default_body: str) -> str:
+    """Preserve existing AGENTS.md rules and update only the Gladron marker block."""
+    agents_path = repo_root / "AGENTS.md"
+    if not agents_path.is_file():
+        return default_body
+    existing = agents_path.read_text(encoding="utf-8")
+    begin_idx = existing.find(_BEGIN_MARKER)
+    end_idx = existing.find(_END_MARKER)
+    if begin_idx != -1 and end_idx != -1 and end_idx > begin_idx:
+        after_end = end_idx + len(_END_MARKER)
+        return existing[:begin_idx] + _GLADRON_POINTER_BLOCK + existing[after_end:]
+    sep = "\n\n" if existing and not existing.endswith("\n\n") else ""
+    if existing.endswith("\n") and not existing.endswith("\n\n"):
+        sep = "\n"
+    return existing + sep + _GLADRON_POINTER_BLOCK + "\n"
+
+
 def _render_portable_files(repo_root: Path) -> dict[str, tuple[str, bool]]:
     """Return mapping `rel_path -> (content, preserve_if_exists)` for portable zone files."""
     redactor = get_redactor()
-    agents_md = (
+    default_agents_md = (
         "# AGENTS.md\n\n"
         "Portable project instructions managed by Gladron Brain.\n\n"
         "## Working Rules\n"
         "- Recall relevant project context via `gladron_brain_recall` before multi-file edits.\n"
         "- Record verified fixes via `gladron_brain_learn` with evidence receipts.\n"
         "- Never push to remote repositories from automated hooks.\n"
-        "- Never write PII, OS usernames, secrets, or `<private>` blocks into portable files.\n"
+        "- Never write PII, OS usernames, secrets, or `<private>` blocks into portable files.\n\n"
+        f"{_GLADRON_POINTER_BLOCK}\n"
     )
+    agents_md = _merge_agents_md(repo_root, default_agents_md)
     core_md = "# Core\n\nPortable Gladron v2 memory source of truth. Keep all paths repo-relative.\n"
     rules_md = (
         "# Rules\n\n"

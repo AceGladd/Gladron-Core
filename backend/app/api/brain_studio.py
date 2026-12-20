@@ -20,6 +20,7 @@ from app.brain_studio.pipeline import BrainStudioPipeline
 from app.brain_studio.verifier import verify_project_live
 from app.core.auth import TicketStore, TokenAuth
 from app.core.edge_binary import resolve_edge_binary
+from app.core.errors import AuthError
 from app.core.middleware import make_auth_dependency
 from app.core.types import FrozenModel
 from app.llm.registry import ModelRegistry
@@ -85,7 +86,7 @@ def _verify_sse_auth(
             return
     if ticket and ticket_store.consume(ticket):
         return
-    raise HTTPException(status_code=401, detail="Unauthorized SSE stream request")
+    raise AuthError("Unauthorized SSE stream request")
 
 
 def build_brain_studio_router(

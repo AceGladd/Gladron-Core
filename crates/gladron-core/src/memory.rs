@@ -20,7 +20,7 @@ use crate::{GladronError, Result};
 
 pub const LAST_SESSION_MAX_CHARS: usize = 3_000;
 pub const THREADS_MAX_CHARS: usize = 8_000;
-pub const AGENTS_MAX_LINES: usize = 150;
+pub const AGENTS_MAX_LINES: usize = 200;
 pub const RULE_MAX_BYTES: usize = 24_000;
 
 /// Bi-temporal lesson record stored in `index.sqlite` and mirrored to `.devbrain/Lessons.md`.

@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import subprocess  # nosec B404
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,9 +22,12 @@ from app.core.auth import TicketStore, TokenAuth
 from app.core.edge_binary import resolve_edge_binary
 from app.core.errors import AuthError
 from app.core.middleware import make_auth_dependency
+from app.core.security import SecretVault
 from app.core.types import FrozenModel
+from app.llm.factory import VAULT_KEY_NAMES
+from app.llm.model_sync import is_cli_provider_available
 from app.llm.registry import DEFAULT_OVERRIDES_PATH, ModelRegistry, load_overrides
-from app.llm.types import ModelInfo
+from app.llm.types import ModelInfo, ProviderClient
 from app.sync.compiler import ALL_IDES, IdeName
 from app.sync.fleet import FleetManager
 
@@ -120,6 +123,8 @@ def build_brain_studio_router(
     fleet: FleetManager,
     pipeline: BrainStudioPipeline,
     model_registry: ModelRegistry | None = None,
+    vault: SecretVault | None = None,
+    providers: Mapping[str, ProviderClient] | None = None,
     folder_picker: Callable[[], Path | None] | None = None,
 ) -> APIRouter:
     """Build `/api/brain/*` router for Panel 1 (`Gladron Brain` Studio)."""
@@ -394,6 +399,27 @@ def build_brain_studio_router(
             "skills": by_id.get(3, {}).get("skills", []),
         }
 
+    def _is_provider_configured(provider_id: str) -> bool:
+        if vault is None and providers is None:
+            return True
+        if provider_id in _BANNED_BRAIN_PROVIDERS:
+            return False
+        client = providers.get(provider_id) if providers is not None else None
+        if provider_id.endswith("_cli"):
+            return client is not None and is_cli_provider_available(client)
+        if vault is not None:
+            vk = VAULT_KEY_NAMES.get(provider_id)
+            if (vk is not None and vault.has(vk)) or vault.has(provider_id):
+                return True
+        if client is not None:
+            is_avail_fn = getattr(client, "is_available", None)
+            if callable(is_avail_fn):
+                try:
+                    return bool(is_avail_fn())
+                except Exception:
+                    return False
+        return False
+
     @router.get("/models", dependencies=[auth_dep])
     async def list_brain_models() -> dict[str, object]:
         merged: dict[tuple[str, str], ModelInfo] = {}
@@ -409,8 +435,16 @@ def build_brain_studio_router(
                 if rm.provider not in _BANNED_BRAIN_PROVIDERS:
                     merged[(rm.provider, rm.id)] = rm
 
+        configured_cache: dict[str, bool] = {}
+        filtered: list[ModelInfo] = []
+        for m in merged.values():
+            if m.provider not in configured_cache:
+                configured_cache[m.provider] = _is_provider_configured(m.provider)
+            if configured_cache[m.provider]:
+                filtered.append(m)
+
         ordered = sorted(
-            merged.values(),
+            filtered,
             key=lambda m: (_PROVIDER_RANK.get(m.provider, 999), m.provider, m.id),
         )
         result: list[dict[str, object]] = []

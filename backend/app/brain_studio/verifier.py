@@ -247,6 +247,23 @@ def verify_project_live(
         pii_cnt = int(str(doc.get("pii_secret_findings", 0)))
         wal_stat = str(doc.get("sqlite_wal_status", "unknown"))
         dur = float(str(doc.get("duration_ms", 0.0)))
+        size_caps_raw = doc.get("size_caps")
+        size_caps_list = size_caps_raw if isinstance(size_caps_raw, list) else []
+        symlink_raw = doc.get("symlink_safety")
+        symlink_bad = False
+        if isinstance(symlink_raw, dict):
+            symlink_bad = bool(
+                symlink_raw.get("gitignore_is_symlink")
+                or symlink_raw.get("devbrain_is_symlink")
+            )
+        cap_notes: list[str] = []
+        for item in size_caps_list:
+            if isinstance(item, dict):
+                f_name = item.get("file", "?")
+                actual = item.get("actual", "?")
+                limit = item.get("limit", "?")
+                metric = item.get("metric", "")
+                cap_notes.append(f"{f_name} ({actual}/{limit} {metric})")
         hygiene = doc.get("brain_hygiene")
         hygiene_note = ""
         if isinstance(hygiene, dict):
@@ -256,13 +273,25 @@ def verify_project_live(
             fresh_cnt = len(fresh_raw) if isinstance(fresh_raw, list) else 0
             links_cnt = len(links_raw) if isinstance(links_raw, list) else 0
             hygiene_note = f", ctx~{tokens_est}tok, stale={fresh_cnt}, broken_links={links_cnt}"
+
+        if pii_cnt > 0 or symlink_bad:
+            db_status: HealthState = "FAIL"
+            db_hint = "Resolve secret findings or symlink hazards."
+        elif cap_notes:
+            db_status = "ACTION_REQUIRED"
+            db_hint = f"Size cap exceeded: {', '.join(cap_notes)}."
+        else:
+            db_status = "GREEN" if doc_ok else "FAIL"
+            db_hint = "" if doc_ok else "Inspect doctor report for details."
+
+        cap_suffix = f", size_caps={len(cap_notes)}" if cap_notes else ""
         components.append(
             ComponentHealth(
                 id="devbrain_files",
                 label="Portable .devbrain/ Files",
-                status="GREEN" if (doc_ok and pii_cnt == 0) else "FAIL",
-                detail=f"ok={doc_ok}, pii_secret_findings={pii_cnt}{hygiene_note}",
-                action_hint="" if (doc_ok and pii_cnt == 0) else "Resolve size-cap or secret findings.",
+                status=db_status,
+                detail=f"ok={doc_ok}, pii_secret_findings={pii_cnt}{cap_suffix}{hygiene_note}",
+                action_hint=db_hint,
                 latency_ms=dur,
             )
         )

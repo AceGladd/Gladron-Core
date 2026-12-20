@@ -853,6 +853,8 @@ def build_runtime(
             fleet=fleet_manager,
             pipeline=brain_pipeline,
             model_registry=llm_registry,
+            vault=vault,
+            providers=llm_providers,
             folder_picker=_default_folder_picker,
         ),
         build_workspace_router(

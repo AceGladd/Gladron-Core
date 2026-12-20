@@ -541,17 +541,20 @@ kbd { border-radius: 9999px; width: 26px; height: 26px; font-size: 12px; backgro
   text-align: left;
 }
 .ide-card strong { color: var(--text-primary); font-size: 13px; margin-top: 7px; }
-.ide-card[aria-pressed="true"] {
+.ide-card[aria-pressed="true"],
+.ide-card[data-active="true"] {
   background: linear-gradient(120deg, var(--crimson-soft), #e11d4809);
   border-color: var(--crimson-border);
   color: #ff8da5;
   box-shadow: var(--shine);
 }
-.ide-card:hover { background-color: var(--bg-raised); border-color: var(--crimson-bright); }
+button.ide-card:hover { background-color: var(--bg-raised); border-color: var(--crimson-bright); }
 .ide-symbol { position: relative; }
 .ide-symbol .dot { position: absolute; bottom: -2px; right: -4px; width: 6px; height: 6px; box-shadow: 0 0 0 2px var(--bg-surface); }
-.check-mark { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid #ffffff40; border-radius: 6px; }
-[aria-pressed="true"] .check-mark { background: var(--crimson-core); color: white; border-color: #ff6b8a; }
+.check-mark { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid #ffffff40; border-radius: 6px; cursor: pointer; padding: 0; }
+[aria-pressed="true"] .check-mark,
+.check-mark[aria-pressed="true"] { background: var(--crimson-core); color: white; border-color: #ff6b8a; }
+.check-mark:hover { filter: brightness(1.15); transform: scale(1.08); }
 .model-strip {
   display: grid;
   grid-template-columns: minmax(148px, 1fr) minmax(210px, 2.2fr) auto;
@@ -711,8 +714,8 @@ kbd { border-radius: 9999px; width: 26px; height: 26px; font-size: 12px; backgro
     transition: background-color 160ms, color 160ms, border-color 160ms, box-shadow 160ms, transform 180ms;
   }
   .mode-card:hover { transform: translateY(-5px); }
-  .btn.primary:enabled:hover, .ide-card:enabled:hover { transform: translateY(-2px); }
-  .btn:enabled:active, .mode-card:active, .ide-card:active { transform: scale(.985); }
+  .btn.primary:enabled:hover, button.ide-card:enabled:hover { transform: translateY(-2px); }
+  .btn:enabled:active, .mode-card:active, button.ide-card:active { transform: scale(.985); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

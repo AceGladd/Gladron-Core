@@ -334,13 +334,25 @@ def verify_project_live(
 
     if phase_a is not None:
         haz_cnt = len(phase_a.hazards)
+        if haz_cnt == 0:
+            radar_detail = f"deps={len(phase_a.dependencies)}, hazards=0"
+            radar_hint = ""
+        else:
+            titles = "; ".join(h.title for h in phase_a.hazards[:3])
+            more = f" (+{haz_cnt - 3} more)" if haz_cnt > 3 else ""
+            radar_detail = f"deps={len(phase_a.dependencies)}, hazards={haz_cnt} — {titles}{more}"
+            hints = [
+                f"{h.title}: {h.detail} {h.fix_hint}".strip()
+                for h in phase_a.hazards[:3]
+            ]
+            radar_hint = " | ".join(hints)
         components.append(
             ComponentHealth(
                 id="tech_radar",
                 label="Tech-Stack & Dependency Radar",
                 status="GREEN" if haz_cnt == 0 else "ACTION_REQUIRED",
-                detail=f"deps={len(phase_a.dependencies)}, hazards={haz_cnt}",
-                action_hint="" if haz_cnt == 0 else "Review Phase A hazards in Tech Radar.",
+                detail=radar_detail,
+                action_hint=radar_hint,
             )
         )
 

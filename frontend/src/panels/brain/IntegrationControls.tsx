@@ -210,19 +210,28 @@ export function IntegrationControls({
             const probe = probeForIde(ide, probes);
             const detection = !probe ? "Detection unavailable" : probe.installed ? "Detected on disk" : "Not detected";
             return (
-              <button key={ide} type="button" data-testid={`ide-card-${ide}`} aria-pressed={true}
-                onClick={() => onToggleIde(ide)} className="ide-card" title={`${detection} — click to disable`}>
+              <div key={ide} data-testid={`ide-card-${ide}`} data-active="true" className="ide-card" title={detection}>
                 <span className="flex w-full items-center justify-between">
                   <span className="ide-symbol"><Icon size={19} />
                     <span aria-label={detection} role="img" className={probe?.installed ? "dot success" : "dot"} />
                   </span>
-                  <span className="check-mark"><Check size={12} strokeWidth={3} /></span>
+                  <button
+                    type="button"
+                    data-testid={`ide-card-toggle-${ide}`}
+                    aria-pressed={true}
+                    aria-label={`Disable ${name}`}
+                    title={`Remove ${name}`}
+                    onClick={() => onToggleIde(ide)}
+                    className="check-mark"
+                  >
+                    <Check size={12} strokeWidth={3} />
+                  </button>
                 </span>
                 <strong>{name}</strong>
                 {ide === "codex"
                   ? <span className="flex items-center gap-1 text-warning"><TriangleAlert size={11} /> Trust /hooks</span>
                   : <span className="text-muted">{detail}</span>}
-              </button>
+              </div>
             );
           })}
         </div>

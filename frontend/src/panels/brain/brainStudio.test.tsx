@@ -86,6 +86,8 @@ describe("Gladron Brain Studio components", () => {
     fireEvent.click(screen.getByTestId("ide-card-claude"));
     expect(onToggleIde).toHaveBeenCalledWith("claude");
     fireEvent.click(screen.getByTestId("ide-card-codex"));
+    expect(onToggleIde).not.toHaveBeenCalledWith("codex");
+    fireEvent.click(screen.getByTestId("ide-card-toggle-codex"));
     expect(onToggleIde).toHaveBeenCalledWith("codex");
   });
 

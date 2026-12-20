@@ -132,8 +132,8 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("GladronCore")]
 [assembly: AssemblyProduct("Gladron Core Desktop")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 namespace GladronCoreDesktop {
     internal static class NativeMethods {
@@ -684,7 +684,7 @@ namespace GladronCoreDesktop {
                 string cmd = Convert.ToString(cmdObj);
                 if (string.Equals(cmd, "plugin:window|minimize", StringComparison.Ordinal)) WindowState = FormWindowState.Minimized;
                 else if (string.Equals(cmd, "plugin:window|toggle_maximize", StringComparison.Ordinal)) ToggleMaximizeWindow();
-                else if (string.Equals(cmd, "plugin:window|close", StringComparison.Ordinal)) Close();
+                else if (string.Equals(cmd, "plugin:window|close", StringComparison.Ordinal)) RequestExplicitQuit();
                 else if (string.Equals(cmd, "plugin:window|start_dragging", StringComparison.Ordinal)) StartNativeDrag();
                 else if (string.Equals(cmd, "gladron|error", StringComparison.Ordinal)) LogHelper.Append(_logPath, "[webview-error] " + raw);
             } catch (Exception ex) {
@@ -866,7 +866,7 @@ namespace GladronCoreDesktop {
     }
 
     internal static class Program {
-        private const string AppVersion = "0.1.0";
+        private const string AppVersion = "2.0.0";
         private const string ExeName = "GladronCore.exe";
         private const string MutexName = @"Local\GladronCoreDesktopAppMutex";
 

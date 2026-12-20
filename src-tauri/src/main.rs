@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const APP_VERSION: &str = "0.1.0";
+const APP_VERSION: &str = "2.0.0";
 const EXE_NAME: &str = "GladronCore.exe";
 const READY_TIMEOUT_SECS: u64 = 60;
 

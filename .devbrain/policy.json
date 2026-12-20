@@ -1,8 +1,18 @@
 {
   "schema_version": 2,
+  "enforcement_mode": "strict",
   "forbidden_paths": [
     "archive_refs/"
   ],
   "block_git_push": true,
-  "block_env_exfiltration": true
+  "block_destructive_shell": true,
+  "block_env_exfiltration": true,
+  "block_secrets_in_network_commands": true,
+  "block_secrets_in_writes": true,
+  "block_stubs_in_writes": true,
+  "block_quality_weakening": true,
+  "enforce_freshness_in_devbrain": true,
+  "auto_capture_observations": true,
+  "enforce_verify_on_stop": true,
+  "freshness_window_days": 14
 }

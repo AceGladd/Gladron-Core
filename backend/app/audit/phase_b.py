@@ -215,14 +215,27 @@ class _SkepticPayload(FrozenModel):
 
 _PHASE_B_JSON_SCHEMA: Final[dict[str, object]] = {
     "type": "object",
+    "additionalProperties": False,
     "required": ["findings", "synthesis"],
     "properties": {
         "findings": {
             "type": "array",
-            "maxItems": 20,
             "items": {
                 "type": "object",
-                "required": ["severity", "category", "title", "explanation"],
+                "additionalProperties": False,
+                "required": [
+                    "severity",
+                    "category",
+                    "file_path",
+                    "line_range",
+                    "span_id",
+                    "title",
+                    "explanation",
+                    "invariant",
+                    "counterevidence",
+                    "verification",
+                    "proposed_patch_diff",
+                ],
                 "properties": {
                     "severity": {
                         "type": "string",
@@ -255,18 +268,20 @@ _PHASE_B_JSON_SCHEMA: Final[dict[str, object]] = {
         },
         "synthesis": {
             "type": "object",
+            "additionalProperties": False,
             "required": [
                 "core_invariants",
                 "project_rules",
                 "glossary_terms",
                 "architecture_summary",
+                "optimization_notes",
             ],
             "properties": {
-                "core_invariants": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
-                "project_rules": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
-                "glossary_terms": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+                "core_invariants": {"type": "array", "items": {"type": "string"}},
+                "project_rules": {"type": "array", "items": {"type": "string"}},
+                "glossary_terms": {"type": "array", "items": {"type": "string"}},
                 "architecture_summary": {"type": "string"},
-                "optimization_notes": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+                "optimization_notes": {"type": "array", "items": {"type": "string"}},
             },
         },
     },
@@ -274,12 +289,14 @@ _PHASE_B_JSON_SCHEMA: Final[dict[str, object]] = {
 
 _SKEPTIC_JSON_SCHEMA: Final[dict[str, object]] = {
     "type": "object",
+    "additionalProperties": False,
     "required": ["verdicts"],
     "properties": {
         "verdicts": {
             "type": "array",
             "items": {
                 "type": "object",
+                "additionalProperties": False,
                 "required": ["id", "confirmed", "reason"],
                 "properties": {
                     "id": {"type": "string"},

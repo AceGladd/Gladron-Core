@@ -227,3 +227,67 @@ def test_system_preferences_persists_enabled_providers(tmp_path: Path) -> None:
     )
     assert r2.status_code == 200
     assert r2.json()["enabled_providers"] == ["gemini", "codex_cli", "claude_cli"]
+
+
+@pytest.mark.asyncio
+async def test_codex_strict_schema_and_stdin_for_large_prompts(tmp_path: Path) -> None:
+    import json
+
+    from app.audit.phase_b import _PHASE_B_JSON_SCHEMA, _SKEPTIC_JSON_SCHEMA
+    from app.llm.providers.codex_cli import _normalize_codex_strict_schema
+
+    for raw_schema in (_PHASE_B_JSON_SCHEMA, _SKEPTIC_JSON_SCHEMA):
+        norm = _normalize_codex_strict_schema(raw_schema)
+        assert isinstance(norm, dict)
+        assert norm["additionalProperties"] is False
+        assert isinstance(norm["properties"], dict)
+        assert set(norm["required"]) == set(norm["properties"].keys())
+
+    provider = CodexCliProvider(binary="codex", default_cwd=tmp_path)
+    captured_schema: list[dict[str, object]] = []
+    captured_stdin: list[object] = []
+
+    def _fake_safe_run(args: list[str], **kwargs: object) -> ExecResult:
+        assert args[-1] == "-"
+        captured_stdin.append(kwargs.get("stdin_text"))
+        schema_idx = args.index("--output-schema") + 1
+        captured_schema.append(json.loads(Path(args[schema_idx]).read_text(encoding="utf-8")))
+        out_idx = args.index("-o") + 1
+        Path(args[out_idx]).write_text('{"findings":[],"synthesis":{}}', encoding="utf-8")
+        return ExecResult(
+            args=tuple(args),
+            returncode=0,
+            stdout="",
+            stderr="",
+            timed_out=False,
+            truncated=False,
+            duration_s=0.1,
+        )
+
+    huge_prompt = "X" * 5_500
+    with (
+        patch("app.llm.providers.codex_cli.resolve_codex_binary", return_value="codex"),
+        patch("app.llm.providers.codex_cli.safe_run", side_effect=_fake_safe_run),
+    ):
+        resp = await provider.complete(
+            CompletionRequest(
+                model="gpt-6.3-astra",
+                messages=[LLMMessage(role="user", content=huge_prompt)],
+                json_schema={
+                    "type": "object",
+                    "properties": {"ok": {"type": "boolean"}, "items": {"type": "array", "maxItems": 5}},
+                },
+                cwd=tmp_path,
+            )
+        )
+    assert resp.text == '{"findings":[],"synthesis":{}}'
+    assert isinstance(captured_stdin[0], str) and huge_prompt in captured_stdin[0]
+    assert captured_schema[0]["additionalProperties"] is False
+    req_fields = captured_schema[0]["required"]
+    assert isinstance(req_fields, list)
+    assert set(req_fields) == {"ok", "items"}
+    props = captured_schema[0]["properties"]
+    assert isinstance(props, dict)
+    items_schema = props["items"]
+    assert isinstance(items_schema, dict)
+    assert "maxItems" not in items_schema

@@ -65,6 +65,65 @@ _CODEX_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 _EFFORT_RE = re.compile(r"[a-z][a-z0-9_]{0,19}")
 _LOGIN_TTL_S = 15.0
 _MODELS_TTL_S = 300.0
+_STDIN_PROMPT_THRESHOLD_CHARS: Final[int] = 4_000
+_STRICT_SCHEMA_STRIP_KEYS: Final[frozenset[str]] = frozenset(
+    {"maxItems", "minItems", "minimum", "maximum", "default"}
+)
+
+
+def _normalize_codex_strict_schema(node: object) -> object:
+    """Ensure JSON schema satisfies OpenAI/Codex strict structured-output requirements."""
+    if isinstance(node, list):
+        return [_normalize_codex_strict_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, object] = {}
+    for key, val in node.items():
+        if key in _STRICT_SCHEMA_STRIP_KEYS:
+            continue
+        out[str(key)] = _normalize_codex_strict_schema(val)
+    if out.get("type") == "object" or "properties" in out:
+        out["additionalProperties"] = False
+        props = out.get("properties")
+        if isinstance(props, dict):
+            out["required"] = list(props.keys())
+    return out
+
+
+def _extract_codex_error_detail(stdout: str, stderr: str) -> str:
+    """Extract concise API/CLI failure reason from Codex JSONL stdout or stderr."""
+    for raw_line in reversed(stdout.splitlines()):
+        line = raw_line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj: object = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        msg = ""
+        if obj.get("type") == "turn.failed" and isinstance(obj.get("error"), dict):
+            msg = str(obj["error"].get("message") or "")
+        elif obj.get("type") == "error":
+            msg = str(obj.get("message") or "")
+        if msg:
+            # Unwrap nested JSON error envelope if present.
+            if msg.lstrip().startswith("{"):
+                try:
+                    inner: object = json.loads(msg)
+                    if isinstance(inner, dict) and isinstance(inner.get("error"), dict):
+                        inner_msg = inner["error"].get("message")
+                        if isinstance(inner_msg, str) and inner_msg.strip():
+                            return inner_msg.strip()[:260]
+                except ValueError:
+                    return msg.strip()[:260]
+            return msg.strip()[:260]
+    for raw_line in reversed(stderr.splitlines()):
+        cleaned = raw_line.strip()
+        if cleaned and not cleaned.startswith(("-", "Reading additional input", "WARNING:")):
+            return cleaned[:260]
+    return ""
 
 
 def _codex_home_dir() -> Path:
@@ -367,7 +426,12 @@ def _classify_codex_failure(returncode: int | None, stdout: str, stderr: str) ->
         for tok in ("unknown model", "model not found", "invalid model", "does not exist")
     ):
         raise LLMBadRequest("Codex CLI rejected the selected model or reasoning effort.")
-    raise LLMProviderDown(f"Codex CLI failed (exit {returncode}).")
+    detail = _extract_codex_error_detail(stdout, stderr)
+    if any(tok in low for tok in ("invalid_json_schema", "invalid_request_error", "invalid schema")):
+        suffix = f" {detail}" if detail else ""
+        raise LLMBadRequest(f"Codex CLI rejected request schema.{suffix}".strip())
+    suffix = f" {detail}" if detail else ""
+    raise LLMProviderDown(f"Codex CLI failed (exit {returncode}).{suffix}".strip())
 
 
 class CodexCliProvider(ProviderClient):
@@ -457,15 +521,17 @@ class CodexCliProvider(ProviderClient):
                 schema_path: Path | None = None
                 if req.json_schema is not None:
                     schema_path = tmp_root / "schema.json"
+                    strict_schema = _normalize_codex_strict_schema(req.json_schema)
                     schema_path.write_text(
-                        json.dumps(req.json_schema, indent=2),
+                        json.dumps(strict_schema, indent=2),
                         encoding="utf-8",
                         newline="\n",
                     )
+                use_stdin = len(prompt) > _STDIN_PROMPT_THRESHOLD_CHARS
                 cmd = build_codex_command(
                     binary=binary,
                     output_file=out_file,
-                    prompt=prompt,
+                    prompt="-" if use_stdin else prompt,
                     schema_path=schema_path,
                     model=model,
                     cwd=cwd,
@@ -478,7 +544,7 @@ class CodexCliProvider(ProviderClient):
                     timeout_s=timeout_s,
                     env_allowlist=_CODEX_ENV_ALLOWLIST,
                     extra_env=INTERNAL_AUDIT_ENV,
-                    stdin_text=None,
+                    stdin_text=prompt if use_stdin else None,
                 )
                 last_msg = ""
                 if out_file.is_file():

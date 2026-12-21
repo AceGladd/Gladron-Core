@@ -10,6 +10,7 @@ import { ComponentHealthTab } from "./ComponentHealthTab";
 import { IntegrationControls } from "./IntegrationControls";
 import { LivePipelineBanner } from "./LivePipelineBanner";
 import { TechRadarTab } from "./TechRadarTab";
+import { SettingsModal } from "../../components/settings/SettingsModal";
 
 afterEach(cleanup);
 
@@ -388,6 +389,18 @@ describe("Gladron Brain Studio components", () => {
     expect(screen.getByTestId("cross-model-badge")).toHaveTextContent("openai:gpt-6.3-astra");
     expect(screen.getByTestId("risk-score-AI-001")).toHaveTextContent("Risk 76/100");
     expect(screen.getByText(/Canonicalize claims before comparison/)).toBeInTheDocument();
+  });
+
+  it("SettingsModal in v2 studio mode shows only Providers, CLI Tools, and System Doctor without legacy v1 tabs", () => {
+    render(<SettingsModal open={true} onClose={vi.fn()} studioMode="v2" />);
+    expect(screen.getByTestId("settings-nav-providers")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-nav-workers")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-nav-doctor")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-nav-general")).toBeNull();
+    expect(screen.queryByTestId("settings-nav-models")).toBeNull();
+    expect(screen.queryByTestId("settings-nav-project")).toBeNull();
+    expect(screen.getByTestId("tab-providers")).toBeInTheDocument();
+    expect(screen.getByTestId("open-custom-endpoint-btn")).toBeInTheDocument();
   });
 });
 

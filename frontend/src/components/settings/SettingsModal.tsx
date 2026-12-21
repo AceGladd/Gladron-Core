@@ -44,6 +44,7 @@ import {
   Terminal,
 } from "lucide-react";
 
+import { useAuditStore } from "../../store/useAuditStore";
 import { useProjectsStore } from "../../store/projects";
 import {
   normalizeWorkerPriority,
@@ -142,6 +143,7 @@ export interface SettingsModalProps {
   onClose: () => void;
   projectId?: string | undefined;
   defaultTab?: SettingsTabId | undefined;
+  studioMode?: "v2" | "legacy" | undefined;
   hasCustomEndpointApi?: boolean | undefined;
   hasSafetyModesApi?: boolean | undefined;
   hasDoctorEndpoint?: boolean | undefined;
@@ -261,18 +263,21 @@ export function SettingsModal({
   open,
   onClose,
   projectId,
-  defaultTab = "general",
+  defaultTab,
+  studioMode = "legacy",
   hasCustomEndpointApi = true,
   hasSafetyModesApi = true,
   hasDoctorEndpoint = true,
   className,
 }: SettingsModalProps): ReactElement | null {
+  const isV2Studio = studioMode === "v2";
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const projects = useProjectsStore((s) => s.projects);
   const updateProject = useProjectsStore((s) => s.updateProject);
   const initialProjectId = projectId ?? activeProjectId ?? "default";
 
-  const normalizedDefaultTab = defaultTab === "safety" ? "project" : defaultTab;
+  const resolvedDefaultTab: SettingsTabId = defaultTab ?? (isV2Studio ? "providers" : "general");
+  const normalizedDefaultTab = resolvedDefaultTab === "safety" ? "project" : resolvedDefaultTab;
   const [tabSelection, setTabSelection] = useState<{
     sessionKey: string;
     tab: string;
@@ -415,9 +420,11 @@ export function SettingsModal({
     }
     if (activeTab === "workers") {
       void loadWorkersProbe().catch(() => undefined);
-      void loadWorkersPriority().catch(() => undefined);
-      if (targetProjectId) {
-        void loadHooksStatus(targetProjectId).catch(() => undefined);
+      if (!isV2Studio) {
+        void loadWorkersPriority().catch(() => undefined);
+        if (targetProjectId) {
+          void loadHooksStatus(targetProjectId).catch(() => undefined);
+        }
       }
     }
     if (activeTab === "project") {
@@ -511,6 +518,7 @@ export function SettingsModal({
 
     if (valueToSubmit.trim().length > 0) {
       await putKey(providerName, valueToSubmit);
+      void useAuditStore.getState().loadModels().catch(() => undefined);
       logUiEvent({
         category: "settings.vault",
         level: "INFO",
@@ -541,8 +549,9 @@ export function SettingsModal({
           statusText: res.ok ? `OK (${latencyMs}ms)` : `FAILED (${latencyMs}ms)`,
         },
       }));
-      if (providerName === "codex_cli") {
+      if (providerName === "codex_cli" || isV2Studio) {
         void loadCatalog().catch(() => undefined);
+        void useAuditStore.getState().loadModels().catch(() => undefined);
       }
       logUiEvent({
         category: "settings.providers",
@@ -586,6 +595,7 @@ export function SettingsModal({
     const target = deleteTargetProvider;
     setDeleteTargetProvider(null);
     await deleteKey(target);
+    void useAuditStore.getState().loadModels().catch(() => undefined);
     setTestResults((prev) => {
       if (!(target in prev)) return prev;
       const next = { ...prev };
@@ -629,6 +639,7 @@ export function SettingsModal({
         model_id: modelId,
       });
       void loadCatalog().catch(() => undefined);
+      void useAuditStore.getState().loadModels().catch(() => undefined);
       setCustomFormSuccess(true);
       logUiEvent({
         category: "settings.custom",
@@ -835,15 +846,21 @@ export function SettingsModal({
     id: string;
     label: string;
     icon: ComponentType<{ size?: number; className?: string }>;
-  }[] = [
-    { id: "general", label: "General & Appearance", icon: Sliders },
-    { id: "providers", label: "Providers & Keys", icon: KeyRound },
-    { id: "models", label: "Models", icon: Layers },
-    { id: "workers", label: "Workers (CLI)", icon: Terminal },
-    { id: "project", label: "Project Settings & Permissions", icon: FolderGit2 },
-    ...(advancedWorkspaceEnabled ? [{ id: "doctor", label: "Doctor", icon: Stethoscope }] : []),
-  ];
-  const projectScoped = ["models", "workers", "project"].includes(activeTab);
+  }[] = isV2Studio
+    ? [
+        { id: "providers", label: "Providers & API Keys", icon: KeyRound },
+        { id: "workers", label: "CLI & IDE Tools", icon: Terminal },
+        { id: "doctor", label: "System Doctor", icon: Stethoscope },
+      ]
+    : [
+        { id: "general", label: "General & Appearance", icon: Sliders },
+        { id: "providers", label: "Providers & Keys", icon: KeyRound },
+        { id: "models", label: "Models", icon: Layers },
+        { id: "workers", label: "Workers (CLI)", icon: Terminal },
+        { id: "project", label: "Project Settings & Permissions", icon: FolderGit2 },
+        ...(advancedWorkspaceEnabled ? [{ id: "doctor", label: "Doctor", icon: Stethoscope }] : []),
+      ];
+  const projectScoped = !isV2Studio && ["models", "workers", "project"].includes(activeTab);
 
   const hasFixableDoctorIssues = Array.isArray(doctorResults?.checks)
     ? (doctorResults.checks as DoctorCheckItem[]).some(
@@ -910,7 +927,7 @@ export function SettingsModal({
                 );
               })}
 
-              {projects.length > 0 && (
+              {!isV2Studio && projects.length > 0 && (
                 <div
                   data-testid="settings-nav-projects"
                   className="mt-4 border-t border-border/70 pt-3"
@@ -1125,11 +1142,13 @@ export function SettingsModal({
             <div className="space-y-4" data-testid="tab-providers">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-[var(--color-fg-muted)]">
-                  {showExtraProviders
-                    ? "Configure LLM provider API credentials. Secrets are masked and stored securely in the system vault."
-                    : "Configure Google API, Antigravity and Codex CLI. Secrets are stored securely in the system vault."}
+                  {isV2Studio
+                    ? "Connect API keys (encrypted in Windows Credential Manager) or CLI subscriptions (Codex CLI, Claude Code CLI, Ollama). Configure two distinct model families to automatically enable Cross-Model Skeptic verification."
+                    : showExtraProviders
+                      ? "Configure LLM provider API credentials. Secrets are masked and stored securely in the system vault."
+                      : "Configure Google API, Antigravity and Codex CLI. Secrets are stored securely in the system vault."}
                 </div>
-                {showExtraProviders && (
+                {(isV2Studio || showExtraProviders) && (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -1150,7 +1169,7 @@ export function SettingsModal({
                   const isSessionQuotaCli =
                     provider === "codex_cli" || provider === "claude_cli";
                   const isProviderActive =
-                    showExtraProviders || enabledProviders.includes(provider);
+                    isV2Studio || showExtraProviders || enabledProviders.includes(provider);
                   const configured = Boolean(brand.key_set) || isKeyConfigured(provider);
                   const isSettingThis = activeInputProvider === provider;
                   const testRes = testResults[provider];
@@ -1178,6 +1197,7 @@ export function SettingsModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-3">
+                          {!isV2Studio && (
                           <button
                             type="button"
                             role="switch"
@@ -1202,6 +1222,7 @@ export function SettingsModal({
                               }`}
                             />
                           </button>
+                          )}
                           <span className="font-medium text-sm text-[var(--color-fg)]">
                             {providerLabel}
                           </span>
@@ -1318,6 +1339,7 @@ export function SettingsModal({
                 })}
               </div>
 
+              {!isV2Studio && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/50 px-3 py-2 text-[11px] text-muted">
                 <span>
                   {`${activeProvidersCount} of ${keyProviders.length} provider(s) active in Models & Coding selectors. Toggle any switch above to show or hide its models.`}
@@ -1331,6 +1353,7 @@ export function SettingsModal({
                   {showExtraProviders ? "Use individual switches" : "Enable all providers"}
                 </button>
               </div>
+              )}
 
               {/* Confirm Delete Key Modal */}
               <Modal
@@ -1617,9 +1640,8 @@ export function SettingsModal({
               ================================================================ */}
           {activeTab === "workers" && (
             <div className="space-y-4 text-xs" data-testid="tab-workers">
-              {/* Adapter Priority Reordering & Probes (Advanced Pro view only) */}
-              {advancedWorkspaceEnabled && (
-                <>
+              {/* Adapter Priority Reordering (Legacy view only) */}
+              {!isV2Studio && advancedWorkspaceEnabled && (
               <Card title="Adapter Priority Hierarchy">
                 <div className="space-y-2" data-testid="workers-priority-list">
                   {workersPriority.length === 0 ? (
@@ -1666,10 +1688,12 @@ export function SettingsModal({
                   )}
                 </div>
               </Card>
+              )}
 
               {/* Live Probe Status */}
+              {(isV2Studio || advancedWorkspaceEnabled) && (
               <Card
-                title="Live Adapter Probes"
+                title={isV2Studio ? "Detected CLI & IDE Tools" : "Live Adapter Probes"}
                 actions={
                   <Button
                     variant="secondary"
@@ -1715,8 +1739,26 @@ export function SettingsModal({
                   </div>
                 )}
               </Card>
+              )}
 
-              {/* Git Hooks Management */}
+              {isV2Studio && (
+                <Card title="CLI Subscription & Local Setup">
+                  <div className="space-y-2 text-[11px] text-[var(--color-fg-muted)]">
+                    <div className="rounded border border-border bg-background/50 p-2.5">
+                      <strong className="text-foreground">Codex CLI:</strong> Install <code className="font-mono">@openai/codex</code>, run <code className="font-mono">codex login</code> once, then verify via <strong>Test connection</strong> in Providers &amp; API Keys.
+                    </div>
+                    <div className="rounded border border-border bg-background/50 p-2.5">
+                      <strong className="text-foreground">Claude Code CLI:</strong> Install <code className="font-mono">@anthropic-ai/claude-code</code> and sign in once with <code className="font-mono">claude</code>.
+                    </div>
+                    <div className="rounded border border-border bg-background/50 p-2.5">
+                      <strong className="text-foreground">Local Ollama:</strong> Start <code className="font-mono">ollama serve</code> — installed local models appear automatically in Brain Studio.
+                    </div>
+                  </div>
+                </Card>
+              )}
+
+              {/* Git Hooks Management (Legacy view only; Brain Studio manages 6-IDE gladron-edge hooks) */}
+              {!isV2Studio && advancedWorkspaceEnabled && (
               <Card title="Git Verification Hooks">
                 <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md">
                   <div>
@@ -1777,7 +1819,6 @@ export function SettingsModal({
                   </div>
                 </div>
               </Card>
-                </>
               )}
             </div>
           )}
@@ -2235,7 +2276,7 @@ export function SettingsModal({
                 </div>
               ) : (
                 <div className="space-y-4" data-testid="doctor-panel">
-                  <DeepScanPanel projectId={projectId ?? null} compact />
+                  {!isV2Studio && <DeepScanPanel projectId={projectId ?? null} compact />}
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[var(--color-fg-muted)]">
                       Automated health checks for runtimes, CLIs, workspace paths, and safe self-repair.

@@ -111,6 +111,7 @@ export function App(): ReactElement {
         <SettingsModal
           open={settingsOpen}
           onClose={closeSettings}
+          studioMode="v2"
         />
       )}
     </>

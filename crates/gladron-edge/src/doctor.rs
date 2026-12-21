@@ -1,16 +1,17 @@
 //! Fast (`<500 ms`) deterministic repository doctor probe returning compact JSON.
 
-use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
 use serde_json::{json, Value};
 
 use gladron_core::fs_safe::{is_symlink_or_reparse, read_text_bom_tolerant};
-use gladron_core::memory::{lint_brain_hygiene, queue_depth, validate_size_caps};
+use gladron_core::memory::{
+    collect_devbrain_markdown_files, lint_brain_hygiene, queue_depth, validate_size_caps,
+};
 use gladron_core::paths::{detect_storage_hazard, repo_index_dir, resolve_repo_root, to_forward_slashes};
 use gladron_core::redact::scan_findings;
-use gladron_core::sqlite_wal::connect_readonly;
+use gladron_core::sqlite_wal::{connect_readonly, probe_sqlite_engine_health};
 
 pub fn run_doctor_fast(start_dir: &Path) -> Value {
     let started = Instant::now();
@@ -23,16 +24,9 @@ pub fn run_doctor_fast(start_dir: &Path) -> Value {
     let size_caps = validate_size_caps(&repo_root, &brain_root);
 
     let mut pii_secret_findings = 0usize;
-    if brain_root.is_dir() {
-        if let Ok(rd) = fs::read_dir(&brain_root) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|s| s.to_str()) == Some("md") {
-                    if let Ok(text) = read_text_bom_tolerant(&p) {
-                        pii_secret_findings += scan_findings(&text).len();
-                    }
-                }
-            }
+    for (_, p) in collect_devbrain_markdown_files(&brain_root) {
+        if let Ok(text) = read_text_bom_tolerant(&p) {
+            pii_secret_findings += scan_findings(&text).len();
         }
     }
 
@@ -52,10 +46,11 @@ pub fn run_doctor_fast(start_dir: &Path) -> Value {
     };
 
     let brain_hygiene = lint_brain_hygiene(&repo_root, &brain_root, 14);
+    let sqlite_engine = probe_sqlite_engine_health();
     let duration_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
 
     json!({
-        "ok": !symlink_gitignore && !symlink_devbrain && size_caps.is_empty(),
+        "ok": !symlink_gitignore && !symlink_devbrain && size_caps.is_empty() && sqlite_engine.fts5_enabled,
         "repo_root": to_forward_slashes(&repo_root),
         "storage_hazard": storage_hazard,
         "agents_override_shadow": agents_override_shadow,
@@ -66,6 +61,7 @@ pub fn run_doctor_fast(start_dir: &Path) -> Value {
             "devbrain_is_symlink": symlink_devbrain,
         },
         "sqlite_wal_status": wal_status,
+        "sqlite_engine": sqlite_engine,
         "queue_depth": queue_depth(&index_dir),
         "brain_hygiene": brain_hygiene,
         "duration_ms": duration_ms,

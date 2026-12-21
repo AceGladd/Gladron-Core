@@ -21,6 +21,7 @@ _BACKUP_PATHS: tuple[str, ...] = (
     ".devbrain",
     ".agents/mcp_config.json",
     ".agents/hooks.json",
+    ".agents/plugins",
     ".codex/config.toml",
     ".codex/hooks.json",
     ".mcp.json",

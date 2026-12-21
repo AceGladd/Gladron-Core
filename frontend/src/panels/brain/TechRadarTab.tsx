@@ -79,6 +79,71 @@ export function TechRadarTab({ report, onRefresh }: TechRadarTabProps): ReactEle
           {!report.toolchains.length && <p className="text-muted">No toolchain probes reported.</p>}
         </div>
       </div>
+      {report.code_intel && (
+        <section className="tile space-y-2.5" data-testid="code-intel-summary">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="micro">Code Intelligence &amp; Verify Suites</h2>
+            <div className="flex flex-wrap gap-1.5 font-mono">
+              <span className="chip">{report.code_intel.codemap_provider}</span>
+              <span className="chip">{report.code_intel.symbols_count} symbols</span>
+              <span className="chip">{report.code_intel.edges_count} edges</span>
+              <span className="chip">RepoMap {report.code_intel.repomap_tokens} tok</span>
+              <span className="chip">Co-change {report.code_intel.co_change_edges}</span>
+            </div>
+          </div>
+          {report.code_intel.verify_suites.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {report.code_intel.verify_suites.map((suite) => (
+                <span key={`${suite.subproject_root}:${suite.language}`} className="chip font-mono">
+                  {suite.subproject_root} ({suite.language}): {[...suite.lint_cmds, ...suite.type_cmds, ...suite.test_cmds, ...suite.build_cmds].slice(0, 2).join(" · ") || "detected"}
+                </span>
+              ))}
+            </div>
+          )}
+          {report.code_intel.tool_checks.filter((c) => c.status !== "not_installed").length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {report.code_intel.tool_checks
+                .filter((c) => c.status !== "not_installed")
+                .map((chk) => (
+                  <span
+                    key={chk.tool_id}
+                    className={`chip font-mono ${chk.status === "passed" ? "success" : chk.status === "warnings" ? "warning" : "neutral"}`}
+                    title={chk.summary}
+                  >
+                    {chk.tool_id}: {chk.status}
+                  </span>
+                ))}
+            </div>
+          )}
+        </section>
+      )}
+      {report.sarif_summary && report.sarif_summary.tools.length > 0 && (
+        <section className="tile space-y-2" data-testid="sarif-scanner-summary">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="micro">SARIF &amp; Structural Security Scanners</h2>
+            <span className="chip font-mono">
+              {report.sarif_summary.tools.length} scanners · {report.sarif_summary.findings.length} signals
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {report.sarif_summary.tools.map((tool) => (
+              <span
+                key={tool.tool}
+                className={`chip font-mono ${
+                  tool.status === "complete" && tool.findings_count === 0
+                    ? "success"
+                    : tool.findings_count > 0
+                      ? "warning"
+                      : "neutral"
+                }`}
+                title={tool.detail || `${tool.status} (${tool.duration_ms}ms)`}
+              >
+                {tool.tool}: {tool.findings_count} ({tool.status})
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
       {report.hazards.length > 0 && (
         <section className="space-y-2">
           <h2 className="micro">Environment Hazards ({report.hazards.length})</h2>

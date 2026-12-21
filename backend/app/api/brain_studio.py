@@ -173,17 +173,101 @@ def build_brain_studio_router(
             ) from exc
         return {"path": str(picked) if picked is not None else None}
 
+    def _is_provider_configured(provider_id: str) -> bool:
+        if vault is None and providers is None:
+            return True
+        if provider_id in _BANNED_BRAIN_PROVIDERS:
+            return False
+        client = providers.get(provider_id) if providers is not None else None
+        if provider_id.endswith("_cli"):
+            return client is not None and is_cli_provider_available(client)
+        if vault is not None:
+            vk = VAULT_KEY_NAMES.get(provider_id)
+            if (vk is not None and vault.has(vk)) or vault.has(provider_id):
+                return True
+        if client is not None:
+            is_avail_fn = getattr(client, "is_available", None)
+            if callable(is_avail_fn):
+                try:
+                    return bool(is_avail_fn())
+                except Exception:
+                    return False
+        return False
+
+    def _list_configured_models() -> list[ModelInfo]:
+        merged: dict[tuple[str, str], ModelInfo] = {}
+        try:
+            seed_models, _ = load_overrides(DEFAULT_OVERRIDES_PATH)
+            for sm in seed_models:
+                if sm.provider not in _BANNED_BRAIN_PROVIDERS:
+                    merged[(sm.provider, sm.id)] = sm
+        except Exception:
+            seed_models = []
+        if model_registry is not None:
+            for rm in model_registry.list():
+                if rm.provider not in _BANNED_BRAIN_PROVIDERS:
+                    merged[(rm.provider, rm.id)] = rm
+
+        configured_cache: dict[str, bool] = {}
+        filtered: list[ModelInfo] = []
+        for m in merged.values():
+            if m.provider not in configured_cache:
+                configured_cache[m.provider] = _is_provider_configured(m.provider)
+            if configured_cache[m.provider]:
+                filtered.append(m)
+
+        return sorted(
+            filtered,
+            key=lambda m: (_PROVIDER_RANK.get(m.provider, 999), m.provider, m.id),
+        )
+
     @router.post("/projects/{project_id}/run", dependencies=[auth_dep])
     async def run_project_pipeline(project_id: str, body: RunPipelineRequest) -> dict[str, object]:
         if fleet.get_project(project_id) is None:
             raise HTTPException(status_code=404, detail="Project not found")
+
+        effective_run_phase_b = body.run_phase_b
+        effective_model_id = body.model_id
+        configured_pairs: list[tuple[str, str]] | None = None
+
+        if vault is not None or providers is not None:
+            configured = await asyncio.to_thread(_list_configured_models)
+            configured_pairs = [(m.provider, m.id) for m in configured]
+            if not configured_pairs:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "AI provider required: configure an API key or CLI subscription in Settings "
+                        "before running Deep Analyze & Integrate."
+                    ),
+                )
+            effective_run_phase_b = True
+            configured_providers = {p for p, _ in configured_pairs}
+            if effective_model_id and effective_model_id != "deterministic-readonly":
+                req_prov = (
+                    effective_model_id.split(":", 1)[0].strip()
+                    if ":" in effective_model_id
+                    else ""
+                )
+                if req_prov and req_prov not in configured_providers:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Selected AI provider '{req_prov}' is not configured. "
+                            "Add its API key or select an active model in Settings."
+                        ),
+                    )
+            else:
+                effective_model_id = f"{configured_pairs[0][0]}:{configured_pairs[0][1]}"
+
         state = pipeline.start_job(
             project_id,
-            run_phase_b=body.run_phase_b,
+            run_phase_b=effective_run_phase_b,
             selected_ides=body.selected_ides,
             companion_enabled=body.companion_enabled,
-            model_id=body.model_id,
+            model_id=effective_model_id,
             effort_tier=body.effort_tier,
+            configured_models=configured_pairs,
         )
         return state.model_dump(mode="json")
 
@@ -239,7 +323,12 @@ def build_brain_studio_router(
         cached = pipeline.get_phase_a(project_id)
         if cached is not None and not refresh:
             return cached.model_dump(mode="json")
-        report = await asyncio.to_thread(run_phase_a_scan, Path(proj.repo_root))
+        report = await asyncio.to_thread(
+            run_phase_a_scan,
+            Path(proj.repo_root),
+            live_registries=refresh,
+            include_code_intel=refresh,
+        )
         return report.model_dump(mode="json")
 
     @router.get("/projects/{project_id}/findings", dependencies=[auth_dep])
@@ -268,6 +357,8 @@ def build_brain_studio_router(
             target,
             replacement_content=body.replacement_content,
         )
+        if ok:
+            pipeline.mark_finding_applied(project_id, finding_id)
         return {"ok": ok, "message": msg}
 
     @router.post("/projects/{project_id}/reverify", dependencies=[auth_dep])
@@ -282,6 +373,7 @@ def build_brain_studio_router(
             proj.selected_ides,
             companion_enabled=proj.companion_enabled,
             phase_a=pipeline.get_phase_a(project_id),
+            phase_b=pipeline.get_phase_b(project_id),
         )
         fleet.mark_synced(project_id, health_status=ledger.overall_status)
         return ledger.model_dump(mode="json")
@@ -306,9 +398,12 @@ def build_brain_studio_router(
         brain_dir = Path(proj.repo_root) / ".devbrain"
         files: dict[str, str] = {}
         if brain_dir.is_dir():
-            for p in sorted(brain_dir.glob("*")):
+            for p in sorted(brain_dir.rglob("*")):
+                if any(part in (".runtime", ".legacy_migrated", "scripts") for part in p.parts):
+                    continue
                 if p.is_file() and p.suffix in (".md", ".json", ".jsonl"):
-                    files[p.name] = p.read_text(encoding="utf-8", errors="replace")[:20_000]
+                    rel = p.relative_to(brain_dir).as_posix()
+                    files[rel] = p.read_text(encoding="utf-8", errors="replace")[:20_000]
         return {"files": files}
 
     @router.post("/projects/{project_id}/recall", dependencies=[auth_dep])
@@ -399,54 +494,9 @@ def build_brain_studio_router(
             "skills": by_id.get(3, {}).get("skills", []),
         }
 
-    def _is_provider_configured(provider_id: str) -> bool:
-        if vault is None and providers is None:
-            return True
-        if provider_id in _BANNED_BRAIN_PROVIDERS:
-            return False
-        client = providers.get(provider_id) if providers is not None else None
-        if provider_id.endswith("_cli"):
-            return client is not None and is_cli_provider_available(client)
-        if vault is not None:
-            vk = VAULT_KEY_NAMES.get(provider_id)
-            if (vk is not None and vault.has(vk)) or vault.has(provider_id):
-                return True
-        if client is not None:
-            is_avail_fn = getattr(client, "is_available", None)
-            if callable(is_avail_fn):
-                try:
-                    return bool(is_avail_fn())
-                except Exception:
-                    return False
-        return False
-
     @router.get("/models", dependencies=[auth_dep])
     async def list_brain_models() -> dict[str, object]:
-        merged: dict[tuple[str, str], ModelInfo] = {}
-        try:
-            seed_models, _ = load_overrides(DEFAULT_OVERRIDES_PATH)
-            for sm in seed_models:
-                if sm.provider not in _BANNED_BRAIN_PROVIDERS:
-                    merged[(sm.provider, sm.id)] = sm
-        except Exception:
-            seed_models = []
-        if model_registry is not None:
-            for rm in model_registry.list():
-                if rm.provider not in _BANNED_BRAIN_PROVIDERS:
-                    merged[(rm.provider, rm.id)] = rm
-
-        configured_cache: dict[str, bool] = {}
-        filtered: list[ModelInfo] = []
-        for m in merged.values():
-            if m.provider not in configured_cache:
-                configured_cache[m.provider] = _is_provider_configured(m.provider)
-            if configured_cache[m.provider]:
-                filtered.append(m)
-
-        ordered = sorted(
-            filtered,
-            key=lambda m: (_PROVIDER_RANK.get(m.provider, 999), m.provider, m.id),
-        )
+        ordered = await asyncio.to_thread(_list_configured_models)
         result: list[dict[str, object]] = []
         openrouter_count = 0
         for m in ordered:

@@ -15,17 +15,7 @@ gladron-core = { path = "../gladron-core" }
 hex = "0.4"
 jiff = "0.2"
 regex = "1.11"
-rmcp = { version = "3.16.0", default-features = false, features = [
-    "server",
-    "macros",
-    "base64",
-    "skill-digest",
-    "skills-fs",
-    "transport-io",
-] }
 rusqlite = { version = "0.32", features = ["bundled"] }
-schemars = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync"] }

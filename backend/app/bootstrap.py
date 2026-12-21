@@ -843,7 +843,11 @@ def build_runtime(
     )
 
     fleet_manager = FleetManager()
-    brain_pipeline = BrainStudioPipeline(fleet_manager)
+    brain_pipeline = BrainStudioPipeline(
+        fleet_manager,
+        providers=llm_providers,
+        require_ai=True,
+    )
     brain_ticket_store = TicketStore()
     static_dist = overrides.frontend_dist or (repo_root / "frontend" / "dist")
     routers = [

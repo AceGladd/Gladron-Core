@@ -42,7 +42,7 @@ interface AuditState {
 export const useAuditStore = create<AuditState>((set, get) => ({
   selectedIdes: [],
   companionEnabled: false,
-  includePhaseB: false,
+  includePhaseB: true,
   selectedModel: "anthropic:claude-sonnet-5-5",
   effortTier: "medium",
   models: [],
@@ -70,7 +70,9 @@ export const useAuditStore = create<AuditState>((set, get) => ({
         (m) => `${m.provider}:${m.id}` === cur || m.id === cur,
       );
       let nextModel = cur;
-      if (!matches && loaded.length > 0) {
+      if (loaded.length === 0) {
+        nextModel = "";
+      } else if (!matches) {
         const preferred =
           loaded.find((m) => m.provider === "anthropic" && m.id === "claude-sonnet-5-5") ??
           loaded[0];

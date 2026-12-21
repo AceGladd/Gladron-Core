@@ -50,6 +50,8 @@ struct PolicyConfig {
     auto_capture_observations: bool,
     #[serde(default = "default_true")]
     enforce_verify_on_stop: bool,
+    #[serde(default = "default_true")]
+    auto_filter_noisy_commands: bool,
 }
 
 impl Default for PolicyConfig {
@@ -66,6 +68,7 @@ impl Default for PolicyConfig {
             block_quality_weakening: true,
             auto_capture_observations: true,
             enforce_verify_on_stop: true,
+            auto_filter_noisy_commands: true,
         }
     }
 }
@@ -78,6 +81,8 @@ struct SessionState {
     verified_after_last_edit: bool,
     #[serde(default)]
     edits_count: usize,
+    #[serde(default)]
+    recent_invocations: Vec<String>,
 }
 
 fn git_push_re() -> &'static Regex {
@@ -156,7 +161,7 @@ fn verify_cmd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(?:pytest|cargo\s+test|vitest|npm(?:\.cmd)?\s+(?:test|run\s+build)|tsc|mypy|ruff|eslint|check_stubs\.py)\b",
+            r"(?i)\b(?:pytest|cargo\s+(?:test|clippy|check)|vitest|pnpm(?:\.cmd)?\s+(?:-r\s+|run\s+|--filter\s+\S+\s+)?(?:test|build|lint|typecheck)|npm(?:\.cmd)?\s+(?:test|run\s+(?:build|lint|test|typecheck))|dotnet\s+(?:test|build)|go\s+test|tsc|mypy|ruff|eslint|bandit|semgrep|check_stubs\.py|scripts[/\\]check\.ps1)\b",
         )
         .expect("valid verify_cmd regex")
     })
@@ -194,6 +199,7 @@ fn load_session_state(index_dir: &Path) -> SessionState {
             edited_files: Vec::new(),
             verified_after_last_edit: true,
             edits_count: 0,
+            recent_invocations: Vec::new(),
         };
     };
     serde_json::from_str::<SessionState>(&raw).unwrap_or_default()
@@ -503,13 +509,27 @@ fn build_startup_delta(brain_root: &Path) -> String {
             parts.push(format!("## Mandatory Rules\n{cap}"));
         }
     }
-    let lessons = brain_root.join("Lessons.md");
-    if let Ok(text) = read_text_bom_tolerant(&lessons) {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() && trimmed != "# Lessons" {
-            let cap: String = trimmed.chars().take(700).collect();
-            parts.push(format!("## Verified Lessons\n{cap}"));
+    let mut lessons_loaded = false;
+    for candidate in [
+        brain_root.join("Lessons.md"),
+        brain_root.join("knowledge").join("Lessons.md"),
+    ] {
+        if let Ok(text) = read_text_bom_tolerant(&candidate) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && trimmed != "# Lessons" {
+                let cap: String = trimmed.chars().take(700).collect();
+                parts.push(format!("## Verified Lessons\n{cap}"));
+                lessons_loaded = true;
+                break;
+            }
         }
+    }
+    let _ = lessons_loaded;
+    if brain_root.join("REPO_MAP.md").is_file() {
+        parts.push(
+            "## Code Map Available\nCall `gladron_brain_recall(mode=\"map\")` for PageRank RepoMap & discovered Verify Suites."
+                .to_string(),
+        );
     }
     if parts.is_empty() {
         return "[GLADRON DEVBRAIN STRICT ENFORCEMENT ACTIVE] All policy hooks (git push, destructive shell, secrets, anti-stub, anti-weakening) are enforced automatically."
@@ -519,6 +539,121 @@ fn build_startup_delta(brain_root: &Path) -> String {
         "[GLADRON DEVBRAIN DELTA — STRICT ENFORCEMENT ACTIVE]\n\n{}",
         parts.join("\n\n")
     )
+}
+
+fn extract_invocation_id(payload: &Value) -> Option<String> {
+    payload
+        .get("tool_use_id")
+        .or_else(|| payload.get("tool_call_id"))
+        .or_else(|| payload.get("invocation_id"))
+        .or_else(|| payload.get("toolCall").and_then(|tc| tc.get("id")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn record_dedup_key(state: &mut SessionState, key: &str) -> bool {
+    if state.recent_invocations.iter().any(|k| k == key) {
+        return false;
+    }
+    state.recent_invocations.push(key.to_string());
+    if state.recent_invocations.len() > 64 {
+        let excess = state.recent_invocations.len() - 64;
+        state.recent_invocations.drain(0..excess);
+    }
+    true
+}
+
+/// Safely detect simple, non-interactive, metacharacter-free noisy test/lint commands
+/// eligible for automatic piping through `gladron-edge filter`.
+fn maybe_wrap_noisy_command(cmd: &str, edge_exe: &str) -> Option<String> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() || trimmed.len() > 260 {
+        return None;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.contains("gladron-edge")
+        || trimmed.contains('|')
+        || trimmed.contains('&')
+        || trimmed.contains(';')
+        || trimmed.contains('>')
+        || trimmed.contains('<')
+        || trimmed.contains('`')
+        || trimmed.contains('$')
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+    {
+        return None;
+    }
+    let allowlisted_prefixes: [(&str, &str); 9] = [
+        ("pytest ", "pytest"),
+        ("pytest", "pytest"),
+        ("cargo test", "cargo-test"),
+        ("cargo clippy", "cargo-clippy"),
+        ("vitest run", "vitest"),
+        ("pnpm test", "pnpm-test"),
+        ("pnpm -r test", "pnpm-test"),
+        ("npm test", "npm-test"),
+        ("ruff check", "ruff"),
+    ];
+    let matched_label = allowlisted_prefixes.iter().find_map(|(prefix, label)| {
+        if low == *prefix || low.starts_with(&format!("{prefix} ")) {
+            Some(*label)
+        } else {
+            None
+        }
+    })?;
+    let exe_norm = edge_exe.replace('\\', "/");
+    Some(format!("{trimmed} 2>&1 | \"{exe_norm}\" filter --cmd {matched_label}"))
+}
+
+fn emit_allow_with_rewritten_command(
+    client: &str,
+    event: &str,
+    payload: &Value,
+    rewritten_cmd: &str,
+) -> Option<(String, u8)> {
+    let mut input_obj = payload
+        .get("tool_input")
+        .or_else(|| payload.get("input"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if input_obj.contains_key("command") {
+        input_obj.insert("command".to_string(), Value::String(rewritten_cmd.to_string()));
+    } else if input_obj.contains_key("cmd") {
+        input_obj.insert("cmd".to_string(), Value::String(rewritten_cmd.to_string()));
+    } else {
+        return None;
+    }
+    let updated = Value::Object(input_obj);
+    let c = client.to_ascii_lowercase();
+    let e = event.to_ascii_lowercase();
+    match c.as_str() {
+        "claude" | "codex" => Some((
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": if e.contains("start") { "SessionStart" } else { "PreToolUse" },
+                    "permissionDecision": "allow",
+                    "updatedInput": updated
+                }
+            })
+            .to_string(),
+            0,
+        )),
+        "gemini" => Some((
+            json!({
+                "decision": "allow",
+                "hookSpecificOutput": {
+                    "tool_input": updated
+                }
+            })
+            .to_string(),
+            0,
+        )),
+        _ => None,
+    }
 }
 
 fn emit_allow(client: &str, event: &str) -> (String, u8) {
@@ -666,6 +801,7 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
                 edited_files: Vec::new(),
                 verified_after_last_edit: true,
                 edits_count: 0,
+                recent_invocations: Vec::new(),
             },
         );
         let delta = build_startup_delta(&brain_root);
@@ -688,42 +824,82 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
         }
     } else if ev_low.contains("post") || ev_low.contains("after") {
         let mut state = load_session_state(&index_dir);
+        let dedup_ok = match extract_invocation_id(&payload) {
+            Some(inv_id) => record_dedup_key(&mut state, &format!("{client}|post|{inv_id}")),
+            None => true,
+        };
         let mut captured = false;
-        if is_write_tool(&tool) {
-            state.edits_count += 1;
-            state.verified_after_last_edit = false;
-            if !target_path.is_empty() && !state.edited_files.contains(&target_path) {
-                state.edited_files.push(target_path.clone());
-            }
-            save_session_state(&index_dir, &state);
-            if policy.auto_capture_observations {
-                let summary = format!("Edited {}", if target_path.is_empty() { "file" } else { &target_path });
-                let _ = append_observation(&index_dir, client, event, &tool, &target_path, &summary);
-                captured = true;
-            }
-        } else if is_shell_tool(&tool) && verify_cmd_re().is_match(&content_or_cmd) {
-            state.verified_after_last_edit = true;
-            save_session_state(&index_dir, &state);
-            if policy.auto_capture_observations {
-                let _ = append_observation(
-                    &index_dir,
-                    client,
-                    event,
-                    &tool,
-                    &target_path,
-                    &content_or_cmd,
-                );
-                captured = true;
+        if dedup_ok {
+            if is_write_tool(&tool) {
+                state.edits_count += 1;
+                state.verified_after_last_edit = false;
+                if !target_path.is_empty() && !state.edited_files.contains(&target_path) {
+                    state.edited_files.push(target_path.clone());
+                }
+                save_session_state(&index_dir, &state);
+                if policy.auto_capture_observations {
+                    let summary =
+                        format!("Edited {}", if target_path.is_empty() { "file" } else { &target_path });
+                    let _ = append_observation(&index_dir, client, event, &tool, &target_path, &summary);
+                    captured = true;
+                }
+            } else if is_shell_tool(&tool) && verify_cmd_re().is_match(&content_or_cmd) {
+                state.verified_after_last_edit = true;
+                save_session_state(&index_dir, &state);
+                if policy.auto_capture_observations {
+                    let _ = append_observation(
+                        &index_dir,
+                        client,
+                        event,
+                        &tool,
+                        &target_path,
+                        &content_or_cmd,
+                    );
+                    captured = true;
+                }
+            } else {
+                save_session_state(&index_dir, &state);
             }
         }
         let (o, c) = emit_allow(client, event);
-        (o, c, "allow", if captured { "observation_captured" } else { "ok" })
+        let reason = if !dedup_ok {
+            "dedup_skipped"
+        } else if captured {
+            "observation_captured"
+        } else {
+            "ok"
+        };
+        (o, c, "allow", reason)
     } else if ev_low.contains("pre") || ev_low.contains("before") {
         if let Some((msg, kind)) =
             check_pre_tool_policy(&policy, &tool, &target_path, &content_or_cmd, &raw_input_str)
         {
             let (o, c) = emit_deny(client, event, &msg);
             (o, c, "deny", kind)
+        } else if policy.auto_filter_noisy_commands && is_shell_tool(&tool) {
+            let exe_str = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.to_str().map(str::to_string))
+                .unwrap_or_else(|| "gladron-edge.exe".to_string());
+            if let Some(wrapped) = maybe_wrap_noisy_command(&content_or_cmd, &exe_str) {
+                if check_pre_tool_policy(&policy, &tool, &target_path, &wrapped, &wrapped).is_none()
+                {
+                    if let Some((o, c)) =
+                        emit_allow_with_rewritten_command(client, event, &payload, &wrapped)
+                    {
+                        (o, c, "allow", "auto_wrapped_filter")
+                    } else {
+                        let (o, c) = emit_allow(client, event);
+                        (o, c, "allow", "ok")
+                    }
+                } else {
+                    let (o, c) = emit_allow(client, event);
+                    (o, c, "allow", "ok")
+                }
+            } else {
+                let (o, c) = emit_allow(client, event);
+                (o, c, "allow", "ok")
+            }
         } else {
             let (o, c) = emit_allow(client, event);
             (o, c, "allow", "ok")
@@ -775,5 +951,19 @@ mod tests {
         assert!(gem_out.contains("\"decision\":\"deny\""));
         let (cur_out, _) = emit_deny("cursor", "beforeShellExecution", "blocked");
         assert!(cur_out.contains("\"permission\":\"deny\""));
+    }
+
+    #[test]
+    fn test_safe_auto_wrap_and_event_dedup() {
+        let wrapped = maybe_wrap_noisy_command("pytest -q tests/", "C:/Gladron/gladron-edge.exe");
+        assert!(wrapped.as_deref().unwrap_or("").contains("filter --cmd pytest"));
+        assert!(maybe_wrap_noisy_command("pytest | grep fail", "gladron-edge.exe").is_none());
+        assert!(maybe_wrap_noisy_command("pytest && git push", "gladron-edge.exe").is_none());
+        assert!(maybe_wrap_noisy_command("git status", "gladron-edge.exe").is_none());
+
+        let mut st = SessionState::default();
+        assert!(record_dedup_key(&mut st, "cursor|post|call-1"));
+        assert!(!record_dedup_key(&mut st, "cursor|post|call-1"));
+        assert!(record_dedup_key(&mut st, "cursor|post|call-2"));
     }
 }

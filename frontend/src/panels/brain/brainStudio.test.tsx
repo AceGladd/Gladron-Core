@@ -284,6 +284,111 @@ describe("Gladron Brain Studio components", () => {
     fireEvent.click(screen.getByTestId("review-diff-F-001"));
     expect(onReview).toHaveBeenCalledTimes(1);
   });
+
+  it("IntegrationControls enforces mandatory AI and opens Settings when no models are configured", () => {
+    const onOpenSettings = vi.fn();
+    render(
+      <IntegrationControls
+        selectedIdes={["antigravity"]}
+        companionEnabled={false}
+        selectedModel=""
+        effortTier="medium"
+        models={[]}
+        disabled={false}
+        onToggleIde={vi.fn()}
+        onOpenSettings={onOpenSettings}
+        onToggleCompanion={vi.fn()}
+        onChangeModel={vi.fn()}
+        onChangeEffort={vi.fn()}
+        onRunPipeline={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("phase-b-toggle")).toBeNull();
+    expect(screen.getByTestId("ai-required-warning")).toBeInTheDocument();
+    expect(screen.getByTestId("run-pipeline-btn")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("open-settings-ai-btn"));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("TechRadarTab renders SARIF scanners and AuditFindingsTab renders Risk Score & Cross-Model badges", () => {
+    render(
+      <TechRadarTab
+        report={{
+          repo_root: "/repo",
+          scanned_at: "2026-12-21T00:00:00Z",
+          manifests_found: ["pyproject.toml"],
+          languages: ["Python"],
+          dependencies: [],
+          toolchains: [],
+          hazards: [],
+          sarif_summary: {
+            tools: [
+              {
+                tool: "builtin-sql-rls",
+                status: "complete",
+                findings_count: 1,
+                duration_ms: 8,
+                detail: "Scanned 1 migration",
+              },
+            ],
+            findings: [
+              {
+                schema_version: "gladron.finding/1",
+                tool: "builtin-sql-rls",
+                rule_id: "SQL-RLS-001",
+                family: "sql.rls-missing",
+                severity: "high",
+                file_path: "migrations/001.sql",
+                line: 1,
+                message: "Missing RLS",
+                ai_eligible: true,
+              },
+            ],
+          },
+        }}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("sarif-scanner-summary")).toHaveTextContent("builtin-sql-rls: 1 (complete)");
+
+    render(
+      <AuditFindingsTab
+        report={{
+          repo_root: "/repo",
+          model_used: "anthropic:claude-sonnet-5-5",
+          completed_at: "2026-12-21T00:00:00Z",
+          read_only_enforced: true,
+          ai_executed: true,
+          verification_mode: "cross_model_verified",
+          skeptic_model: "openai:gpt-6.3-astra",
+          filtered_false_positives: 2,
+          findings: [],
+        }}
+        findings={[
+          {
+            id: "AI-001",
+            severity: "high",
+            category: "security",
+            file_path: "src/auth.py",
+            line_range: "10-15",
+            title: "Unnormalized auth claim",
+            explanation: "Claim should be normalized.",
+            proposed_patch_diff: null,
+            applied: false,
+            invariant: "Canonicalize claims before comparison.",
+            verification: "pytest tests/test_auth.py",
+            risk_score: 76,
+            cross_model_verified: true,
+            span_id: "S-01",
+          },
+        ]}
+        onReviewDiff={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("cross-model-badge")).toHaveTextContent("openai:gpt-6.3-astra");
+    expect(screen.getByTestId("risk-score-AI-001")).toHaveTextContent("Risk 76/100");
+    expect(screen.getByText(/Canonicalize claims before comparison/)).toBeInTheDocument();
+  });
 });
 
 describe("Studio interactions", () => {

@@ -71,6 +71,65 @@ export interface EnvironmentHazard {
   fix_hint: string;
 }
 
+export interface VerifySuiteSummary {
+  subproject_root: string;
+  language: string;
+  lint_cmds: string[];
+  type_cmds: string[];
+  test_cmds: string[];
+  build_cmds: string[];
+  security_cmds: string[];
+}
+
+export interface BaselineToolCheck {
+  tool_id: string;
+  category: string;
+  status: string;
+  summary: string;
+  findings_count: number;
+  duration_ms: number;
+}
+
+export interface CodeIntelSummary {
+  codemap_provider: string;
+  symbols_count: number;
+  edges_count: number;
+  repomap_tokens: number;
+  repomap_files: number;
+  top_modules: string[];
+  indexed_files: number;
+  co_change_edges: number;
+  verify_suites: VerifySuiteSummary[];
+  tool_checks: BaselineToolCheck[];
+  repomap_written: boolean;
+  verify_suites_written: boolean;
+}
+
+export interface SarifToolStatus {
+  tool: string;
+  status: "complete" | "partial" | "failed" | "timed_out" | "unavailable";
+  findings_count: number;
+  duration_ms: number;
+  detail: string;
+}
+
+export interface NormalizedFinding {
+  schema_version: string;
+  tool: string;
+  rule_id: string;
+  family: string;
+  severity: "critical" | "high" | "medium" | "low" | "info";
+  file_path: string | null;
+  line: number | null;
+  message: string;
+  ai_eligible: boolean;
+}
+
+export interface SarifAggregateReport {
+  tools: SarifToolStatus[];
+  findings: NormalizedFinding[];
+}
+
 export interface PhaseAReport {
   repo_root: string;
   scanned_at: string;
@@ -79,6 +138,9 @@ export interface PhaseAReport {
   dependencies: DependencyItem[];
   toolchains: ToolchainProbe[];
   hazards: EnvironmentHazard[];
+  code_intel?: CodeIntelSummary | null;
+  sarif_summary?: SarifAggregateReport | null;
+  registries_checked?: boolean;
 }
 
 export interface AuditFinding {
@@ -91,6 +153,20 @@ export interface AuditFinding {
   explanation: string;
   proposed_patch_diff: string | null;
   applied: boolean;
+  invariant?: string;
+  counterevidence?: string;
+  verification?: string;
+  risk_score?: number;
+  cross_model_verified?: boolean;
+  span_id?: string | null;
+}
+
+export interface BrainSynthesisDraft {
+  core_invariants: string[];
+  project_rules: string[];
+  glossary_terms: string[];
+  architecture_summary: string;
+  optimization_notes?: string[];
 }
 
 export interface PhaseBReport {
@@ -98,7 +174,16 @@ export interface PhaseBReport {
   model_used: string;
   completed_at: string;
   read_only_enforced: boolean;
+  ai_executed?: boolean;
+  ai_error?: string | null;
+  tokens_in?: number;
+  tokens_out?: number;
+  synthesis_applied?: boolean;
+  synthesis?: BrainSynthesisDraft | null;
   findings: AuditFinding[];
+  verification_mode?: string;
+  skeptic_model?: string | null;
+  filtered_false_positives?: number;
 }
 
 export interface JobEvent {

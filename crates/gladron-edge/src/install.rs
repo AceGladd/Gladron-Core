@@ -20,7 +20,12 @@ pub fn run_install(dest_dir: &Path) -> Result<Value> {
 
     let bytes = fs::read(&exe)?;
     fs::write(&tmp, &bytes)?;
-    let _ = fs::remove_file(&target);
+    let stale_old = dest_dir.join(format!("{}.old", file_name.to_string_lossy()));
+    let _ = fs::remove_file(&stale_old);
+    if target.exists() && fs::remove_file(&target).is_err() {
+        // Windows allows renaming a currently running executable out of the way before hot-swap.
+        let _ = fs::rename(&target, &stale_old);
+    }
     fs::rename(&tmp, &target)?;
 
     let mut hasher = Sha256::new();

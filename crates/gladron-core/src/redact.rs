@@ -67,10 +67,26 @@ pub fn strip_private_blocks(text: &str) -> String {
         .into_owned()
 }
 
+/// Strip invisible Unicode bidi overrides and zero-width characters used in Trojan Source / prompt injection.
+pub fn strip_hidden_unicode(text: &str) -> String {
+    text.chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{2060}'
+            )
+        })
+        .collect()
+}
+
 /// Redact `<private>` blocks, API keys/tokens, PEM keys, and local OS-user paths.
 pub fn redact_text(text: &str) -> String {
+    let cleaned = strip_hidden_unicode(text);
     let p = patterns();
-    let s = p.private_block.replace_all(text, "[REDACTED_PRIVATE]");
+    let s = p.private_block.replace_all(&cleaned, "[REDACTED_PRIVATE]");
     let s = p.pem.replace_all(&s, "[REDACTED_PEM_KEY]");
     let s = p.sb_secret.replace_all(&s, "[REDACTED_SB_SECRET]");
     let s = p.anthropic_sk.replace_all(&s, "[REDACTED_ANTHROPIC_KEY]");
@@ -96,8 +112,10 @@ pub fn scan_secret_findings(text: &str) -> Vec<RedactionFinding> {
         ("pem_key", &p.pem),
     ];
     let mut findings = Vec::new();
+    let mut covered_spans: Vec<(usize, usize)> = Vec::new();
     for (kind, re) in always_checks {
         for m in re.find_iter(text).take(5) {
+            covered_spans.push((m.start(), m.end()));
             findings.push(RedactionFinding {
                 kind: kind.to_string(),
                 snippet: format!("len={}", m.as_str().len()),
@@ -121,6 +139,13 @@ pub fn scan_secret_findings(text: &str) -> Vec<RedactionFinding> {
             if p.placeholder.is_match(m.as_str()) {
                 continue;
             }
+            if covered_spans
+                .iter()
+                .any(|&(s, e)| m.start() < e && m.end() > s)
+            {
+                continue;
+            }
+            covered_spans.push((m.start(), m.end()));
             findings.push(RedactionFinding {
                 kind: kind.to_string(),
                 snippet: format!("len={}", m.as_str().len()),

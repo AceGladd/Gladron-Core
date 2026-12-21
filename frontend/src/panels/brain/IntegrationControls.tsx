@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Aperture, Check, CodeXml, Command, Cpu, Database, Orbit, Plus, RefreshCw, ScanLine, Sparkles, Terminal, TriangleAlert } from "lucide-react";
+import { Aperture, Check, CodeXml, Command, Cpu, Database, Orbit, Plus, RefreshCw, ScanLine, Settings, ShieldCheck, Sparkles, Terminal, TriangleAlert } from "lucide-react";
 import { Button } from "../../components/ui/primitives";
 import type { ToolchainProbe } from "../../api/brainApi";
 import type { ReactElement } from "react";
@@ -44,7 +44,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 interface IntegrationControlsProps {
   selectedIdes: IdeName[];
   companionEnabled: boolean;
-  includePhaseB: boolean;
+  includePhaseB?: boolean;
   selectedModel: string;
   effortTier: EffortTier;
   models: BrainModelInfo[];
@@ -53,8 +53,9 @@ interface IntegrationControlsProps {
   onToggleIde: (ide: IdeName) => void;
   onSelectAllIdes?: () => void;
   onRefreshModels?: () => void;
+  onOpenSettings?: () => void;
   onToggleCompanion: (enabled: boolean) => void;
-  onTogglePhaseB: (enabled: boolean) => void;
+  onTogglePhaseB?: (enabled: boolean) => void;
   onChangeModel: (modelId: string) => void;
   onChangeEffort: (tier: EffortTier) => void;
   onRunPipeline: () => void;
@@ -73,7 +74,6 @@ function probeForIde(ide: IdeName, probes: ToolchainProbe[]): ToolchainProbe | u
 export function IntegrationControls({
   selectedIdes,
   companionEnabled,
-  includePhaseB,
   selectedModel,
   effortTier,
   models,
@@ -82,8 +82,8 @@ export function IntegrationControls({
   onToggleIde,
   onSelectAllIdes,
   onRefreshModels,
+  onOpenSettings,
   onToggleCompanion,
-  onTogglePhaseB,
   onChangeModel,
   onChangeEffort,
   onRunPipeline,
@@ -118,6 +118,7 @@ export function IntegrationControls({
     activeModel?.provider ?? selectedModel.split(":")[0] ?? availableProviders[0] ?? "";
   const providerModels = safeModels.filter((m) => m.provider === activeProvider);
   const selectValue = activeModel ? `${activeModel.provider}:${activeModel.id}` : selectedModel;
+  const aiReady = Boolean(activeModel && safeModels.length > 0);
   const supportsEffort = activeProvider.endsWith("_cli");
   const context = activeModel && "num_ctx" in activeModel ? activeModel.num_ctx : undefined;
 
@@ -264,7 +265,7 @@ export function IntegrationControls({
             }}
           >
             {availableProviders.length === 0 && (
-              <option value={activeProvider}>{PROVIDER_LABELS[activeProvider] ?? activeProvider}</option>
+              <option value="">No AI provider configured</option>
             )}
             {availableProviders.map((prov) => (
               <option key={prov} value={prov}>
@@ -278,7 +279,11 @@ export function IntegrationControls({
           <div className="flex items-center gap-1">
             <select aria-label="Audit model" data-testid="brain-model-select" value={selectValue}
               onChange={(e) => onChangeModel(e.target.value)} className="picker flex-1 font-mono">
-              {!activeModel && <option value={selectedModel}>{selectedModel}</option>}
+              {!activeModel && (
+                <option value={selectedModel}>
+                  {safeModels.length === 0 ? "Configure AI API key or CLI in Settings" : selectedModel}
+                </option>
+              )}
               <optgroup label={PROVIDER_LABELS[activeProvider] ?? activeProvider}>
                 {providerModels.map((m) => (
                   <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>
@@ -318,14 +323,48 @@ export function IntegrationControls({
         </div>
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold">
-          <input type="checkbox" data-testid="phase-b-toggle" className="switch" checked={includePhaseB}
-            onChange={(e) => onTogglePhaseB(e.target.checked)} />
-          Include Phase B Deep Audit <span className="chip">Read-only</span>
-        </label>
-        <Button data-testid="run-pipeline-btn" disabled={disabled || selectedIdes.length === 0}
-          icon={<ScanLine size={17} />} className="hero" onClick={onRunPipeline}>
-          Deep Analyze, Integrate &amp; Verify
+        {aiReady ? (
+          <div className="flex flex-col gap-1" data-testid="ai-mandatory-ready">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <ShieldCheck size={15} className="text-success" />
+              <span>AI Deep Audit &amp; Brain Synthesis Required</span>
+              <span className="chip success">Active</span>
+              <span className="chip">Read-only + Non-destructive</span>
+            </div>
+            <span className="text-[11px] text-muted">
+              Single-button flagship pipeline: AST CodeMap, PageRank RepoMap, SARIF Security Scanners, Live Tech Radar, Multi-Pass AI Audit &amp; 6-IDE Brain Sync.
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2.5 text-xs" data-testid="ai-required-warning">
+            <TriangleAlert size={16} className="shrink-0 text-warning" />
+            <div className="flex flex-col">
+              <strong className="text-warning">AI Provider Required</strong>
+              <span className="text-[11px] text-muted">
+                Configure an API key (Anthropic, OpenAI, Gemini, etc.) or CLI subscription in Settings to unlock Deep Analyze &amp; Integrate.
+              </span>
+            </div>
+            {onOpenSettings && (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="open-settings-ai-btn"
+                icon={<Settings size={13} />}
+                onClick={onOpenSettings}
+              >
+                Configure AI / API Key
+              </Button>
+            )}
+          </div>
+        )}
+        <Button
+          data-testid="run-pipeline-btn"
+          disabled={disabled || selectedIdes.length === 0 || !aiReady}
+          icon={<ScanLine size={17} />}
+          className="hero"
+          onClick={onRunPipeline}
+        >
+          Deep Analyze, AI Synthesize &amp; Integrate
         </Button>
       </div>
     </section>

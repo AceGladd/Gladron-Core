@@ -104,11 +104,11 @@ fn tools_schema(disable_code_search: bool) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "gladron_brain_recall",
-            "description": "3-tier progressive recall over .devbrain/ memory (search, timeline, get).",
+            "description": "Progressive recall over .devbrain/ memory & code map (search, timeline, get, map).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": {"type": "string", "enum": ["search", "timeline", "get"]},
+                    "mode": {"type": "string", "enum": ["search", "timeline", "get", "map"]},
                     "query": {"type": "string"},
                     "ids": {"type": "array", "items": {"type": "string"}},
                     "limit": {"type": "integer"}
@@ -155,12 +155,14 @@ fn tools_schema(disable_code_search: bool) -> Vec<Value> {
         }),
         json!({
             "name": "gladron_query_output",
-            "description": "FTS5 search over externalized >4 KB command outputs by output_id.",
+            "description": "Paged FTS5 search over externalized >4 KB command outputs by output_id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "output_id": {"type": "string"},
-                    "query": {"type": "string"}
+                    "query": {"type": "string"},
+                    "offset": {"type": "integer"},
+                    "limit": {"type": "integer"}
                 },
                 "required": ["output_id", "query"]
             },
@@ -209,7 +211,18 @@ fn call_tool(
         "gladron_brain_recall" => {
             let mode = args.get("mode").and_then(Value::as_str).unwrap_or("search");
             let _ = refresh_brain_index(brain_root, index_dir);
-            let res = if mode == "get" {
+            let res = if mode == "map" {
+                let repomap = read_text_bom_tolerant(&brain_root.join("REPO_MAP.md")).unwrap_or_default();
+                let suites = read_text_bom_tolerant(&brain_root.join("VERIFY_SUITES.json")).unwrap_or_default();
+                let arch = read_text_bom_tolerant(&brain_root.join("knowledge").join("architecture.md"))
+                    .unwrap_or_default();
+                json!({
+                    "mode": "map",
+                    "repo_map": repomap.chars().take(4800).collect::<String>(),
+                    "verify_suites": suites.chars().take(2400).collect::<String>(),
+                    "architecture": arch.chars().take(2400).collect::<String>(),
+                })
+            } else if mode == "get" {
                 let ids: Vec<String> = args
                     .get("ids")
                     .and_then(Value::as_array)
@@ -334,17 +347,20 @@ fn call_tool(
         "gladron_query_output" => {
             let output_id = args.get("output_id").and_then(Value::as_str).unwrap_or("");
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as i64;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10).clamp(1, 25) as i64;
             let db_path = index_dir.join("output_cache.db");
             let Ok(conn) = connect_readonly(&db_path) else {
-                return (json!({"ok": true, "hits": []}), false);
+                return (json!({"ok": true, "hits": [], "more": false}), false);
             };
             let fts_q = format!("\"{}\"", query.replace('"', ""));
             let mut hits = Vec::new();
+            let fetch_lim = limit + 1;
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT start_line, end_line, content FROM outputs_fts
-                 WHERE output_id = ?1 AND outputs_fts MATCH ?2 LIMIT 10",
+                 WHERE output_id = ?1 AND outputs_fts MATCH ?2 LIMIT ?3 OFFSET ?4",
             ) {
-                if let Ok(rows) = stmt.query_map(params![output_id, fts_q], |r| {
+                if let Ok(rows) = stmt.query_map(params![output_id, fts_q, fetch_lim, offset], |r| {
                     Ok(json!({
                         "start_line": r.get::<_, i64>(0)?,
                         "end_line": r.get::<_, i64>(1)?,
@@ -356,7 +372,21 @@ fn call_tool(
                     }
                 }
             }
-            (json!({"ok": true, "output_id": output_id, "hits": hits}), false)
+            let more = (hits.len() as i64) > limit;
+            if more {
+                hits.truncate(limit as usize);
+            }
+            (
+                json!({
+                    "ok": true,
+                    "output_id": output_id,
+                    "offset": offset,
+                    "limit": limit,
+                    "more": more,
+                    "hits": hits
+                }),
+                false,
+            )
         }
         "gladron_search_code" if !disable_code_search => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
@@ -375,19 +405,38 @@ fn call_tool(
                 .enumerate()
                 .filter_map(|(idx, line)| {
                     let t = line.trim_start();
-                    if t.starts_with("def ")
+                    let is_decl = t.starts_with("def ")
                         || t.starts_with("async def ")
                         || t.starts_with("class ")
                         || t.starts_with("pub fn ")
+                        || t.starts_with("pub async fn ")
+                        || t.starts_with("pub struct ")
+                        || t.starts_with("pub enum ")
+                        || t.starts_with("pub trait ")
                         || t.starts_with("fn ")
+                        || t.starts_with("async fn ")
+                        || t.starts_with("struct ")
+                        || t.starts_with("enum ")
+                        || t.starts_with("trait ")
+                        || t.starts_with("impl ")
                         || t.starts_with("export ")
-                    {
+                        || t.starts_with("interface ")
+                        || t.starts_with("type ")
+                        || t.starts_with("func ")
+                        || t.starts_with("public class ")
+                        || t.starts_with("public interface ")
+                        || t.starts_with("public record ")
+                        || t.starts_with("public sealed ")
+                        || t.to_ascii_uppercase().starts_with("CREATE TABLE ")
+                        || t.to_ascii_uppercase().starts_with("CREATE POLICY ")
+                        || t.to_ascii_uppercase().starts_with("CREATE OR REPLACE FUNCTION ");
+                    if is_decl {
                         Some(format!("{}: {}", idx + 1, t))
                     } else {
                         None
                     }
                 })
-                .take(80)
+                .take(120)
                 .collect();
             (json!({"path": rel, "outline": outline}), false)
         }
@@ -399,6 +448,7 @@ fn simple_code_search(repo_root: &Path, query: &str, limit: usize) -> Vec<Value>
     if query.trim().is_empty() {
         return Vec::new();
     }
+    let query_low = query.to_ascii_lowercase();
     let mut hits = Vec::new();
     let mut stack = vec![repo_root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -409,15 +459,49 @@ fn simple_code_search(repo_root: &Path, query: &str, limit: usize) -> Vec<Value>
         for entry in rd.flatten() {
             let p = entry.path();
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if matches!(name, ".git" | "node_modules" | "target" | ".venv" | "dist") {
+            if matches!(
+                name,
+                ".git"
+                    | "node_modules"
+                    | "target"
+                    | ".venv"
+                    | "venv"
+                    | "dist"
+                    | "build"
+                    | ".output"
+                    | ".wxt"
+                    | ".runtime"
+                    | ".legacy_migrated"
+                    | "__pycache__"
+                    | ".mypy_cache"
+                    | ".ruff_cache"
+                    | ".pytest_cache"
+            ) {
                 continue;
             }
             if p.is_dir() {
                 stack.push(p);
             } else if p.is_file() {
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(
+                    ext.as_str(),
+                    "exe" | "dll" | "pdb" | "png" | "jpg" | "jpeg" | "gif" | "ico" | "woff"
+                        | "woff2" | "zip" | "pdf" | "docx" | "sqlite" | "sqlite3" | "db" | "lock"
+                ) {
+                    continue;
+                }
+                if let Ok(meta) = fs::metadata(&p) {
+                    if meta.len() > 512_000 {
+                        continue;
+                    }
+                }
                 if let Ok(text) = read_text_bom_tolerant(&p) {
                     for (idx, line) in text.lines().enumerate() {
-                        if line.contains(query) {
+                        if line.contains(query) || line.to_ascii_lowercase().contains(&query_low) {
                             let rel = p.strip_prefix(repo_root).unwrap_or(&p);
                             hits.push(json!({
                                 "file": to_forward_slashes(rel),

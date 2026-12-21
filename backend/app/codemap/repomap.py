@@ -41,6 +41,7 @@ _SKIP_DIRS: Final[frozenset[str]] = frozenset(
         "graphify-out",
         ".gladron",
         ".gladron_brain",
+        ".devbrain",
         "dist",
         "dist.staging",
         "build",

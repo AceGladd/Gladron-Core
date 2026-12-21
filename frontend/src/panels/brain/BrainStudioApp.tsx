@@ -49,7 +49,6 @@ export function BrainStudioApp({
 
   const selectedIdes = useAuditStore((s) => s.selectedIdes);
   const companionEnabled = useAuditStore((s) => s.companionEnabled);
-  const includePhaseB = useAuditStore((s) => s.includePhaseB);
   const selectedModel = useAuditStore((s) => s.selectedModel);
   const effortTier = useAuditStore((s) => s.effortTier);
   const models = useAuditStore((s) => s.models);
@@ -59,7 +58,6 @@ export function BrainStudioApp({
   const toggleIde = useAuditStore((s) => s.toggleIde);
   const setSelectedIdes = useAuditStore((s) => s.setSelectedIdes);
   const setCompanionEnabled = useAuditStore((s) => s.setCompanionEnabled);
-  const setIncludePhaseB = useAuditStore((s) => s.setIncludePhaseB);
   const setSelectedModel = useAuditStore((s) => s.setSelectedModel);
   const setEffortTier = useAuditStore((s) => s.setEffortTier);
   const loadModels = useAuditStore((s) => s.loadModels);
@@ -95,7 +93,7 @@ export function BrainStudioApp({
   const handleRun = (): void => {
     if (!selectedId) return;
     void startPipeline(selectedId, {
-      runPhaseB: includePhaseB,
+      runPhaseB: true,
       selectedIdes,
       companionEnabled,
       modelId: selectedModel,
@@ -144,7 +142,7 @@ export function BrainStudioApp({
               probes={currentRadar?.toolchains}
               selectedIdes={selectedIdes}
               companionEnabled={companionEnabled}
-              includePhaseB={includePhaseB}
+              includePhaseB={true}
               selectedModel={selectedModel}
               effortTier={effortTier}
               models={models}
@@ -152,8 +150,8 @@ export function BrainStudioApp({
               onToggleIde={toggleIde}
               onSelectAllIdes={() => setSelectedIdes(["antigravity", "codex", "claude", "gemini", "cursor", "opencode"])}
               onRefreshModels={() => void loadModels()}
+              onOpenSettings={onOpenSettings}
               onToggleCompanion={setCompanionEnabled}
-              onTogglePhaseB={setIncludePhaseB}
               onChangeModel={setSelectedModel}
               onChangeEffort={setEffortTier}
               onRunPipeline={handleRun}
@@ -195,6 +193,7 @@ export function BrainStudioApp({
               ) : tab === "findings" ? (
                 <AuditFindingsTab
                   findings={findingsReport?.findings ?? []}
+                  report={findingsReport}
                   onReviewDiff={openDiffModal}
                 />
               ) : (

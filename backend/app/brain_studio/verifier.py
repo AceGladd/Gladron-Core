@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import ConfigDict, Field
 
 from app.audit.phase_a import PhaseAReport
+from app.audit.phase_b import PhaseBReport
 from app.core.edge_binary import resolve_edge_binary, run_edge_doctor, run_edge_hook
 from app.core.errors import ExecError
 from app.core.ids import to_iso_z
@@ -207,6 +208,7 @@ def verify_project_live(
     companion_enabled: bool = False,
     edge_binary: Path | None = None,
     phase_a: PhaseAReport | None = None,
+    phase_b: PhaseBReport | None = None,
     needs_codex_retrust: bool = False,
 ) -> ProjectHealthLedger:
     """Run live end-to-end verification across all Gladron components for a project."""
@@ -270,9 +272,17 @@ def verify_project_live(
             tokens_est = hygiene.get("context_tokens_estimate", 0)
             fresh_raw = hygiene.get("freshness_warnings", [])
             links_raw = hygiene.get("broken_links", [])
+            contra_raw = hygiene.get("contradictions", [])
+            cache_raw = hygiene.get("cache_lint_warnings", [])
+            indexed_md = hygiene.get("indexed_md_files", 0)
             fresh_cnt = len(fresh_raw) if isinstance(fresh_raw, list) else 0
             links_cnt = len(links_raw) if isinstance(links_raw, list) else 0
-            hygiene_note = f", ctx~{tokens_est}tok, stale={fresh_cnt}, broken_links={links_cnt}"
+            contra_cnt = len(contra_raw) if isinstance(contra_raw, list) else 0
+            cache_cnt = len(cache_raw) if isinstance(cache_raw, list) else 0
+            hygiene_note = (
+                f", md={indexed_md}, ctx~{tokens_est}tok, stale={fresh_cnt}, "
+                f"broken_links={links_cnt}, contradictions={contra_cnt}, cache_lint={cache_cnt}"
+            )
 
         if pii_cnt > 0 or symlink_bad:
             db_status: HealthState = "FAIL"
@@ -295,12 +305,27 @@ def verify_project_live(
                 latency_ms=dur,
             )
         )
+        sqlite_eng = doc.get("sqlite_engine")
+        eng_detail = ""
+        eng_status: HealthState = "GREEN" if wal_stat in ("wal", "uninitialized") else "FAIL"
+        eng_hint = ""
+        if isinstance(sqlite_eng, dict):
+            sq_ver = str(sqlite_eng.get("sqlite_version") or "?")
+            fts5_ok = bool(sqlite_eng.get("fts5_enabled", True))
+            wal_safe = bool(sqlite_eng.get("wal_reset_safe", True))
+            eng_detail = f", sqlite={sq_ver}, fts5={fts5_ok}, wal_reset_safe={wal_safe}"
+            if not fts5_ok:
+                eng_status = "FAIL"
+                eng_hint = "SQLite FTS5 compile option missing in edge binary."
+            elif not wal_safe and eng_status == "GREEN":
+                eng_detail += " (upgrade bundled rusqlite >= 3.51.3 when available)"
         components.append(
             ComponentHealth(
                 id="sqlite_wal_index",
                 label="Machine-Local SQLite WAL Index",
-                status="GREEN" if wal_stat in ("wal", "uninitialized") else "FAIL",
-                detail=f"journal_mode={wal_stat}",
+                status=eng_status,
+                detail=f"journal_mode={wal_stat}{eng_detail}",
+                action_hint=eng_hint,
                 latency_ms=dur,
             )
         )
@@ -333,28 +358,97 @@ def verify_project_live(
         )
 
     if phase_a is not None:
-        haz_cnt = len(phase_a.hazards)
-        if haz_cnt == 0:
-            radar_detail = f"deps={len(phase_a.dependencies)}, hazards=0"
+        if phase_a.code_intel is not None:
+            ci = phase_a.code_intel
+            sarif_note = ""
+            if phase_a.sarif_summary is not None:
+                sarif_note = (
+                    f", sarif_scanners={len(phase_a.sarif_summary.tools)}"
+                    f"({len(phase_a.sarif_summary.findings)} signals)"
+                )
+            components.append(
+                ComponentHealth(
+                    id="codemap_repomap",
+                    label="AST CodeMap, RepoMap, SARIF & HybridRetriever",
+                    status="GREEN",
+                    detail=(
+                        f"provider={ci.codemap_provider}, symbols={ci.symbols_count}, "
+                        f"edges={ci.edges_count}, repomap={ci.repomap_tokens}tok/{ci.repomap_files}files, "
+                        f"indexed={ci.indexed_files}, co_change={ci.co_change_edges}, "
+                        f"verify_suites={len(ci.verify_suites)}{sarif_note}"
+                    ),
+                )
+            )
+
+        actionable_hazards = [
+            h for h in phase_a.hazards if h.severity in ("critical", "high", "medium")
+        ]
+        advisory_deps = [d for d in phase_a.dependencies if d.advisories]
+        haz_cnt = len(actionable_hazards)
+        adv_cnt = len(advisory_deps)
+        if haz_cnt == 0 and adv_cnt == 0:
+            info_note = (
+                f", info={len(phase_a.hazards)}" if phase_a.hazards else ""
+            )
+            live_note = ", live=ok" if phase_a.registries_checked else ""
+            radar_detail = f"deps={len(phase_a.dependencies)}, advisories=0, hazards=0{info_note}{live_note}"
             radar_hint = ""
         else:
-            titles = "; ".join(h.title for h in phase_a.hazards[:3])
+            titles = [h.title for h in actionable_hazards[:3]]
+            if adv_cnt > 0:
+                titles.append(f"{adv_cnt} dependency security advisory(s)")
             more = f" (+{haz_cnt - 3} more)" if haz_cnt > 3 else ""
-            radar_detail = f"deps={len(phase_a.dependencies)}, hazards={haz_cnt} — {titles}{more}"
+            radar_detail = (
+                f"deps={len(phase_a.dependencies)}, advisories={adv_cnt}, "
+                f"hazards={haz_cnt} — {'; '.join(titles)}{more}"
+            )
             hints = [
                 f"{h.title}: {h.detail} {h.fix_hint}".strip()
-                for h in phase_a.hazards[:3]
+                for h in actionable_hazards[:3]
             ]
+            if adv_cnt > 0:
+                adv_names = ", ".join(f"{d.name} ({','.join(d.advisories[:2])})" for d in advisory_deps[:3])
+                hints.append(f"Upgrade vulnerable dependencies: {adv_names}")
             radar_hint = " | ".join(hints)
         components.append(
             ComponentHealth(
                 id="tech_radar",
                 label="Tech-Stack & Dependency Radar",
-                status="GREEN" if haz_cnt == 0 else "ACTION_REQUIRED",
+                status="GREEN" if (haz_cnt == 0 and adv_cnt == 0) else "ACTION_REQUIRED",
                 detail=radar_detail,
                 action_hint=radar_hint,
             )
         )
+
+    if phase_b is not None:
+        if phase_b.ai_executed and not phase_b.ai_error:
+            sk_suffix = (
+                f", skeptic={phase_b.skeptic_model} (filtered_fp={phase_b.filtered_false_positives})"
+                if phase_b.skeptic_model
+                else ""
+            )
+            components.append(
+                ComponentHealth(
+                    id="ai_audit_synthesis",
+                    label="AI Deep Audit & Brain Synthesis",
+                    status="GREEN",
+                    detail=(
+                        f"model={phase_b.model_used}, mode={phase_b.verification_mode}"
+                        f"{sk_suffix}, findings={len(phase_b.findings)}, "
+                        f"synthesis_merged={phase_b.synthesis_applied}"
+                    ),
+                )
+            )
+        else:
+            components.append(
+                ComponentHealth(
+                    id="ai_audit_synthesis",
+                    label="AI Deep Audit & Brain Synthesis",
+                    status="ACTION_REQUIRED",
+                    detail=phase_b.ai_error or "AI synthesis did not execute.",
+                    action_hint="Configure an active AI API key or CLI subscription in Settings and re-run.",
+                )
+            )
 
     statuses = {c.status for c in components}
     if "FAIL" in statuses:

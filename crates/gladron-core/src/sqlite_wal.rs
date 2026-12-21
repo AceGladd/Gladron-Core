@@ -5,8 +5,79 @@ use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
+
+/// Live runtime SQLite engine and WAL-safety diagnostic record.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqliteEngineHealth {
+    pub sqlite_version: String,
+    pub sqlite_source_id: String,
+    pub fts5_enabled: bool,
+    pub wal_reset_safe: bool,
+}
+
+fn parse_semver_triple(v: &str) -> (u32, u32, u32) {
+    let mut parts = v.split('.').filter_map(|p| p.parse::<u32>().ok());
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+/// Evaluate SQLite version against documented WAL-reset fix milestones (`>=3.51.3`, `3.50.7+`, `3.44.6+`).
+pub fn is_sqlite_wal_reset_safe(version: &str) -> bool {
+    let (maj, min, pat) = parse_semver_triple(version);
+    if maj > 3 {
+        return true;
+    }
+    if maj < 3 {
+        return false;
+    }
+    if min > 51 || (min == 51 && pat >= 3) {
+        return true;
+    }
+    if min == 50 && pat >= 7 {
+        return true;
+    }
+    min == 44 && pat >= 6
+}
+
+/// Probe live bundled SQLite version, source ID, and FTS5 availability on an in-memory connection.
+pub fn probe_sqlite_engine_health() -> SqliteEngineHealth {
+    let Ok(conn) = Connection::open_in_memory() else {
+        return SqliteEngineHealth {
+            sqlite_version: "unknown".into(),
+            sqlite_source_id: "unknown".into(),
+            fts5_enabled: false,
+            wal_reset_safe: false,
+        };
+    };
+    let version: String = conn
+        .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+        .unwrap_or_else(|_| "unknown".into());
+    let source_id: String = conn
+        .query_row("SELECT sqlite_source_id()", [], |r| r.get(0))
+        .unwrap_or_else(|_| "unknown".into());
+    let fts5_flag: i64 = conn
+        .query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0))
+        .unwrap_or(0);
+    let fts5_ok = if fts5_flag != 0 {
+        true
+    } else {
+        conn.execute_batch("CREATE VIRTUAL TABLE _fts5_probe USING fts5(x);")
+            .is_ok()
+    };
+    let wal_safe = is_sqlite_wal_reset_safe(&version);
+    SqliteEngineHealth {
+        sqlite_version: version,
+        sqlite_source_id: source_id.chars().take(64).collect(),
+        fts5_enabled: fts5_ok,
+        wal_reset_safe: wal_safe,
+    }
+}
 
 /// Open a read-write SQLite connection configured with `WAL`, `NORMAL`, `busy_timeout=5000`,
 /// and `foreign_keys=ON`.

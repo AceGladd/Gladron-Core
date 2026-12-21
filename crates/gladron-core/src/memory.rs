@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use rusqlite::params;
@@ -18,10 +18,51 @@ use crate::redact::{redact_text, scan_findings};
 use crate::sqlite_wal::{connect_wal, init_index_schema, with_immediate_tx};
 use crate::{GladronError, Result};
 
-pub const LAST_SESSION_MAX_CHARS: usize = 3_000;
+pub const LAST_SESSION_MAX_CHARS: usize = 4_500;
 pub const THREADS_MAX_CHARS: usize = 8_000;
-pub const AGENTS_MAX_LINES: usize = 200;
+pub const AGENTS_MAX_LINES: usize = 250;
 pub const RULE_MAX_BYTES: usize = 24_000;
+
+/// Recursively collect portable `.md` files inside `.devbrain/` (including `knowledge/*.md`),
+/// skipping runtime/cache/migration folders. Returns sorted `(rel_posix, abs_path)` pairs.
+pub fn collect_devbrain_markdown_files(brain_root: &Path) -> Vec<(String, PathBuf)> {
+    let mut results: Vec<(String, PathBuf)> = Vec::new();
+    if !brain_root.is_dir() {
+        return results;
+    }
+    let mut stack = vec![brain_root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if p.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    ".runtime" | ".legacy_migrated" | ".git" | "scripts" | "node_modules" | "target"
+                ) {
+                    continue;
+                }
+                stack.push(p);
+            } else if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("md") {
+                let rel = p
+                    .strip_prefix(brain_root)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                results.push((rel, p));
+            }
+        }
+    }
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    results
+}
 
 /// Bi-temporal lesson record stored in `index.sqlite` and mirrored to `.devbrain/Lessons.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,11 +122,17 @@ pub struct ObservationRecord {
     pub summary: String,
 }
 
-/// Combined OKM freshness, wiki-link integrity, and context token audit report.
+/// Combined OKM freshness, wiki-link integrity, TR/EN contradiction, CacheLint, and token report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrainHygieneReport {
     pub freshness_warnings: Vec<String>,
     pub broken_links: Vec<String>,
+    #[serde(default)]
+    pub contradictions: Vec<String>,
+    #[serde(default)]
+    pub cache_lint_warnings: Vec<String>,
+    #[serde(default)]
+    pub indexed_md_files: usize,
     pub context_tokens_estimate: usize,
 }
 
@@ -128,31 +175,35 @@ pub fn normalize_tr_en(input: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Parse UTF-8 BOM-tolerant `Glossary.md` (`- term: syn1, syn2` or `term = syn1, syn2`).
+/// Parse UTF-8 BOM-tolerant `Glossary.md` (both root and `knowledge/Glossary.md`).
 pub fn load_glossary_synonyms(brain_root: &Path) -> HashMap<String, Vec<String>> {
-    let path = brain_root.join("Glossary.md");
-    let Ok(raw) = read_text_bom_tolerant(&path) else {
-        return HashMap::new();
-    };
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
-    for line in raw.lines() {
-        let trimmed = line.trim().trim_start_matches('-').trim_start_matches('*').trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+    for path in [
+        brain_root.join("Glossary.md"),
+        brain_root.join("knowledge").join("Glossary.md"),
+    ] {
+        let Ok(raw) = read_text_bom_tolerant(&path) else {
             continue;
-        }
-        let sep = trimmed.find(':').or_else(|| trimmed.find('='));
-        let Some(idx) = sep else { continue };
-        let key = normalize_tr_en(&trimmed[..idx]);
-        if key.is_empty() {
-            continue;
-        }
-        let vals: Vec<String> = trimmed[idx + 1..]
-            .split([',', ';', '|'])
-            .map(normalize_tr_en)
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !vals.is_empty() {
-            map.entry(key).or_default().extend(vals);
+        };
+        for line in raw.lines() {
+            let trimmed = line.trim().trim_start_matches('-').trim_start_matches('*').trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let sep = trimmed.find(':').or_else(|| trimmed.find('='));
+            let Some(idx) = sep else { continue };
+            let key = normalize_tr_en(&trimmed[..idx]);
+            if key.is_empty() {
+                continue;
+            }
+            let vals: Vec<String> = trimmed[idx + 1..]
+                .split([',', ';', '|'])
+                .map(normalize_tr_en)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !vals.is_empty() {
+                map.entry(key).or_default().extend(vals);
+            }
         }
     }
     map
@@ -412,7 +463,7 @@ fn sync_lessons_markdown(
     Ok(())
 }
 
-/// Re-index `.devbrain/*.md` into `passages` + `passages_fts`, stripping `<private>` blocks.
+/// Recursively re-index `.devbrain/**/*.md` into `passages` + `passages_fts`, stripping `<private>` blocks.
 pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize> {
     let db_path = index_dir.join("index.sqlite");
     let conn = connect_wal(&db_path)?;
@@ -420,40 +471,34 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
     let now = Timestamp::now().to_string();
 
     let mut entries: Vec<(String, String, String, String)> = Vec::new();
-    if let Ok(rd) = fs::read_dir(brain_root) {
-        for item in rd.flatten() {
-            let p = item.path();
-            if p.extension().and_then(|s| s.to_str()) != Some("md") {
-                continue;
-            }
-            let Ok(raw) = read_text_bom_tolerant(&p) else {
-                continue;
-            };
-            let cleaned = redact_text(&raw);
-            let source = p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("note.md")
-                .to_string();
-            let mut heading = source.clone();
-            let mut buf = String::new();
-            let mut idx = 0usize;
-            for line in cleaned.lines() {
-                if let Some(h) = line.strip_prefix('#') {
-                    if !buf.trim().is_empty() {
-                        entries.push((format!("{source}#{idx}"), source.clone(), heading.clone(), buf.trim().to_string()));
-                        idx += 1;
-                        buf.clear();
-                    }
-                    heading = h.trim_start_matches('#').trim().to_string();
-                } else {
-                    buf.push_str(line);
-                    buf.push('\n');
+    for (source, p) in collect_devbrain_markdown_files(brain_root) {
+        let Ok(raw) = read_text_bom_tolerant(&p) else {
+            continue;
+        };
+        let cleaned = redact_text(&raw);
+        let mut heading = source.clone();
+        let mut buf = String::new();
+        let mut idx = 0usize;
+        for line in cleaned.lines() {
+            if let Some(h) = line.strip_prefix('#') {
+                if !buf.trim().is_empty() {
+                    entries.push((
+                        format!("{source}#{idx}"),
+                        source.clone(),
+                        heading.clone(),
+                        buf.trim().to_string(),
+                    ));
+                    idx += 1;
+                    buf.clear();
                 }
+                heading = h.trim_start_matches('#').trim().to_string();
+            } else {
+                buf.push_str(line);
+                buf.push('\n');
             }
-            if !buf.trim().is_empty() {
-                entries.push((format!("{source}#{idx}"), source, heading, buf.trim().to_string()));
-            }
+        }
+        if !buf.trim().is_empty() {
+            entries.push((format!("{source}#{idx}"), source, heading, buf.trim().to_string()));
         }
     }
 
@@ -476,7 +521,7 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
     Ok(count)
 }
 
-/// 3-tier recall (`mode = "search"`): returns compact scored hits.
+/// Multi-signal RRF (k=60) recall combining exact identifier match, FTS5 BM25 ASC, and Glossary synonyms.
 pub fn recall_search(
     brain_root: &Path,
     index_dir: &Path,
@@ -484,39 +529,161 @@ pub fn recall_search(
     limit: usize,
 ) -> Result<Vec<RecallHit>> {
     let glossary = load_glossary_synonyms(brain_root);
-    let tokens = expand_query_tokens(query, &glossary);
-    if tokens.is_empty() {
+    let norm_raw = normalize_tr_en(query);
+    let raw_tokens: Vec<String> = norm_raw
+        .split_whitespace()
+        .filter(|t| t.len() >= 2)
+        .map(str::to_string)
+        .collect();
+    let expanded_tokens = expand_query_tokens(query, &glossary);
+    if expanded_tokens.is_empty() {
         return Ok(Vec::new());
     }
     let db_path = index_dir.join("index.sqlite");
     let conn = connect_wal(&db_path)?;
     init_index_schema(&conn)?;
 
-    let fts_query = tokens
+    let lim = limit.clamp(1, 20);
+    let fetch_k = (lim * 4).clamp(16, 60) as i64;
+
+    // Candidate map: id -> (source, heading, snippet, rrf_score)
+    let mut rrf: HashMap<String, (String, String, String, f64)> = HashMap::new();
+    let mut add_rank = |id: String, src: String, head: String, snip: String, rank1: usize, weight: f64| {
+        let contrib = weight / (60.0 + rank1 as f64);
+        rrf.entry(id)
+            .and_modify(|e| {
+                e.3 += contrib;
+                if e.2.is_empty() && !snip.is_empty() {
+                    e.2 = snip.clone();
+                }
+            })
+            .or_insert((src, head, snip, contrib));
+    };
+
+    // Signal 1 (w=1.3): Exact identifier / literal phrase match preserving code tokens
+    let trimmed_q = query.trim();
+    if trimmed_q.len() >= 2 {
+        let like_pat = format!("%{trimmed_q}%");
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, source, heading, substr(body, 1, 180)
+             FROM passages
+             WHERE heading LIKE ?1 OR body LIKE ?1
+             LIMIT ?2",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![like_pat, fetch_k], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                for (idx, row) in rows.flatten().enumerate() {
+                    add_rank(row.0, row.1, row.2, row.3, idx + 1, 1.3);
+                }
+            }
+        }
+    }
+
+    // Signal 2 (w=1.0): FTS5 BM25 ASC on direct normalized query terms
+    let direct_tokens = if raw_tokens.is_empty() {
+        &expanded_tokens
+    } else {
+        &raw_tokens
+    };
+    let direct_fts = direct_tokens
         .iter()
         .take(8)
         .map(|t| format!("\"{}\"*", t.replace('"', "")))
         .collect::<Vec<_>>()
         .join(" OR ");
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT id, source, heading, snippet(passages_fts, 3, '', '', '...', 16)
+         FROM passages_fts WHERE passages_fts MATCH ?1 ORDER BY bm25(passages_fts) ASC LIMIT ?2",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![direct_fts, fetch_k], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) {
+            for (idx, row) in rows.flatten().enumerate() {
+                add_rank(row.0, row.1, row.2, row.3, idx + 1, 1.0);
+            }
+        }
+    }
 
-    let mut stmt = conn.prepare(
-        "SELECT id, source, heading, snippet(passages_fts, 3, '', '', '...', 16), bm25(passages_fts)
-         FROM passages_fts WHERE passages_fts MATCH ?1 ORDER BY bm25(passages_fts) LIMIT ?2",
-    )?;
-    let lim = limit.clamp(1, 20) as i64;
-    let hits = stmt
-        .query_map(params![fts_query, lim], |r| {
-            Ok(RecallHit {
-                id: r.get(0)?,
-                source: r.get(1)?,
-                heading: r.get(2)?,
-                snippet: r.get(3)?,
-                score: -r.get::<_, f64>(4)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
+    // Signal 3 (w=0.8): Glossary TR/EN synonym-expanded FTS5 BM25 ASC (deduplicated)
+    let syn_only: Vec<String> = expanded_tokens
+        .iter()
+        .filter(|t| !raw_tokens.contains(t))
+        .take(8)
+        .cloned()
         .collect();
-    Ok(hits)
+    if !syn_only.is_empty() {
+        let syn_fts = syn_only
+            .iter()
+            .map(|t| format!("\"{}\"*", t.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, source, heading, snippet(passages_fts, 3, '', '', '...', 16)
+             FROM passages_fts WHERE passages_fts MATCH ?1 ORDER BY bm25(passages_fts) ASC LIMIT ?2",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![syn_fts, fetch_k], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                for (idx, row) in rows.flatten().enumerate() {
+                    add_rank(row.0, row.1, row.2, row.3, idx + 1, 0.8);
+                }
+            }
+        }
+    }
+
+    let mut ranked: Vec<RecallHit> = rrf
+        .into_iter()
+        .map(|(id, (source, heading, snippet, score))| RecallHit {
+            id,
+            source,
+            heading,
+            score: (score * 10000.0).round() / 10000.0,
+            snippet,
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    // Per-source diversity cap (max 2 hits per source file in top results before overflow fill)
+    let mut out: Vec<RecallHit> = Vec::with_capacity(lim);
+    let mut overflow: Vec<RecallHit> = Vec::new();
+    let mut per_source: HashMap<String, usize> = HashMap::new();
+    for hit in ranked {
+        let cnt = per_source.entry(hit.source.clone()).or_insert(0);
+        if *cnt < 2 && out.len() < lim {
+            *cnt += 1;
+            out.push(hit);
+        } else {
+            overflow.push(hit);
+        }
+    }
+    for hit in overflow {
+        if out.len() >= lim {
+            break;
+        }
+        out.push(hit);
+    }
+    Ok(out)
 }
 
 /// 3-tier recall (`mode = "get"`): returns full body text for requested passage IDs.
@@ -648,7 +815,106 @@ pub fn recall_timeline(
     Ok(rows)
 }
 
-/// Lint `.devbrain/*.md` for OKM freshness stamps, broken `[[wikilinks]]`, and context token size.
+fn detect_tr_en_contradictions(md_files: &[(String, PathBuf)]) -> Vec<String> {
+    const POSITIVE: &[&str] = &["calisiyor", "aktif", "enabled", "working", "passed", "yesil"];
+    const NEGATIVE: &[&str] = &["bozuk", "calismiyor", "disabled", "broken", "failed", "hatali"];
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "this", "that", "from", "into", "must", "only", "all",
+        "are", "not", "ile", "icin", "olan", "veya", "gibi", "daha", "tum", "her",
+    ];
+
+    let mut polarity_by_subject: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    for (rel, path) in md_files {
+        if rel.ends_with("Journal.md")
+            || rel.ends_with("Last-Session.md")
+            || rel.ends_with("REPO_MAP.md")
+        {
+            continue;
+        }
+        let Ok(raw) = read_text_bom_tolerant(path) else {
+            continue;
+        };
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if !(trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
+                continue;
+            }
+            let norm = normalize_tr_en(trimmed);
+            let words: Vec<&str> = norm.split_whitespace().collect();
+            if words.len() < 2 {
+                continue;
+            }
+            let has_pos = words.iter().any(|w| POSITIVE.contains(w));
+            let has_neg = words.iter().any(|w| NEGATIVE.contains(w));
+            if has_pos == has_neg {
+                continue;
+            }
+            let subject = words
+                .iter()
+                .copied()
+                .find(|w| {
+                    w.len() >= 3
+                        && !POSITIVE.contains(w)
+                        && !NEGATIVE.contains(w)
+                        && !STOP.contains(w)
+                });
+            let Some(subj) = subject else { continue };
+            let entry = polarity_by_subject.entry(subj.to_string()).or_insert((None, None));
+            let snippet = format!("{rel}: {}", trimmed.chars().take(72).collect::<String>());
+            if has_pos && entry.0.is_none() {
+                entry.0 = Some(snippet);
+            } else if has_neg && entry.1.is_none() {
+                entry.1 = Some(snippet);
+            }
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    for (subj, (pos, neg)) in polarity_by_subject {
+        if let (Some(p), Some(n)) = (pos, neg) {
+            out.push(format!("Subject `{subj}` contradiction: [{p}] vs [{n}]"));
+        }
+    }
+    out.sort();
+    out.truncate(10);
+    out
+}
+
+fn lint_prefix_cache_stability(repo_root: &Path, brain_root: &Path) -> Vec<String> {
+    use std::sync::OnceLock;
+    static ISO_TS_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static UUID_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let iso_re = ISO_TS_RE.get_or_init(|| {
+        regex::Regex::new(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}").expect("valid iso ts regex")
+    });
+    let uuid_re = UUID_RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+        )
+        .expect("valid uuid regex")
+    });
+
+    let mut warnings = Vec::new();
+    for (label, candidate) in [
+        ("AGENTS.md", repo_root.join("AGENTS.md")),
+        (".devbrain/Core.md", brain_root.join("Core.md")),
+        (".devbrain/Rules.md", brain_root.join("Rules.md")),
+    ] {
+        let Ok(raw) = read_text_bom_tolerant(&candidate) else {
+            continue;
+        };
+        if iso_re.is_match(&raw) {
+            warnings.push(format!("{label}: volatile ISO timestamp weakens prompt prefix cache"));
+        }
+        if uuid_re.is_match(&raw) {
+            warnings.push(format!("{label}: dynamic UUID weakens prompt prefix cache"));
+        }
+    }
+    warnings
+}
+
+/// Lint `.devbrain/**/*.md` for OKM freshness stamps, broken `[[wikilinks]]`, TR/EN contradictions,
+/// CacheLint prefix stability, and context token size.
 pub fn lint_brain_hygiene(
     repo_root: &Path,
     brain_root: &Path,
@@ -668,57 +934,51 @@ pub fn lint_brain_hygiene(
     let mut freshness_warnings = Vec::new();
     let mut broken_links = Vec::new();
 
+    let md_files = collect_devbrain_markdown_files(brain_root);
     let mut existing_notes: HashSet<String> = HashSet::new();
-    if let Ok(rd) = fs::read_dir(brain_root) {
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("md") {
-                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                    existing_notes.insert(stem.to_ascii_lowercase());
-                }
-            }
+    for (rel, p) in &md_files {
+        existing_notes.insert(rel.trim_end_matches(".md").to_ascii_lowercase());
+        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            existing_notes.insert(stem.to_ascii_lowercase());
         }
     }
 
     let now_secs = Timestamp::now().as_second();
     let max_age_secs = freshness_window_days.max(1) * 86_400;
 
-    if let Ok(rd) = fs::read_dir(brain_root) {
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) != Some("md") {
-                continue;
-            }
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("note.md");
-            let Ok(raw) = read_text_bom_tolerant(&p) else {
-                continue;
-            };
-            let skip_freshness = matches!(name, "Last-Session.md" | "Journal.md");
-            if !skip_freshness {
-                for cap in as_of_re.captures_iter(&raw) {
-                    let y: i32 = cap[1].parse().unwrap_or(0);
-                    let m: u32 = cap[2].parse().unwrap_or(0);
-                    let d: u32 = cap[3].parse().unwrap_or(0);
-                    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-                        freshness_warnings.push(format!("{name}: invalid date stamp {y:04}-{m:02}-{d:02}"));
-                        continue;
-                    }
-                    let iso = format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
-                    if let Ok(ts) = iso.parse::<Timestamp>() {
-                        if now_secs.saturating_sub(ts.as_second()) > max_age_secs {
-                            freshness_warnings.push(format!("{name}: stale stamp {y:04}-{m:02}-{d:02}"));
-                        }
-                    }
+    for (name, p) in &md_files {
+        let Ok(raw) = read_text_bom_tolerant(p) else {
+            continue;
+        };
+        let skip_freshness = name.ends_with("Last-Session.md") || name.ends_with("Journal.md");
+        if !skip_freshness {
+            for cap in as_of_re.captures_iter(&raw) {
+                let y: i32 = cap[1].parse().unwrap_or(0);
+                let m: u32 = cap[2].parse().unwrap_or(0);
+                let d: u32 = cap[3].parse().unwrap_or(0);
+                if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+                    freshness_warnings.push(format!("{name}: invalid date stamp {y:04}-{m:02}-{d:02}"));
+                    continue;
                 }
-            }
-            for cap in wiki_re.captures_iter(&raw) {
-                let target = cap[1].trim();
-                if !target.is_empty() && !existing_notes.contains(&target.to_ascii_lowercase()) {
-                    broken_links.push(format!("{name}: [[{target}]]"));
+                let iso = format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
+                if let Ok(ts) = iso.parse::<Timestamp>() {
+                    if now_secs.saturating_sub(ts.as_second()) > max_age_secs {
+                        freshness_warnings.push(format!("{name}: stale stamp {y:04}-{m:02}-{d:02}"));
+                    }
                 }
             }
         }
+        for cap in wiki_re.captures_iter(&raw) {
+            let target = cap[1].trim();
+            let norm_target = target.replace('\\', "/").trim_end_matches(".md").to_ascii_lowercase();
+            if !target.is_empty() && !existing_notes.contains(&norm_target) {
+                broken_links.push(format!("{name}: [[{target}]]"));
+            }
+        }
     }
+
+    let contradictions = detect_tr_en_contradictions(&md_files);
+    let cache_lint_warnings = lint_prefix_cache_stability(repo_root, brain_root);
 
     let mut total_chars = 0usize;
     for candidate in [
@@ -736,6 +996,9 @@ pub fn lint_brain_hygiene(
     BrainHygieneReport {
         freshness_warnings,
         broken_links,
+        contradictions,
+        cache_lint_warnings,
+        indexed_md_files: md_files.len(),
         context_tokens_estimate: total_chars / 4,
     }
 }
@@ -757,7 +1020,7 @@ mod tests {
         let brain = root.join(".devbrain");
         let idx = root.join("idx");
         fs::create_dir_all(&brain).unwrap();
-        fs::write(brain.join("Last-Session.md"), "x".repeat(3100)).unwrap();
+        fs::write(brain.join("Last-Session.md"), "x".repeat(4600)).unwrap();
 
         let caps = validate_size_caps(&root, &brain);
         assert_eq!(caps.len(), 1);
@@ -780,14 +1043,38 @@ mod tests {
         assert_eq!(timeline.len(), 1);
         assert_eq!(timeline[0].tool, "edit_file");
 
+        fs::create_dir_all(brain.join("knowledge")).unwrap();
+        fs::write(
+            brain.join("knowledge").join("Lessons.md"),
+            "# Deep Lessons\n\n- Tailwind v3.4 pin required for Shadow DOM parity.\n",
+        )
+        .unwrap();
+        fs::write(
+            brain.join("knowledge").join("Glossary.md"),
+            "- shadowdom: tailwind, css\n",
+        )
+        .unwrap();
+        let indexed = refresh_brain_index(&brain, &idx).unwrap();
+        assert!(indexed >= 2);
+        let hits = recall_search(&brain, &idx, "shadowdom", 5).unwrap();
+        assert!(hits.iter().any(|h| h.source == "knowledge/Lessons.md"));
+
         fs::write(
             brain.join("Notes.md"),
-            "Status check (as of 2020-01-01) and link to [[MissingNote]].\n",
+            "Status check (as of 2020-01-01) and link to [[MissingNote]].\n- Auth çalışıyor.\n- Auth bozuk.\n",
+        )
+        .unwrap();
+        fs::write(
+            brain.join("Core.md"),
+            "# Core\nGenerated at 2026-12-21T12:00:00Z\n",
         )
         .unwrap();
         let hygiene = lint_brain_hygiene(&root, &brain, 14);
         assert!(!hygiene.freshness_warnings.is_empty());
         assert!(!hygiene.broken_links.is_empty());
+        assert!(!hygiene.contradictions.is_empty());
+        assert!(!hygiene.cache_lint_warnings.is_empty());
+        assert!(hygiene.indexed_md_files >= 3);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import os
 import re
 import shutil
 import tomllib
@@ -13,10 +15,13 @@ from typing import Final, Literal
 
 from pydantic import ConfigDict, Field
 
+from app.audit.code_intel import CodeIntelSummary, run_code_intelligence
+from app.audit.sarif_scanner import SarifAggregateReport, run_phase_a_sarif_scan
 from app.core.ids import to_iso_z
 from app.core.redactor import get_redactor
 from app.core.safe_exec import safe_run
 from app.core.types import FrozenModel
+from app.sync.compiler import detect_legacy_devbrain_plugins
 
 DependencyStatus = Literal[
     "up_to_date",
@@ -112,16 +117,21 @@ class PhaseAReport(FrozenModel):
     dependencies: list[DependencyItem] = Field(default_factory=list)
     toolchains: list[ToolchainProbe] = Field(default_factory=list)
     hazards: list[EnvironmentHazard] = Field(default_factory=list)
+    code_intel: CodeIntelSummary | None = None
+    sarif_summary: SarifAggregateReport | None = None
+    registries_checked: bool = False
 
 
 def _iter_manifests(repo_root: Path, filename: str, max_hits: int = 8) -> list[Path]:
     hits: list[Path] = []
-    for p in repo_root.rglob(filename):
-        if any(part in _SKIP_DIRS for part in p.parts):
-            continue
-        hits.append(p)
-        if len(hits) >= max_hits:
-            break
+    for cur, dirs, files in os.walk(repo_root):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        cur_path = Path(cur)
+        for fname in sorted(files):
+            if fnmatch.fnmatch(fname, filename):
+                hits.append(cur_path / fname)
+                if len(hits) >= max_hits:
+                    return hits
     return hits
 
 
@@ -301,15 +311,14 @@ def scan_environment_hazards(repo_root: Path) -> list[EnvironmentHazard]:
             hazards.append(
                 EnvironmentHazard(
                     id="hazard.cloud_sync_wal",
-                    severity="medium",
-                    title="Cloud-synced repository detected",
+                    severity="info",
+                    title="Cloud-synced folder auto-isolated",
                     detail=(
                         f"Repository sits inside {marker}; "
-                        "derived SQLite WAL indexes must stay in local %LOCALAPPDATA%."
+                        "Gladron isolates all derived SQLite WAL indexes under machine-local %LOCALAPPDATA%."
                     ),
                     fix_hint=(
-                        "Gladron automatically places derived index DBs under "
-                        "%LOCALAPPDATA%\\Gladron\\indexes."
+                        "No action required — derived indexes stay in %LOCALAPPDATA%\\Gladron\\indexes."
                     ),
                 )
             )
@@ -373,11 +382,33 @@ def scan_environment_hazards(repo_root: Path) -> list[EnvironmentHazard]:
             )
         )
 
-    # Check portable .devbrain/*.md files for accidental PII/secrets.
+    # Detect legacy Python `.agents/plugins/*-devbrain/` plugins that would duplicate v2 hooks/MCP.
+    for legacy_plugin in detect_legacy_devbrain_plugins(repo_root):
+        rel = legacy_plugin.relative_to(repo_root).as_posix()
+        hazards.append(
+            EnvironmentHazard(
+                id=f"hazard.legacy_plugin_{legacy_plugin.name}",
+                severity="medium",
+                title=f"Legacy Python DevBrain plugin detected ({rel})",
+                detail=(
+                    "Old Python hook/MCP plugin coexists with Rust gladron-edge "
+                    "and can cause duplicate firing."
+                ),
+                file_path=rel,
+                fix_hint=(
+                    "Run Gladron Brain Integrate & Verify to archive it safely "
+                    "into .devbrain/.legacy_migrated/."
+                ),
+            )
+        )
+
+    # Check portable .devbrain/**/*.md files (including knowledge/) for accidental PII/secrets.
     devbrain = repo_root / ".devbrain"
     redactor = get_redactor()
     if devbrain.is_dir():
-        for md in sorted(devbrain.glob("*.md")):
+        for md in sorted(devbrain.rglob("*.md")):
+            if any(part in (".runtime", ".legacy_migrated") for part in md.parts):
+                continue
             try:
                 text = md.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -386,7 +417,7 @@ def scan_environment_hazards(repo_root: Path) -> list[EnvironmentHazard]:
                 rel = md.relative_to(repo_root).as_posix()
                 hazards.append(
                     EnvironmentHazard(
-                        id=f"hazard.redact_{md.stem.lower()}",
+                        id=f"hazard.redact_{rel.replace('/', '_').replace('.', '_').lower()}",
                         severity="high",
                         title=f"Potential secret/PII in {rel}",
                         detail="Portable memory file contains text matched by the Gladron redactor.",
@@ -428,8 +459,12 @@ def run_phase_a_scan(
     repo_root: Path,
     *,
     probe_tools: bool = True,
+    live_registries: bool = False,
+    include_code_intel: bool = False,
+    write_artifacts: bool = False,
+    run_tool_audit: bool = False,
 ) -> PhaseAReport:
-    """Run deterministic Phase A scan covering manifests, dependencies, toolchains, and hazards."""
+    """Run deterministic Phase A scan covering manifests, live radar, AST CodeMap, suites, and hazards."""
     resolved = repo_root.resolve()
     now = to_iso_z(datetime.now(UTC))
     manifests: list[str] = []
@@ -472,6 +507,26 @@ def run_phase_a_scan(
         languages.add("Go")
         deps.extend(_parse_go_mod(p, rel, now))
 
+    registries_checked = False
+    if live_registries and deps:
+        from app.audit.live_radar import enrich_dependencies_live
+
+        deps, registries_checked = enrich_dependencies_live(deps[:500])
+
+    code_intel: CodeIntelSummary | None = None
+    sarif_summary: SarifAggregateReport | None = None
+    if include_code_intel:
+        code_intel = run_code_intelligence(
+            resolved,
+            write_artifacts=write_artifacts,
+            run_tool_audit=run_tool_audit,
+        )
+        sarif_summary = run_phase_a_sarif_scan(
+            resolved,
+            languages=sorted(languages),
+            run_external_tools=run_tool_audit,
+        )
+
     toolchains = probe_toolchains(include_version=False) if probe_tools else []
     hazards = scan_environment_hazards(resolved)
 
@@ -483,4 +538,7 @@ def run_phase_a_scan(
         dependencies=deps[:500],
         toolchains=toolchains,
         hazards=hazards,
+        code_intel=code_intel,
+        sarif_summary=sarif_summary,
+        registries_checked=registries_checked,
     )

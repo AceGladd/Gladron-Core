@@ -656,6 +656,23 @@ fn emit_allow_with_rewritten_command(
     }
 }
 
+fn canonical_codex_event(event: &str) -> &'static str {
+    let e = event.to_ascii_lowercase();
+    if e.contains("start") {
+        "SessionStart"
+    } else if e.contains("post") || e.contains("after") {
+        "PostToolUse"
+    } else if e.contains("stop") {
+        "Stop"
+    } else if e.contains("end") {
+        "SessionEnd"
+    } else if e.contains("prompt") {
+        "UserPromptSubmit"
+    } else {
+        "PreToolUse"
+    }
+}
+
 fn emit_allow(client: &str, event: &str) -> (String, u8) {
     let c = client.to_ascii_lowercase();
     let e = event.to_ascii_lowercase();
@@ -667,14 +684,25 @@ fn emit_allow(client: &str, event: &str) -> (String, u8) {
                 json!({"decision":"allow"})
             }
         }
-        "codex" | "claude" => {
-            json!({
+        "codex" | "claude" => match canonical_codex_event(event) {
+            "PreToolUse" => json!({
                 "hookSpecificOutput": {
-                    "hookEventName": if e.contains("start") { "SessionStart" } else { "PreToolUse" },
+                    "hookEventName": "PreToolUse",
                     "permissionDecision": "allow"
                 }
-            })
-        }
+            }),
+            "PostToolUse" => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse"
+                }
+            }),
+            "SessionStart" => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart"
+                }
+            }),
+            _ => json!({}),
+        },
         "gemini" => json!({"decision":"allow"}),
         "cursor" => json!({"permission":"allow"}),
         _ => json!({"decision":"allow"}),
@@ -684,13 +712,13 @@ fn emit_allow(client: &str, event: &str) -> (String, u8) {
 
 fn emit_deny(client: &str, event: &str, reason: &str) -> (String, u8) {
     let c = client.to_ascii_lowercase();
-    let e = event.to_ascii_lowercase();
+    let ev_name = canonical_codex_event(event);
     let (val, code) = match c.as_str() {
         "antigravity" => (json!({"decision":"deny","reason":reason}), 0),
         "codex" => (
             json!({
                 "hookSpecificOutput": {
-                    "hookEventName": if e.contains("start") { "SessionStart" } else { "PreToolUse" },
+                    "hookEventName": ev_name,
                     "permissionDecision": "deny",
                     "permissionDecisionReason": reason
                 }
@@ -700,7 +728,7 @@ fn emit_deny(client: &str, event: &str, reason: &str) -> (String, u8) {
         "claude" => (
             json!({
                 "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
+                    "hookEventName": ev_name,
                     "permissionDecision": "deny",
                     "permissionDecisionReason": reason
                 }
@@ -735,12 +763,7 @@ fn emit_session_start(client: &str, delta: &str) -> (String, u8) {
 fn emit_stop_reminder(client: &str, message: &str) -> (String, u8) {
     let val = match client.to_ascii_lowercase().as_str() {
         "antigravity" => json!({"decision":"allow","systemMessage":message}),
-        "codex" | "claude" => json!({
-            "hookSpecificOutput": {
-                "hookEventName": "Stop",
-                "additionalContext": message
-            }
-        }),
+        "codex" | "claude" => json!({"systemMessage": message}),
         "cursor" => json!({"permission":"allow","additional_context":message}),
         _ => json!({"decision":"allow","additionalContext":message}),
     };
@@ -810,7 +833,10 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
     } else if ev_low.contains("stop") || ev_low.contains("end") {
         let _ = enqueue_index_sync(&index_dir, client, event);
         let state = load_session_state(&index_dir);
-        if policy.enforce_verify_on_stop && state.edits_count > 0 && !state.verified_after_last_edit
+        if ev_low.contains("stop")
+            && policy.enforce_verify_on_stop
+            && state.edits_count > 0
+            && !state.verified_after_last_edit
         {
             let msg = format!(
                 "Gladron v2.0 Reminder: {} file edit(s) made without a subsequent verification command (pytest/cargo test/vitest/tsc/mypy/ruff/check_stubs.py). Run verification gates and call `gladron_brain_checkpoint`.",
@@ -965,5 +991,30 @@ mod tests {
         assert!(record_dedup_key(&mut st, "cursor|post|call-1"));
         assert!(!record_dedup_key(&mut st, "cursor|post|call-1"));
         assert!(record_dedup_key(&mut st, "cursor|post|call-2"));
+    }
+
+    #[test]
+    fn test_codex_hook_event_names_match_all_five_events() {
+        let (s_out, s_code) = emit_allow("codex", "session-start");
+        assert_eq!(s_code, 0);
+        assert!(s_out.contains("\"hookEventName\":\"SessionStart\""));
+
+        let (pre_out, pre_code) = emit_allow("codex", "pre-tool-use");
+        assert_eq!(pre_code, 0);
+        assert!(pre_out.contains("\"hookEventName\":\"PreToolUse\""));
+        assert!(pre_out.contains("\"permissionDecision\":\"allow\""));
+
+        let (post_out, post_code) = emit_allow("codex", "post-tool-use");
+        assert_eq!(post_code, 0);
+        assert!(post_out.contains("\"hookEventName\":\"PostToolUse\""));
+        assert!(!post_out.contains("PreToolUse"));
+
+        let (stop_out, stop_code) = emit_allow("codex", "stop");
+        assert_eq!(stop_code, 0);
+        assert_eq!(stop_out, "{}");
+
+        let (end_out, end_code) = emit_allow("codex", "session-end");
+        assert_eq!(end_code, 0);
+        assert_eq!(end_out, "{}");
     }
 }

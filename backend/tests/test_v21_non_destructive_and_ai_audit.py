@@ -51,8 +51,8 @@ class _FakeAiProvider:
         return True
 
 
-def test_non_destructive_aiblockout_migration_preserves_custom_memory_and_hooks(tmp_path: Path) -> None:
-    repo = tmp_path / "aiblockout_clone"
+def test_non_destructive_sample_migration_preserves_custom_memory_and_hooks(tmp_path: Path) -> None:
+    repo = tmp_path / "sample_ext_repo"
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
 
@@ -60,11 +60,11 @@ def test_non_destructive_aiblockout_migration_preserves_custom_memory_and_hooks(
     devbrain = repo / ".devbrain"
     (devbrain / "knowledge").mkdir(parents=True)
     (devbrain / "Core.md").write_text(
-        "# AIBlockout Core\n\n- Tailwind CSS 3.4.x pinned (NEVER v4).\n",
+        "# Sample Extension Core\n\n- Tailwind CSS 3.4.x pinned (NEVER v4).\n",
         encoding="utf-8",
     )
     (devbrain / "Rules.md").write_text(
-        "# AIBlockout Hard Rules\n\n1. Never read `AI Content Filter Extension Architecture.md`.\n",
+        "# Sample Extension Hard Rules\n\n1. Never read `Legacy Architecture Spec.md`.\n",
         encoding="utf-8",
     )
     (devbrain / "Glossary.md").write_text(
@@ -74,8 +74,8 @@ def test_non_destructive_aiblockout_migration_preserves_custom_memory_and_hooks(
     (devbrain / "policy.json").write_text(
         json.dumps(
             {
-                "project_id": "aiblockout",
-                "forbidden_paths": ["AI Content Filter Extension Architecture.md"],
+                "project_id": "sample_ext",
+                "forbidden_paths": ["Legacy Architecture Spec.md"],
                 "allow_yaml": True,
             },
             indent=2,
@@ -123,10 +123,10 @@ def test_non_destructive_aiblockout_migration_preserves_custom_memory_and_hooks(
         encoding="utf-8",
     )
 
-    legacy_plugin = repo / ".agents" / "plugins" / "aiblockout-devbrain"
+    legacy_plugin = repo / ".agents" / "plugins" / "sample-devbrain"
     legacy_plugin.mkdir(parents=True)
     (legacy_plugin / "hooks.json").write_text(
-        '{"aiblockout-devbrain":{"PreToolUse":[{"command":"python devbrain_hook.py"}]}}',
+        '{"sample-devbrain":{"PreToolUse":[{"command":"python devbrain_hook.py"}]}}',
         encoding="utf-8",
     )
 
@@ -137,29 +137,29 @@ def test_non_destructive_aiblockout_migration_preserves_custom_memory_and_hooks(
         repo,
         ["antigravity", "codex"],
         edge_binary_path=edge_exe,
-        verify_commands=["pnpm -r test", "pnpm --filter @aiblockout/extension build"],
+        verify_commands=["pnpm -r test", "pnpm --filter @sample/extension build"],
     )
     assert res1.ok is True
-    assert ".agents/plugins/aiblockout-devbrain" in res1.migrated_legacy_plugins
+    assert ".agents/plugins/sample-devbrain" in res1.migrated_legacy_plugins
     assert not legacy_plugin.exists()
     migrated_hook = (
-        repo / ".devbrain" / ".legacy_migrated" / "plugins" / "aiblockout-devbrain" / "hooks.json"
+        repo / ".devbrain" / ".legacy_migrated" / "plugins" / "sample-devbrain" / "hooks.json"
     )
     assert migrated_hook.is_file()
 
     # Custom Core.md, Rules.md, Glossary.md, and policy.json MUST survive intact
     assert "Tailwind CSS 3.4.x pinned" in (devbrain / "Core.md").read_text(encoding="utf-8")
     rules_txt = (devbrain / "Rules.md").read_text(encoding="utf-8")
-    assert "Never read `AI Content Filter Extension Architecture.md`" in rules_txt
+    assert "Never read `Legacy Architecture Spec.md`" in rules_txt
     assert "GLADRON:BEGIN strict-enforcement" in rules_txt
     assert "shadowdom: tailwind" in (devbrain / "Glossary.md").read_text(encoding="utf-8")
 
     pol = json.loads((devbrain / "policy.json").read_text(encoding="utf-8"))
-    assert pol["project_id"] == "aiblockout"
+    assert pol["project_id"] == "sample_ext"
     assert pol["allow_yaml"] is True
     assert pol["schema_version"] == 2
     assert pol["block_git_push"] is True
-    assert "AI Content Filter Extension Architecture.md" in pol["forbidden_paths"]
+    assert "Legacy Architecture Spec.md" in pol["forbidden_paths"]
     assert "archive_refs/" in pol["forbidden_paths"]
 
     # Third-party Codex MCP server & custom codex_policy.py hook MUST survive; old Python hook replaced
@@ -182,7 +182,7 @@ def test_non_destructive_aiblockout_migration_preserves_custom_memory_and_hooks(
         repo,
         ["antigravity", "codex"],
         edge_binary_path=edge_exe,
-        verify_commands=["pnpm -r test", "pnpm --filter @aiblockout/extension build"],
+        verify_commands=["pnpm -r test", "pnpm --filter @sample/extension build"],
     )
     assert res2.needs_codex_retrust is False
     assert codex_hooks_raw == (codex_dir / "hooks.json").read_text(encoding="utf-8")

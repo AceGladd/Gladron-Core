@@ -127,7 +127,7 @@ def test_lesson_store_separated_runtime_dir_and_checkpoint_journal(tmp_path: Pat
 
 
 def test_v8_1_brain_mcp_tools_rust_cs_outlines_lsp_and_config_writer(tmp_path: Path) -> None:
-    repo = tmp_path / "wardshell_mock"
+    repo = tmp_path / "sample_rust_cs_mock"
     (repo / "crates" / "core" / "src").mkdir(parents=True)
     (repo / "apps" / "ui").mkdir(parents=True)
     (repo / "archive_refs").mkdir(parents=True)
@@ -145,7 +145,7 @@ def test_v8_1_brain_mcp_tools_rust_cs_outlines_lsp_and_config_writer(tmp_path: P
     )
     cs_file = repo / "apps" / "ui" / "MainViewModel.cs"
     cs_file.write_text(
-        "using System;\nnamespace Wardshell.Ui;\npublic sealed class MainViewModel {\n}\n",
+        "using System;\nnamespace SampleApp.Ui;\npublic sealed class MainViewModel {\n}\n",
         encoding="utf-8",
     )
     (repo / "archive_refs" / "legacy.rs").write_text("pub fn NtSuspendProcess() {}\n", encoding="utf-8")
@@ -255,7 +255,7 @@ def test_v8_1_brain_mcp_tools_rust_cs_outlines_lsp_and_config_writer(tmp_path: P
         brain_root=brain_dir,
         runtime_root=runtime_dir,
         pythonpath=Path(__file__).resolve().parents[1],
-        project_id="wardshell",
+        project_id="sample_app",
         enable_brain_tools=True,
     )
     parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -304,7 +304,7 @@ def test_cmd_filter_cargo_dotnet_and_devbrain_hooks(tmp_path: Path) -> None:
     brain_dir.mkdir(parents=True)
     (brain_dir / "Last-Session.md").write_text("# Last Session\nCompleted M0.1.\n", encoding="utf-8")
     (brain_dir / "policy.json").write_text(
-        json.dumps({"forbidden_paths": ["archive_refs", "Wardshell Technical Architecture Study.md"]}),
+        json.dumps({"forbidden_paths": ["archive_refs", "Legacy Architecture Study.md"]}),
         encoding="utf-8",
     )
 
@@ -363,7 +363,7 @@ def test_cmd_filter_cargo_dotnet_and_devbrain_hooks(tmp_path: Path) -> None:
 
 
 def test_ts_sql_outlines_hybrid_retriever_and_playwright_pgtap_filters(tmp_path: Path) -> None:
-    repo = tmp_path / "aiblockout_mock"
+    repo = tmp_path / "sample_ts_sql_mock"
     (repo / "apps" / "extension" / "src").mkdir(parents=True)
     (repo / "supabase" / "migrations").mkdir(parents=True)
     (repo / ".output").mkdir(parents=True)
@@ -382,10 +382,10 @@ def test_ts_sql_outlines_hybrid_retriever_and_playwright_pgtap_filters(tmp_path:
         "}\n",
         encoding="utf-8",
     )
-    sql_file = repo / "supabase" / "migrations" / "001_blocks.sql"
+    sql_file = repo / "supabase" / "migrations" / "001_items.sql"
     sql_file.write_text(
-        "create table public.user_personal_blocks (id uuid primary key);\n"
-        "create or replace function public.enforce_personal_block_entitlement() returns trigger\n"
+        "create table public.sample_user_items (id uuid primary key);\n"
+        "create or replace function public.enforce_sample_item_quota() returns trigger\n"
         "language plpgsql as $$ begin return new; end; $$;\n",
         encoding="utf-8",
     )
@@ -396,8 +396,8 @@ def test_ts_sql_outlines_hybrid_retriever_and_playwright_pgtap_filters(tmp_path:
     hr = HybridRetriever(runtime_dir / RETRIEVAL_INDEX_DB, repo)
     report = hr.sync_delta()
     assert report.total_indexed_files == 2
-    hits = hr.retrieve("enforce_personal_block_entitlement", top_k=5)
-    assert any(h.path.endswith("001_blocks.sql") for h in hits)
+    hits = hr.retrieve("enforce_sample_item_quota", top_k=5)
+    assert any(h.path.endswith("001_items.sql") for h in hits)
     assert not any(".output" in h.path or ".wxt" in h.path for h in hits)
 
     srv, _ = build_v8_core_server(
@@ -410,30 +410,30 @@ def test_ts_sql_outlines_hybrid_retriever_and_playwright_pgtap_filters(tmp_path:
     async def _check_outlines() -> None:
         ts_out = await srv.call_tool("gladron_read_outline", {"path": "apps/extension/src/config.ts"})
         assert "loadFilterConfig" in str(ts_out)
-        sql_out = await srv.call_tool("gladron_read_outline", {"path": "supabase/migrations/001_blocks.sql"})
-        assert "user_personal_blocks" in str(sql_out)
-        assert "enforce_personal_block_entitlement" in str(sql_out)
+        sql_out = await srv.call_tool("gladron_read_outline", {"path": "supabase/migrations/001_items.sql"})
+        assert "sample_user_items" in str(sql_out)
+        assert "enforce_sample_item_quota" in str(sql_out)
 
     asyncio.run(_check_outlines())
 
     pgtap_raw = (
-        "Applying migration 001_blocks.sql...\n"
-        "ok 1 - user_personal_blocks exists\n"
+        "Applying migration 001_items.sql...\n"
+        "ok 1 - sample_user_items exists\n"
         "ok 2 - RLS enabled\n"
         "not ok 3 - update policy allows owner\n"
-        "ERROR: permission denied for table user_personal_blocks\n"
+        "ERROR: permission denied for table sample_user_items\n"
         "Files=1, Tests=3\n"
         "Result: FAIL\n"
     )
     res_pgtap = cmd_filter.compress_command_output("supabase test db", pgtap_raw, "", exit_code=1)
-    assert "ok 1 - user_personal_blocks" not in res_pgtap.text
+    assert "ok 1 - sample_user_items" not in res_pgtap.text
     assert "Applying migration" not in res_pgtap.text
     assert "not ok 3" in res_pgtap.text
     assert "permission denied" in res_pgtap.text
 
     pw_raw = (
         "Running 4 tests using 2 workers\n"
-        "  ok 1 [chromium] > youtube.spec.ts:5:1 > blocks card (210ms)\n"
+        "  ok 1 [chromium] > feed.spec.ts:5:1 > renders card (210ms)\n"
         "  1) [chromium] > shadow.spec.ts:12:1 > zero rem units\n"
         "    Error: expect(received).toBe(expected)\n"
         "  1 failed\n"

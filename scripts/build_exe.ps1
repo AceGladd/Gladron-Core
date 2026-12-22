@@ -75,35 +75,115 @@ $distStagingIndex = Join-Path $distStagingDir 'index.html'
 if (-not (Test-Path -LiteralPath $distStagingIndex)) { throw "Frontend staged production build missing entrypoint: $distStagingIndex" }
 
 Write-Host '[3/5] Locating WebView2 assemblies and compiling GladronCore.exe...'
-$primaryWv2Dir = 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\ModelBuilder'
-$wv2Dir = $null
-foreach ($candidate in @($primaryWv2Dir)) {
-    if (Test-Path -LiteralPath $candidate) {
-        $ok = (Test-Path -LiteralPath (Join-Path $candidate 'Microsoft.Web.WebView2.Core.dll')) `
-            -and (Test-Path -LiteralPath (Join-Path $candidate 'Microsoft.Web.WebView2.WinForms.dll')) `
-            -and (Test-Path -LiteralPath (Join-Path $candidate 'runtimes\win-x64\native\WebView2Loader.dll'))
-        if ($ok) { $wv2Dir = $candidate; break }
+function Resolve-WebView2Assemblies {
+    param([Parameter(Mandatory = $true)][string]$BaseDir)
+    if (-not (Test-Path -LiteralPath $BaseDir)) { return $null }
+    # Layout A: flat Visual Studio extension folder
+    $flatCore = Join-Path $BaseDir 'Microsoft.Web.WebView2.Core.dll'
+    $flatWinForms = Join-Path $BaseDir 'Microsoft.Web.WebView2.WinForms.dll'
+    $flatLoader = Join-Path $BaseDir 'runtimes\win-x64\native\WebView2Loader.dll'
+    if ((Test-Path -LiteralPath $flatCore) -and (Test-Path -LiteralPath $flatWinForms) -and (Test-Path -LiteralPath $flatLoader)) {
+        return @{ Core = $flatCore; WinForms = $flatWinForms; Loader = $flatLoader }
     }
-}
-if ($null -eq $wv2Dir) {
-    $vsRoot = 'C:\Program Files\Microsoft Visual Studio'
-    if (Test-Path -LiteralPath $vsRoot) {
-        foreach ($hit in (Get-ChildItem -Path $vsRoot -Filter 'Microsoft.Web.WebView2.WinForms.dll' -Recurse -ErrorAction SilentlyContinue)) {
-            $dir = $hit.DirectoryName
-            if ((Test-Path -LiteralPath (Join-Path $dir 'Microsoft.Web.WebView2.Core.dll')) `
-                -and (Test-Path -LiteralPath (Join-Path $dir 'runtimes\win-x64\native\WebView2Loader.dll'))) {
-                $wv2Dir = $dir; break
+    # Layout B: NuGet package layout (lib/net462|net45 + runtimes/win-x64/native)
+    $nugetLoader = Join-Path $BaseDir 'runtimes\win-x64\native\WebView2Loader.dll'
+    if (Test-Path -LiteralPath $nugetLoader) {
+        foreach ($tfm in @('lib\net462', 'lib\net45', 'lib\net461')) {
+            $libDir = Join-Path $BaseDir $tfm
+            $c = Join-Path $libDir 'Microsoft.Web.WebView2.Core.dll'
+            $w = Join-Path $libDir 'Microsoft.Web.WebView2.WinForms.dll'
+            if ((Test-Path -LiteralPath $c) -and (Test-Path -LiteralPath $w)) {
+                return @{ Core = $c; WinForms = $w; Loader = $nugetLoader }
             }
         }
     }
-}
-if ($null -eq $wv2Dir) {
-    throw "Could not locate WebView2 assemblies under $primaryWv2Dir or C:\Program Files\Microsoft Visual Studio"
+    return $null
 }
 
-$wv2Core = Join-Path $wv2Dir 'Microsoft.Web.WebView2.Core.dll'
-$wv2WinForms = Join-Path $wv2Dir 'Microsoft.Web.WebView2.WinForms.dll'
-$wv2Loader = Join-Path $wv2Dir 'runtimes\win-x64\native\WebView2Loader.dll'
+$wv2 = $null
+# 1. Explicit override via environment variable (optional)
+if ($env:GLADRON_WEBVIEW2_SDK_DIR) {
+    $wv2 = Resolve-WebView2Assemblies -BaseDir $env:GLADRON_WEBVIEW2_SDK_DIR
+}
+
+# 2. Local NuGet package cache & Gladron build cache (newest version first)
+if ($null -eq $wv2) {
+    $cacheRoots = @()
+    if ($env:USERPROFILE) {
+        $cacheRoots += (Join-Path $env:USERPROFILE '.nuget\packages\microsoft.web.webview2')
+    }
+    if ($env:LOCALAPPDATA) {
+        $cacheRoots += (Join-Path $env:LOCALAPPDATA 'Gladron\build-cache\webview2')
+    }
+    foreach ($cacheRoot in $cacheRoots) {
+        if (-not (Test-Path -LiteralPath $cacheRoot)) { continue }
+        $verDirs = @(Get-ChildItem -LiteralPath $cacheRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+        foreach ($vd in $verDirs) {
+            $hit = Resolve-WebView2Assemblies -BaseDir $vd.FullName
+            if ($null -ne $hit) { $wv2 = $hit; break }
+        }
+        if ($null -ne $wv2) { break }
+    }
+}
+
+# 3. Visual Studio installations (both 64-bit and 32-bit Program Files)
+if ($null -eq $wv2) {
+    $vsRoots = @(
+        'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\ModelBuilder',
+        'C:\Program Files\Microsoft Visual Studio',
+        'C:\Program Files (x86)\Microsoft Visual Studio'
+    )
+    foreach ($vsRoot in $vsRoots) {
+        if (-not (Test-Path -LiteralPath $vsRoot)) { continue }
+        $direct = Resolve-WebView2Assemblies -BaseDir $vsRoot
+        if ($null -ne $direct) { $wv2 = $direct; break }
+        foreach ($hitFile in (Get-ChildItem -Path $vsRoot -Filter 'Microsoft.Web.WebView2.WinForms.dll' -Recurse -ErrorAction SilentlyContinue)) {
+            $resolved = Resolve-WebView2Assemblies -BaseDir $hitFile.DirectoryName
+            if ($null -ne $resolved) { $wv2 = $resolved; break }
+        }
+        if ($null -ne $wv2) { break }
+    }
+}
+
+# 4. Portable fallback: fetch official Microsoft.Web.WebView2 NuGet package into %LOCALAPPDATA%\Gladron\build-cache
+if ($null -eq $wv2) {
+    $wv2Version = '1.0.2903.40'
+    $cacheBase = if ($env:LOCALAPPDATA) {
+        Join-Path $env:LOCALAPPDATA "Gladron\build-cache\webview2\$wv2Version"
+    } else {
+        Join-Path ([System.IO.Path]::GetTempPath()) "gladron-webview2-$wv2Version"
+    }
+    $nupkgUrl = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$wv2Version/microsoft.web.webview2.$wv2Version.nupkg"
+    $nupkgPath = Join-Path ([System.IO.Path]::GetTempPath()) "microsoft.web.webview2.$wv2Version.nupkg"
+    Write-Host "WebView2 SDK not found locally; downloading official Microsoft.Web.WebView2 $wv2Version from NuGet..."
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $nupkgUrl -OutFile $nupkgPath -UseBasicParsing -TimeoutSec 60
+        if (Test-Path -LiteralPath $cacheBase) {
+            Remove-Item -LiteralPath $cacheBase -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        New-Item -ItemType Directory -Path $cacheBase -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkgPath, $cacheBase)
+        $wv2 = Resolve-WebView2Assemblies -BaseDir $cacheBase
+    }
+    catch {
+        throw "Could not locate or download Microsoft.Web.WebView2 SDK ($wv2Version): $($_.Exception.Message). Set GLADRON_WEBVIEW2_SDK_DIR or install Microsoft.Web.WebView2 NuGet package."
+    }
+    finally {
+        if (Test-Path -LiteralPath $nupkgPath) {
+            Remove-Item -LiteralPath $nupkgPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+if ($null -eq $wv2) {
+    throw "Could not locate WebView2 assemblies (checked GLADRON_WEBVIEW2_SDK_DIR, NuGet cache, Visual Studio, and NuGet fallback)."
+}
+
+$wv2Core = [string]$wv2.Core
+$wv2WinForms = [string]$wv2.WinForms
+$wv2Loader = [string]$wv2.Loader
 foreach ($reqFile in @($wv2Core, $wv2WinForms, $wv2Loader)) {
     if (-not (Test-Path -LiteralPath $reqFile)) { throw "Required WebView2 binary missing: $reqFile" }
 }

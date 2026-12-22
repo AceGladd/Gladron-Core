@@ -149,9 +149,16 @@ def test_edge_mcp_stdio_dual_era_and_sep2640(tmp_path: Path) -> None:
     by_id = {json.loads(ln)["id"]: json.loads(ln)["result"] for ln in lines}
 
     assert by_id[1]["protocolVersion"] == "2026-07-28"
-    assert "2025-11-25" in by_id[2]["protocolVersions"]
+    assert by_id[2]["resultType"] == "complete"
+    assert "2026-07-28" in by_id[2]["supportedVersions"]
+    assert "2025-11-25" in by_id[2]["supportedVersions"]
+    assert isinstance(by_id[2]["capabilities"], dict)
+    assert by_id[2]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "gladron-edge"
+    assert by_id[2]["ttlMs"] == 0
+    assert by_id[2]["cacheScope"] == "private"
 
     tools = by_id[3]["tools"]
+    assert by_id[3]["resultType"] == "complete"
     assert len(tools) == 7
     assert len(json.dumps(tools)) < 4800
     for tool in tools:
@@ -165,6 +172,7 @@ def test_edge_mcp_stdio_dual_era_and_sep2640(tmp_path: Path) -> None:
     assert len(skills[0]["sha256"]) == 64
 
     assert by_id[5]["sha256"] == skills[0]["sha256"]
+    assert by_id[6]["resultType"] == "complete"
     assert json.loads(by_id[6]["content"][0]["text"])["ok"] is True
 
     # --disable-code-search removes gladron_search_code and gladron_read_outline
@@ -179,3 +187,44 @@ def test_edge_mcp_stdio_dual_era_and_sep2640(tmp_path: Path) -> None:
     )
     lean_tools = json.loads(proc_lean.stdout)["result"]["tools"]
     assert len(lean_tools) == 5
+
+
+def test_edge_codex_exec_command_and_apply_patch_live(tmp_path: Path) -> None:
+    # Codex exec_command MUST be subject to strict shell firewall
+    res_push = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "exec_command", "tool_input": {"cmd": "git push origin main"}},
+    )
+    assert res_push.returncode == 0
+    assert json.loads(res_push.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    # Codex apply_patch editing Markdown docs MUST be allowed
+    marker = "TO" + "DO"
+    doc_patch = (
+        "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n"
+        f"+- Never leave {marker} markers.\n*** End Patch"
+    )
+    res_doc = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "apply_patch", "tool_input": doc_patch},
+    )
+    assert res_doc.returncode == 0
+    assert json.loads(res_doc.stdout)["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+    # Codex apply_patch adding a forbidden marker to .ts MUST be denied
+    code_patch = (
+        "*** Begin Patch\n*** Update File: src/app.ts\n@@\n"
+        f"+// {marker}: unfinished\n*** End Patch"
+    )
+    res_stub = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "apply_patch", "tool_input": code_patch},
+    )
+    assert res_stub.returncode == 0
+    assert json.loads(res_stub.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"

@@ -224,8 +224,8 @@ def _resolve_node_bin(sub: Path, name: str) -> str | None:
     return None
 
 
-def _resolve_npm() -> str | None:
-    for candidate in ("npm.cmd", "npm"):
+def _resolve_js_pm(name: str) -> str | None:
+    for candidate in (f"{name}.cmd", name):
         found = shutil.which(candidate)
         if found:
             p = Path(found)
@@ -235,6 +235,30 @@ def _resolve_npm() -> str | None:
                     return str(cmd_sib)
             return str(p)
     return None
+
+
+def _resolve_npm() -> str | None:
+    return _resolve_js_pm("npm")
+
+
+def _detect_js_runner(repo: Path, sub: Path, pkg_data: Mapping[str, object]) -> tuple[str, str | None]:
+    """Detect workspace JS/TS package manager (`pnpm` > `yarn` > `npm`) from lockfiles and manifests."""
+    pm_field = str(pkg_data.get("packageManager") or "").lower()
+    if (
+        pm_field.startswith("pnpm")
+        or (sub / "pnpm-workspace.yaml").is_file()
+        or (sub / "pnpm-lock.yaml").is_file()
+        or (repo / "pnpm-workspace.yaml").is_file()
+        or (repo / "pnpm-lock.yaml").is_file()
+    ):
+        pnpm_bin = _resolve_js_pm("pnpm")
+        if pnpm_bin:
+            return "pnpm", pnpm_bin
+    if pm_field.startswith("yarn") or (sub / "yarn.lock").is_file() or (repo / "yarn.lock").is_file():
+        yarn_bin = _resolve_js_pm("yarn")
+        if yarn_bin:
+            return "yarn", yarn_bin
+    return "npm", _resolve_npm()
 
 
 def discover_project_suites(repo: Path) -> list[DiscoveredVerifySuite]:
@@ -296,9 +320,13 @@ def discover_project_suites(repo: Path) -> list[DiscoveredVerifySuite]:
                 pkg_data = json.loads(_read_text_safe(pkg_json))
             except json.JSONDecodeError:
                 pkg_data = {}
-            scripts = pkg_data.get("scripts", {}) if isinstance(pkg_data, Mapping) else {}
+            pkg_map = pkg_data if isinstance(pkg_data, Mapping) else {}
+            scripts = pkg_map.get("scripts", {})
             if not isinstance(scripts, Mapping):
                 scripts = {}
+
+            pm_name, pm_bin = _detect_js_runner(repo, sub, pkg_map)
+            runner_bin = pm_bin or npm_bin
 
             node_lint: list[list[str]] = []
             node_type: list[list[str]] = []
@@ -306,28 +334,48 @@ def discover_project_suites(repo: Path) -> list[DiscoveredVerifySuite]:
             node_build: list[list[str]] = []
 
             tsc_bin = _resolve_node_bin(sub, "tsc")
-            if tsc_bin and (sub / "tsconfig.json").is_file():
+            if runner_bin and "typecheck" in scripts:
+                node_type.append([runner_bin, "run", "typecheck"])
+            elif tsc_bin and (sub / "tsconfig.json").is_file():
                 node_type.append([tsc_bin, "--noEmit"])
-            elif npm_bin and "typecheck" in scripts:
-                node_type.append([npm_bin, "run", "typecheck"])
 
-            if npm_bin and "lint" in scripts:
-                node_lint.append([npm_bin, "run", "lint"])
+            if runner_bin and "lint" in scripts:
+                node_lint.append([runner_bin, "run", "lint"])
 
-            vitest_bin = _resolve_node_bin(sub, "vitest")
-            if vitest_bin:
-                node_test.append([vitest_bin, "run"])
-            elif npm_bin and "test" in scripts:
-                node_test.append([npm_bin, "run", "test"])
+            if runner_bin and "test" in scripts:
+                node_test.append([runner_bin, "run", "test"])
+                if "test:functions" in scripts:
+                    node_test.append([runner_bin, "run", "test:functions"])
+            else:
+                vitest_bin = _resolve_node_bin(sub, "vitest")
+                if vitest_bin:
+                    node_test.append([vitest_bin, "run"])
 
-            if npm_bin and "build" in scripts:
-                node_build.append([npm_bin, "run", "build"])
+            if runner_bin and "build" in scripts:
+                node_build.append([runner_bin, "run", "build"])
+            elif runner_bin:
+                node_build.extend(
+                    [runner_bin, "run", b_script]
+                    for b_script in sorted(
+                        k for k in scripts if isinstance(k, str) and k.startswith("build:")
+                    )
+                )
 
+            dev_deps = pkg_map.get("devDependencies", {})
+            deps = pkg_map.get("dependencies", {})
+            has_ts = (
+                (sub / "tsconfig.json").is_file()
+                or (sub / "tsconfig.base.json").is_file()
+                or (isinstance(dev_deps, Mapping) and "typescript" in dev_deps)
+                or (isinstance(deps, Mapping) and "typescript" in deps)
+            )
+
+            _ = pm_name
             if node_lint or node_type or node_test or node_build:
                 suites.append(
                     DiscoveredVerifySuite(
                         subproject_root=rel_name,
-                        language="typescript" if (sub / "tsconfig.json").is_file() else "javascript",
+                        language="typescript" if has_ts else "javascript",
                         lint_cmds=node_lint,
                         type_cmds=node_type,
                         test_cmds=node_test,

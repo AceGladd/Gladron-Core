@@ -50,7 +50,13 @@ def test_sync_compiler_all_6_ides_and_trust_preservation(tmp_path: Path) -> None
     # Verify Codex
     codex_cfg = tomllib.loads((repo / ".codex" / "config.toml").read_text(encoding="utf-8"))
     assert codex_cfg["mcp_servers"]["gladron_devbrain"]["startup_timeout_sec"] == 30
-    assert "commandWindows" in (repo / ".codex" / "hooks.json").read_text(encoding="utf-8")
+    codex_tools = codex_cfg["mcp_servers"]["gladron_devbrain"]["enabled_tools"]
+    assert "gladron_search_code" in codex_tools
+    assert "gladron_read_outline" in codex_tools
+    codex_hooks = json.loads((repo / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+    for ev_name in ("SessionStart", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"):
+        cmd_win = codex_hooks["hooks"][ev_name][0]["hooks"][0]["commandWindows"]
+        assert cmd_win.startswith('& "'), f"Codex commandWindows needs & prefix: {cmd_win}"
 
     # Verify Claude (no bypassPermissions / apiKeyHelper)
     claude_local = (repo / ".claude" / "settings.local.json").read_text(encoding="utf-8")

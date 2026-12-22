@@ -14,5 +14,6 @@
   "enforce_freshness_in_devbrain": true,
   "auto_capture_observations": true,
   "enforce_verify_on_stop": true,
-  "freshness_window_days": 14
+  "freshness_window_days": 14,
+  "auto_filter_noisy_commands": true
 }

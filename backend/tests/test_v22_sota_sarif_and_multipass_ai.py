@@ -95,12 +95,15 @@ def test_builtin_sarif_scanners_ci_sql_rls_and_architecture(tmp_path: Path) -> N
         encoding="utf-8",
     )
 
-    # 2. Vulnerable SQL/RLS migration
+    # 2. Vulnerable SQL/RLS migration + private revoked internal schema (must NOT false-positive)
     (repo / "migrations" / "001_init.sql").write_text(
         "CREATE TABLE public.accounts (id uuid primary key);\n"
         "CREATE POLICY open_all ON public.accounts FOR ALL USING (true);\n"
         "CREATE FUNCTION public.admin_exec() RETURNS void LANGUAGE sql\n"
-        "  SECURITY DEFINER AS $$ SELECT 1; $$;\n",
+        "  SECURITY DEFINER AS $$ SELECT 1; $$;\n"
+        "CREATE SCHEMA IF NOT EXISTS internal_jobs;\n"
+        "REVOKE ALL ON SCHEMA internal_jobs FROM public, anon, authenticated;\n"
+        "CREATE TABLE IF NOT EXISTS internal_jobs.queue (id bigint primary key);\n",
         encoding="utf-8",
     )
 
@@ -129,6 +132,9 @@ def test_builtin_sarif_scanners_ci_sql_rls_and_architecture(tmp_path: Path) -> N
     assert "GHA-003" in rule_ids
     assert "GHA-004" in rule_ids
     assert "SQL-RLS-001" in rule_ids
+    rls_001_msgs = [f.message for f in report.findings if f.rule_id == "SQL-RLS-001"]
+    assert any("accounts" in m for m in rls_001_msgs)
+    assert all("internal_jobs" not in m for m in rls_001_msgs)
     assert "SQL-RLS-002" in rule_ids
     assert "SQL-RLS-003" in rule_ids
     assert "SEC-BIDI-001" in rule_ids
@@ -358,3 +364,90 @@ def test_mandatory_ai_api_rejects_run_when_no_provider_configured(tmp_path: Path
     body = res.json()
     msg = str(body.get("detail") or body.get("message") or body.get("error") or res.text)
     assert "AI provider required" in msg
+
+
+def test_pnpm_monorepo_suites_multifile_repomap_and_skeptic_model_filtering(tmp_path: Path) -> None:
+    from app.audit.code_intel import run_code_intelligence
+    from app.audit.phase_b import _select_skeptic_target
+
+    repo = tmp_path / "pnpm_mono"
+    (repo / "packages" / "shared" / "src").mkdir(parents=True)
+    (repo / "apps" / "ext" / "src").mkdir(parents=True)
+    (repo / "supabase" / "migrations").mkdir(parents=True)
+
+    (repo / "pnpm-workspace.yaml").write_text("packages:\n  - 'packages/*'\n  - 'apps/*'\n", encoding="utf-8")
+    (repo / "tsconfig.base.json").write_text('{"compilerOptions":{"strict":true}}\n', encoding="utf-8")
+    (repo / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "mono",
+                "packageManager": "pnpm@9.15.9",
+                "scripts": {
+                    "lint": "pnpm -r lint",
+                    "typecheck": "pnpm -r typecheck",
+                    "test": "pnpm -r test",
+                    "build:ext": "pnpm --filter @mono/ext build",
+                },
+                "devDependencies": {"typescript": "^5.8.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (repo / "packages" / "shared" / "package.json").write_text(
+        json.dumps({"name": "@mono/shared"}), encoding="utf-8"
+    )
+    (repo / "packages" / "shared" / "src" / "index.ts").write_text(
+        "export interface EntityId { platform: string; externalId: string; }\n"
+        "export function normalizeKey(raw: string): string { return raw.trim().toLowerCase(); }\n",
+        encoding="utf-8",
+    )
+    (repo / "apps" / "ext" / "src" / "engine.ts").write_text(
+        "import { EntityId, normalizeKey } from '@mono/shared';\n"
+        "export function lookup(id: EntityId): string { return normalizeKey(id.externalId); }\n",
+        encoding="utf-8",
+    )
+    (repo / "apps" / "ext" / "src" / "ui.ts").write_text(
+        "import { lookup } from './engine';\n"
+        "export function renderBadge(id: string): string {\n"
+        "  return lookup({ platform: 'yt', externalId: id });\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "supabase" / "migrations" / "001_init.sql").write_text(
+        "create table if not exists public.entities (id uuid primary key);\n"
+        "create or replace function public.settle() returns void language sql as $$ select 1; $$;\n",
+        encoding="utf-8",
+    )
+
+    ci = run_code_intelligence(repo, write_artifacts=True, run_tool_audit=False)
+    assert ci.repomap_files >= 3
+    repomap_md = (repo / ".devbrain" / "REPO_MAP.md").read_text(encoding="utf-8")
+    assert "packages/shared/src/index.ts" in repomap_md
+    assert "apps/ext/src/engine.ts" in repomap_md
+    assert "001_init.sql" in repomap_md
+
+    root_suites = [s for s in ci.verify_suites if s.subproject_root == "."]
+    assert len(root_suites) == 1
+    assert root_suites[0].language == "typescript"
+    all_cmds = [
+        *root_suites[0].lint_cmds,
+        *root_suites[0].type_cmds,
+        *root_suites[0].test_cmds,
+        *root_suites[0].build_cmds,
+    ]
+    assert not any("npm.cmd" in c or c.startswith("npm ") for c in all_cmds)
+
+    # Skeptic selection must skip incompatible preview/non-text models like antigravity-preview-*
+    gem_prov = _FakeProvider("gemini", "{}")
+    selected = _select_skeptic_target(
+        "codex_cli",
+        "gpt-6.3-astra",
+        {"gemini": gem_prov},
+        configured_models=[
+            ("gemini", "antigravity-preview-05-2026"),
+            ("gemini", "gemini-4-neon"),
+        ],
+    )
+    assert selected is not None
+    assert selected[0] == "gemini"
+    assert selected[1] == "gemini-4-neon"

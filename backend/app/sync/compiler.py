@@ -46,6 +46,10 @@ _CORE_TOOLS: Final[tuple[str, ...]] = (
     "gladron_brain_status",
     "gladron_query_output",
 )
+_CODE_SEARCH_TOOLS: Final[tuple[str, ...]] = (
+    "gladron_search_code",
+    "gladron_read_outline",
+)
 
 _MACHINE_LOCAL_EXCLUDES: Final[tuple[str, ...]] = (
     ".agents/mcp_config.json",
@@ -614,7 +618,8 @@ def _render_ide_files(
 
     if "codex" in ides:
         args_toml = ", ".join(json.dumps(a) for a in mcp_args)
-        tools_toml = ", ".join(json.dumps(t) for t in _CORE_TOOLS)
+        codex_tools = _CORE_TOOLS if companion_enabled else (*_CORE_TOOLS, *_CODE_SEARCH_TOOLS)
+        tools_toml = ", ".join(json.dumps(t) for t in codex_tools)
         codex_section = (
             "[mcp_servers.gladron_devbrain]\n"
             f'command = "{edge_cmd}"\n'
@@ -637,7 +642,7 @@ def _render_ide_files(
                             {
                                 "type": "command",
                                 "command": f'"{edge_cmd}" hook --client codex --event session-start',
-                                "commandWindows": f'"{edge_cmd}" hook --client codex --event session-start',
+                                "commandWindows": f'& "{edge_cmd}" hook --client codex --event session-start',
                                 "timeout": 5,
                             }
                         ],
@@ -650,7 +655,7 @@ def _render_ide_files(
                             {
                                 "type": "command",
                                 "command": f'"{edge_cmd}" hook --client codex --event pre-tool-use',
-                                "commandWindows": f'"{edge_cmd}" hook --client codex --event pre-tool-use',
+                                "commandWindows": f'& "{edge_cmd}" hook --client codex --event pre-tool-use',
                                 "timeout": 5,
                             }
                         ],
@@ -663,7 +668,7 @@ def _render_ide_files(
                             {
                                 "type": "command",
                                 "command": f'"{edge_cmd}" hook --client codex --event post-tool-use',
-                                "commandWindows": f'"{edge_cmd}" hook --client codex --event post-tool-use',
+                                "commandWindows": f'& "{edge_cmd}" hook --client codex --event post-tool-use',
                                 "timeout": 5,
                             }
                         ],
@@ -676,7 +681,7 @@ def _render_ide_files(
                             {
                                 "type": "command",
                                 "command": f'"{edge_cmd}" hook --client codex --event stop',
-                                "commandWindows": f'"{edge_cmd}" hook --client codex --event stop',
+                                "commandWindows": f'& "{edge_cmd}" hook --client codex --event stop',
                                 "timeout": 5,
                             }
                         ],
@@ -689,7 +694,7 @@ def _render_ide_files(
                             {
                                 "type": "command",
                                 "command": f'"{edge_cmd}" hook --client codex --event session-end',
-                                "commandWindows": f'"{edge_cmd}" hook --client codex --event session-end',
+                                "commandWindows": f'& "{edge_cmd}" hook --client codex --event session-end',
                                 "timeout": 5,
                             }
                         ],

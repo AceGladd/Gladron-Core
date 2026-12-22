@@ -94,13 +94,27 @@ def _verify_mcp_live(exe: Path, repo_root: Path, *, companion_enabled: bool) -> 
             latency_ms=latency,
         )
     by_id = {json.loads(ln)["id"]: json.loads(ln).get("result", {}) for ln in lines}
+    discover = by_id.get(1, {})
+    supported_versions = discover.get("supportedVersions", [])
+    discover_caps = discover.get("capabilities")
+    discover_ok = (
+        isinstance(supported_versions, list)
+        and "2026-07-28" in supported_versions
+        and discover.get("resultType") == "complete"
+        and isinstance(discover_caps, dict)
+    )
     tool_count = len(by_id.get(2, {}).get("tools", []))
     skills_count = len(by_id.get(3, {}).get("skills", []))
     return ComponentHealth(
         id="mcp_server",
         label="MCP Server (2026-07-28 + SEP-2640)",
-        status="GREEN" if tool_count >= 5 else "FAIL",
-        detail=f"tools={tool_count}, skills={skills_count}, latency={latency}ms",
+        status="GREEN" if (tool_count >= 5 and discover_ok) else "FAIL",
+        detail=f"tools={tool_count}, skills={skills_count}, discover_2026={discover_ok}, latency={latency}ms",
+        action_hint=(
+            ""
+            if discover_ok
+            else "Rebuild gladron-edge.exe with MCP 2026-07-28 DiscoverResult envelope."
+        ),
         latency_ms=latency,
     )
 

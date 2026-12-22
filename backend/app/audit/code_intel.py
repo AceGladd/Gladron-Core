@@ -17,7 +17,7 @@ from pydantic import ConfigDict, Field
 from app.codemap.builtin_python import BuiltinAstProvider
 from app.codemap.hybrid_retriever import HybridRetriever
 from app.codemap.provider import CodeGraph
-from app.codemap.repomap import build_repo_map
+from app.codemap.repomap import build_focus_repo_map, build_topology_repo_map
 from app.core.deep_analyzer import (
     DiscoveredVerifySuite,
     _run_tool_audit,
@@ -48,7 +48,11 @@ _SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset(
     }
 )
 _DECL_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl|class|interface|record|func|type|CREATE\s+TABLE|CREATE\s+POLICY)\s+([A-Za-z_][A-Za-z0-9_<>:]*)"
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
+    r"(?:fn|struct|enum|trait|impl|class|interface|record|func|type|"
+    r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|POLICY|FUNCTION|TRIGGER|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?)"
+    r"\s*\"?([A-Za-z_][A-Za-z0-9_<>:.]*)\"?",
+    re.IGNORECASE,
 )
 
 
@@ -113,10 +117,29 @@ def _atomic_write(path: Path, content: str) -> None:
     tmp.replace(path)
 
 
-def _format_cmd(cmd: Sequence[str]) -> str:
+_NORMALIZED_BINS: Final[frozenset[str]] = frozenset(
+    {"pnpm", "npm", "npx", "yarn", "pytest", "ruff", "mypy", "bandit", "cargo", "dotnet", "go"}
+)
+
+
+def _format_cmd(cmd: Sequence[str], *, repo_root: Path | None = None) -> str:
     if not cmd:
         return ""
-    head = Path(cmd[0]).name
+    raw_head = cmd[0]
+    norm_posix = raw_head.replace("\\", "/").lower()
+    p = Path(raw_head)
+    stem_low = p.stem.lower()
+    if "/node_modules/.bin/" in norm_posix:
+        use_pnpm = repo_root is not None and (
+            (repo_root / "pnpm-workspace.yaml").is_file()
+            or (repo_root / "pnpm-lock.yaml").is_file()
+        )
+        prefix = ["pnpm", "exec", stem_low] if use_pnpm else ["npx", stem_low]
+        return " ".join([*prefix, *cmd[1:]]).strip()
+    if p.suffix.lower() in (".cmd", ".exe", ".bat") and stem_low in _NORMALIZED_BINS:
+        head = stem_low
+    else:
+        head = p.name
     return " ".join([head, *cmd[1:]]).strip()
 
 
@@ -126,17 +149,15 @@ def _discover_extended_suites(repo_root: Path) -> list[DiscoveredVerifySuite]:
     existing_keys = {(s.subproject_root, s.language) for s in suites}
 
     pnpm_bin = shutil.which("pnpm")
-    if (
-        (repo_root / "pnpm-workspace.yaml").is_file()
-        and pnpm_bin
-        and (".", "pnpm-workspace") not in existing_keys
-    ):
+    has_root_js_ts = any(
+        s.subproject_root == "." and s.language in ("typescript", "javascript") for s in suites
+    )
+    if (repo_root / "pnpm-workspace.yaml").is_file() and pnpm_bin and not has_root_js_ts:
         suites.append(
             DiscoveredVerifySuite(
                 subproject_root=".",
                 language="typescript",
                 test_cmds=[[pnpm_bin, "-r", "test"]],
-                build_cmds=[[pnpm_bin, "-r", "build"]],
             )
         )
 
@@ -201,17 +222,20 @@ def _build_polyglot_outline_section(repo_root: Path, *, max_files: int = 24) -> 
         except OSError:
             continue
         decls: list[str] = []
+        seen_names: set[str] = set()
         for ln in text.splitlines():
             m = _DECL_LINE_RE.match(ln)
             if m:
-                decls.append(ln.strip()[:100])
-                if len(decls) >= 12:
-                    break
+                sym = m.group(1).strip().rstrip("(")
+                if sym and sym not in seen_names:
+                    seen_names.add(sym)
+                    decls.append(sym[:64])
+                    if len(decls) >= 8:
+                        break
         if decls:
             sym_count += len(decls)
             modules.append(f"{rel} ({len(decls)} symbols)")
-            lines.append(f"### `{rel}`")
-            lines.extend(f"- `{d}`" for d in decls)
+            lines.append(f"- `{rel}`: {', '.join(decls)}")
 
     return ("\n".join(lines), modules, sym_count)
 
@@ -244,11 +268,11 @@ def run_code_intelligence(
         VerifySuiteSummary(
             subproject_root=s.subproject_root,
             language=s.language,
-            lint_cmds=[_format_cmd(c) for c in s.lint_cmds if c],
-            type_cmds=[_format_cmd(c) for c in s.type_cmds if c],
-            test_cmds=[_format_cmd(c) for c in s.test_cmds if c],
-            build_cmds=[_format_cmd(c) for c in s.build_cmds if c],
-            security_cmds=[_format_cmd(c) for c in s.security_cmds if c],
+            lint_cmds=[_format_cmd(c, repo_root=resolved) for c in s.lint_cmds if c],
+            type_cmds=[_format_cmd(c, repo_root=resolved) for c in s.type_cmds if c],
+            test_cmds=[_format_cmd(c, repo_root=resolved) for c in s.test_cmds if c],
+            build_cmds=[_format_cmd(c, repo_root=resolved) for c in s.build_cmds if c],
+            security_cmds=[_format_cmd(c, repo_root=resolved) for c in s.security_cmds if c],
         )
         for s in raw_suites
     ]
@@ -269,16 +293,33 @@ def run_code_intelligence(
     except Exception:
         code_graph = None
 
-    # 2. PageRank RepoMap (Python + TS) + Polyglot Outline (Rust, C#, Go, SQL)
+    # 2. Multi-file PageRank Topology RepoMap + Focused Hub Skeletons + Polyglot Outline
     repomap_text = ""
     repomap_tokens = 0
     repomap_files = 0
     top_modules = top_modules_from_graph(code_graph, (), limit=12)
     try:
-        rm = build_repo_map(resolved, graph=code_graph, token_budget=1_200)
-        repomap_text = rm.text.strip()
-        repomap_tokens = rm.tokens
-        repomap_files = len(rm.files_included)
+        topo = build_topology_repo_map(resolved, graph=code_graph, token_budget=750)
+        parts: list[str] = []
+        included_set: set[str] = set(topo.files_included)
+        if topo.text.strip():
+            parts.append(topo.text.strip())
+        hub_candidates = [
+            m.split(" (", 1)[0].strip() for m in top_modules[:5] if m.strip()
+        ] or list(topo.files_included[:4])
+        if hub_candidates:
+            hubs = build_focus_repo_map(
+                resolved,
+                focus_files=hub_candidates,
+                graph=code_graph,
+                token_budget=550,
+            )
+            if hubs.text.strip():
+                parts.append(f"## Core Hub Interfaces\n\n{hubs.text.strip()}")
+                included_set.update(hubs.files_included)
+        repomap_text = "\n\n".join(parts).strip()
+        repomap_tokens = max(topo.tokens, len(repomap_text) // 4) if repomap_text else 0
+        repomap_files = len(included_set)
     except Exception:
         repomap_text = ""
 

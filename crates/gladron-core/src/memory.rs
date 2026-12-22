@@ -349,6 +349,172 @@ pub fn save_tasks(repo_root: &Path, brain_root: &Path, tasks: &[TaskEntry]) -> R
     Ok(())
 }
 
+/// Parse portable markdown lesson lines from `.devbrain/Lessons.md` and `.devbrain/knowledge/Lessons.md`
+/// and seed any missing slugs into SQLite `lessons` (`INSERT OR IGNORE`) so machine-local cache rebuilds
+/// or legacy migrations never lose curated lessons.
+pub fn hydrate_lessons_from_markdown(
+    brain_root: &Path,
+    conn: &rusqlite::Connection,
+) -> Result<usize> {
+    let mut parsed: Vec<(String, String, String, String, String, Vec<String>)> = Vec::new();
+    let mut seen_slugs: HashSet<String> = HashSet::new();
+    let now = Timestamp::now().to_string();
+
+    for candidate in [
+        brain_root.join("Lessons.md"),
+        brain_root.join("knowledge").join("Lessons.md"),
+    ] {
+        let Ok(raw) = read_text_bom_tolerant(&candidate) else {
+            continue;
+        };
+        let mut section_status = "confirmed";
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                let low = trimmed.to_ascii_lowercase();
+                if low.contains("candidate") {
+                    section_status = "candidate";
+                } else if low.contains("superseded") {
+                    section_status = "superseded";
+                } else {
+                    section_status = "confirmed";
+                }
+                continue;
+            }
+            if !(trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
+                continue;
+            }
+            let body_line = trimmed[2..].trim();
+            // Extract backtick-wrapped slug: `- **[status] \`slug\`** ...` or `- **\`slug\`** ...`
+            let Some(bt_start) = body_line.find('`') else {
+                continue;
+            };
+            let rest_after_bt = &body_line[bt_start + 1..];
+            let Some(bt_end) = rest_after_bt.find('`') else {
+                continue;
+            };
+            let raw_slug = &rest_after_bt[..bt_end];
+            let clean_slug = normalize_tr_en(raw_slug).replace(' ', "-");
+            if clean_slug.is_empty() || !seen_slugs.insert(clean_slug.clone()) {
+                continue;
+            }
+            let prefix = &body_line[..bt_start].to_ascii_lowercase();
+            let status = if prefix.contains("[candidate]") {
+                "candidate"
+            } else if prefix.contains("[superseded]") {
+                "superseded"
+            } else if prefix.contains("[confirmed]") {
+                "confirmed"
+            } else {
+                section_status
+            };
+            let after_slug = &rest_after_bt[bt_end + 1..];
+            let Some(colon_idx) = after_slug.find(':') else {
+                continue;
+            };
+            let meta_between = after_slug[..colon_idx].trim();
+            let valid_from = if let (Some(lp), Some(rp)) = (meta_between.find('('), meta_between.rfind(')')) {
+                let inside = meta_between[lp + 1..rp].trim();
+                if inside.contains('T') && inside.len() >= 19 {
+                    inside.to_string()
+                } else {
+                    now.clone()
+                }
+            } else {
+                now.clone()
+            };
+
+            let mut text = after_slug[colon_idx + 1..].trim().to_string();
+            let mut receipt = String::new();
+            if let Some(r_idx) = text.rfind(" [receipt: ") {
+                if text.ends_with(']') {
+                    receipt = text[r_idx + 11..text.len() - 1].trim().to_string();
+                    text = text[..r_idx].trim().to_string();
+                }
+            }
+            let mut globs: Vec<String> = Vec::new();
+            if let Some(s_idx) = text.rfind("_(scope: ") {
+                if text.ends_with(")_") {
+                    let scope_raw = &text[s_idx + 9..text.len() - 2];
+                    globs = scope_raw
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    text = text[..s_idx].trim().to_string();
+                }
+            }
+            if text.is_empty() {
+                continue;
+            }
+            parsed.push((clean_slug, text, status.to_string(), valid_from, receipt, globs));
+        }
+    }
+
+    if parsed.is_empty() {
+        return Ok(0);
+    }
+
+    let mut inserted = 0usize;
+    with_immediate_tx(conn, |tx| {
+        for (slug, text, status, valid_from, receipt, globs) in &parsed {
+            let id = {
+                let mut h = Sha256::new();
+                h.update(slug.as_bytes());
+                format!("les_{}", hex::encode(&h.finalize()[..6]))
+            };
+            let globs_json = serde_json::to_string(globs)?;
+            let changed = tx.execute(
+                "INSERT OR IGNORE INTO lessons (id, slug, text, status, valid_from, superseded_by, evidence_receipt, scope_globs, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8)",
+                params![id, slug, text, status, valid_from, receipt, globs_json, now],
+            )?;
+            inserted += changed;
+        }
+        Ok(())
+    })?;
+    Ok(inserted)
+}
+
+/// Idempotently append a dated, redacted handoff entry to `.devbrain/Journal.md`.
+pub fn append_journal_entry(repo_root: &Path, brain_root: &Path, summary: &str) -> Result<()> {
+    let clean = redact_text(summary)
+        .replace(['\r', '\n'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if clean.is_empty() {
+        return Ok(());
+    }
+    let capped: String = clean.chars().take(480).collect();
+    let date_prefix: String = Timestamp::now().to_string().chars().take(10).collect();
+    let entry = format!("- [{date_prefix}] `checkpoint`: {capped}");
+    let journal_path = brain_root.join("Journal.md");
+    let existing = read_text_bom_tolerant(&journal_path).unwrap_or_else(|_| "# Journal\n".to_string());
+    let norm = existing.replace("\r\n", "\n");
+    if norm
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|last| last.trim() == entry)
+    {
+        return Ok(());
+    }
+    let mut out = norm.trim_end().to_string();
+    if out.is_empty() {
+        out = "# Journal".to_string();
+    }
+    out.push('\n');
+    if !out.ends_with("\n\n") && out.lines().count() <= 1 {
+        out.push('\n');
+    }
+    out.push_str(&entry);
+    out.push('\n');
+    fs::create_dir_all(brain_root)?;
+    atomic_write_text(Some(repo_root), &journal_path, &out)?;
+    Ok(())
+}
+
 /// Store a bi-temporal lesson in `index.sqlite` and mirror active lessons to `.devbrain/Lessons.md`.
 pub fn upsert_lesson(
     repo_root: &Path,
@@ -386,6 +552,8 @@ pub fn upsert_lesson(
     let db_path = index_dir.join("index.sqlite");
     let conn = connect_wal(&db_path)?;
     init_index_schema(&conn)?;
+    // Hydrate existing portable lessons before updating & re-mirroring so no prior lessons are ever lost.
+    let _ = hydrate_lessons_from_markdown(brain_root, &conn);
 
     with_immediate_tx(&conn, |tx| {
         if let Some(old_slug) = supersedes {
@@ -463,11 +631,67 @@ fn sync_lessons_markdown(
     Ok(())
 }
 
-/// Recursively re-index `.devbrain/**/*.md` into `passages` + `passages_fts`, stripping `<private>` blocks.
+/// Push a heading section into `entries`, splitting oversized bullet lists into focused sub-chunks
+/// so FTS5 snippets and `recall_get` remain surgical instead of returning a single 15 KB wall.
+fn push_chunked_section(
+    entries: &mut Vec<(String, String, String, String)>,
+    source: &str,
+    heading: &str,
+    body: &str,
+    idx: &mut usize,
+) {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    const MAX_CHUNK_CHARS: usize = 1_200;
+    if trimmed.chars().count() <= MAX_CHUNK_CHARS {
+        entries.push((
+            format!("{source}#{}", *idx),
+            source.to_string(),
+            heading.to_string(),
+            trimmed.to_string(),
+        ));
+        *idx += 1;
+        return;
+    }
+    let mut cur = String::new();
+    for line in trimmed.lines() {
+        let line_is_bullet = line.trim_start().starts_with("- ") || line.trim_start().starts_with("* ");
+        if !cur.is_empty()
+            && cur.chars().count() + line.chars().count() + 1 > MAX_CHUNK_CHARS
+            && (line_is_bullet || cur.chars().count() >= MAX_CHUNK_CHARS / 2)
+        {
+            entries.push((
+                format!("{source}#{}", *idx),
+                source.to_string(),
+                heading.to_string(),
+                cur.trim().to_string(),
+            ));
+            *idx += 1;
+            cur.clear();
+        }
+        cur.push_str(line);
+        cur.push('\n');
+    }
+    if !cur.trim().is_empty() {
+        entries.push((
+            format!("{source}#{}", *idx),
+            source.to_string(),
+            heading.to_string(),
+            cur.trim().to_string(),
+        ));
+        *idx += 1;
+    }
+}
+
+/// Recursively re-index `.devbrain/**/*.md` into `passages` + `passages_fts`, hydrate `lessons`,
+/// strip `<private>` blocks, and drain pending `<index_dir>/queue/events.jsonl` sync markers.
 pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize> {
     let db_path = index_dir.join("index.sqlite");
     let conn = connect_wal(&db_path)?;
     init_index_schema(&conn)?;
+    let _ = hydrate_lessons_from_markdown(brain_root, &conn);
     let now = Timestamp::now().to_string();
 
     let mut entries: Vec<(String, String, String, String)> = Vec::new();
@@ -482,13 +706,7 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
         for line in cleaned.lines() {
             if let Some(h) = line.strip_prefix('#') {
                 if !buf.trim().is_empty() {
-                    entries.push((
-                        format!("{source}#{idx}"),
-                        source.clone(),
-                        heading.clone(),
-                        buf.trim().to_string(),
-                    ));
-                    idx += 1;
+                    push_chunked_section(&mut entries, &source, &heading, &buf, &mut idx);
                     buf.clear();
                 }
                 heading = h.trim_start_matches('#').trim().to_string();
@@ -498,7 +716,7 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
             }
         }
         if !buf.trim().is_empty() {
-            entries.push((format!("{source}#{idx}"), source, heading, buf.trim().to_string()));
+            push_chunked_section(&mut entries, &source, &heading, &buf, &mut idx);
         }
     }
 
@@ -516,8 +734,18 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
                 params![id, source, heading, body],
             )?;
         }
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_indexed_at', ?1)",
+            params![now],
+        )?;
         Ok(())
     })?;
+
+    // Drain processed sync queue events now that index.sqlite reflects current disk state.
+    let qfile = index_dir.join("queue").join("events.jsonl");
+    if qfile.is_file() {
+        let _ = fs::write(&qfile, "");
+    }
     Ok(count)
 }
 
@@ -1056,8 +1284,40 @@ mod tests {
         .unwrap();
         let indexed = refresh_brain_index(&brain, &idx).unwrap();
         assert!(indexed >= 2);
+        // Queue should be drained after refresh_brain_index
+        assert_eq!(queue_depth(&idx), 0);
         let hits = recall_search(&brain, &idx, "shadowdom", 5).unwrap();
         assert!(hits.iter().any(|h| h.source == "knowledge/Lessons.md"));
+
+        // Hydrating legacy knowledge/Lessons.md + preserving lessons across fresh index cache
+        fs::write(
+            brain.join("knowledge").join("Lessons.md"),
+            "# Lessons\n\n## Confirmed Lessons\n\n- **`legacy-pin`**: Keep Tailwind 3.4 pinned. _(scope: apps/extension/**)_\n\n## Candidate Lessons\n\n- **`cand-one`** (1/3): Verify Edge ZIP digest.\n",
+        )
+        .unwrap();
+        let fresh_idx = root.join("fresh_idx");
+        let _ = upsert_lesson(
+            &root,
+            &brain,
+            &fresh_idx,
+            "fresh-lesson",
+            "Brand new lesson",
+            "rcpt3",
+            None,
+            "confirmed",
+            &[],
+        )
+        .unwrap();
+        let merged_md = read_text_bom_tolerant(&brain.join("Lessons.md")).unwrap();
+        assert!(merged_md.contains("legacy-pin"), "legacy lesson must not be lost");
+        assert!(merged_md.contains("cand-one"), "candidate lesson must not be lost");
+        assert!(merged_md.contains("fresh-lesson"));
+
+        // Idempotent Journal.md append
+        append_journal_entry(&root, &brain, "Verified dark panels and quotas.").unwrap();
+        append_journal_entry(&root, &brain, "Verified dark panels and quotas.").unwrap();
+        let j_md = read_text_bom_tolerant(&brain.join("Journal.md")).unwrap();
+        assert_eq!(j_md.matches("Verified dark panels and quotas.").count(), 1);
 
         fs::write(
             brain.join("Notes.md"),

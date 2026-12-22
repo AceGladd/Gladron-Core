@@ -31,8 +31,7 @@ This file is a router plus the non-negotiable working rules. Read it fully at th
 - Never push to any remote. The Brain pushes after verification.
 
 <!-- GLADRON:BEGIN generated-rules -->
-<!-- Gladron Core regenerates this block (rules, code-map instructions, tech-lock summary). Do not edit between the markers. -->
-- Portable Gladron v2.0 memory lives in `.devbrain/` (`Core.md`, `Rules.md`, `Glossary.md`, `Lessons.md`, `Decisions.md`, `policy.json`).
-- Mandatory strict hooks (`gladron-edge`) enforce git-push block, destructive-shell block, secret/PII redaction, anti-stub, and anti-quality-weakening across all 6 IDEs.
-- Recall relevant context via `gladron_brain_recall` before multi-file edits; record verified fixes via `gladron_brain_learn` and hand off via `gladron_brain_checkpoint`.
+- Gladron v2 Brain lives in `.devbrain/` (`Core.md`, `Rules.md`, `Glossary.md`, `REPO_MAP.md`, `policy.json`).
+- Strict `gladron-edge` hooks enforce push/destructive-shell/secret/anti-stub/anti-weakening guards across 6 IDEs.
+- Use `gladron_brain_recall` (`search`/`timeline`/`get`/`map`), `gladron_brain_learn`, and `gladron_brain_checkpoint`.
 <!-- GLADRON:END generated-rules -->

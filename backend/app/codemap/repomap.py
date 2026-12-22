@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 from collections.abc import Collection, Mapping, Sequence
@@ -46,6 +47,13 @@ _SKIP_DIRS: Final[frozenset[str]] = frozenset(
         "dist.staging",
         "build",
         "out",
+        ".output",
+        ".wxt",
+        ".next",
+        ".nuxt",
+        ".svelte-kit",
+        "target",
+        "coverage",
     }
 )
 
@@ -234,6 +242,77 @@ def _resolve_ts_relative_import(src_file: str, specifier: str, known_files: set[
     return None
 
 
+def _is_test_rel_path(rel_path: str) -> bool:
+    low = f"/{rel_path.replace(chr(92), '/').lower()}"
+    return (
+        "/tests/" in low
+        or "/test/" in low
+        or "/__tests__/" in low
+        or "/e2e/" in low
+        or ".test." in low
+        or ".spec." in low
+        or low.endswith("_test.py")
+        or "/test_" in low
+    )
+
+
+def _discover_workspace_pkg_entries(repo_root: Path, known_files: set[str]) -> dict[str, str]:
+    """Map monorepo package names (e.g. `@scope/shared`) to their primary entry file."""
+    pkg_map: dict[str, str] = {}
+    for parent_name in ("packages", "apps", "libs"):
+        parent = repo_root / parent_name
+        if not parent.is_dir():
+            continue
+        try:
+            children = sorted(parent.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for child in children:
+            pkg_json = child / "package.json"
+            if not pkg_json.is_file():
+                continue
+            try:
+                data: object = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            pkg_name = data.get("name")
+            if not isinstance(pkg_name, str) or not pkg_name.strip():
+                continue
+            rel_base = child.relative_to(repo_root).as_posix()
+            for entry_rel in (
+                f"{rel_base}/src/index.ts",
+                f"{rel_base}/src/index.tsx",
+                f"{rel_base}/src/index.js",
+                f"{rel_base}/index.ts",
+                f"{rel_base}/index.js",
+            ):
+                if entry_rel in known_files:
+                    pkg_map[pkg_name.strip()] = entry_rel
+                    break
+    return pkg_map
+
+
+def _resolve_ts_import(
+    src_file: str,
+    specifier: str,
+    known_files: set[str],
+    workspace_pkgs: Mapping[str, str],
+) -> str | None:
+    if specifier in workspace_pkgs:
+        return workspace_pkgs[specifier]
+    for pkg_name, entry in workspace_pkgs.items():
+        if specifier.startswith(f"{pkg_name}/"):
+            sub = specifier[len(pkg_name) + 1 :]
+            pkg_src = Path(entry).parent
+            for suffix in ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js"):
+                cand = (pkg_src / f"{sub}{suffix}").as_posix()
+                if cand in known_files:
+                    return cand
+    return _resolve_ts_relative_import(src_file, specifier, known_files)
+
+
 def _build_reference_graph(
     repo_root: Path,
     files: Sequence[str],
@@ -241,8 +320,8 @@ def _build_reference_graph(
     graph: CodeGraph | None,
 ) -> tuple[dict[str, dict[str, float]], dict[str, set[str]]]:
     """Build directed weighted graph file_A -> file_B and symbol->files map."""
-    _ = repo_root
     file_set = set(files)
+    workspace_pkgs = _discover_workspace_pkg_entries(repo_root, file_set)
     edges: dict[str, dict[str, float]] = {f: {} for f in files}
     symbol_to_files: dict[str, set[str]] = {}
     mod_to_files: dict[str, set[str]] = {}
@@ -295,7 +374,7 @@ def _build_reference_graph(
                     if tgt != rel and tgt in file_set:
                         edges[rel][tgt] = edges[rel].get(tgt, 0.0) + 3.0
             else:
-                ts_tgt = _resolve_ts_relative_import(rel, imp, file_set)
+                ts_tgt = _resolve_ts_import(rel, imp, file_set, workspace_pkgs)
                 if ts_tgt is not None and ts_tgt != rel:
                     edges[rel][ts_tgt] = edges[rel].get(ts_tgt, 0.0) + 3.0
 
@@ -500,9 +579,9 @@ def build_topology_repo_map(
     token_budget: int = DEFAULT_TOPOLOGY_MAP_BUDGET,
     commit_sha: str | None = None,
 ) -> RepoMapResult:
-    """Build a compact <=600-token multi-file topology map (40-55 key files, 1 line each)."""
+    """Build a compact multi-file topology map prioritizing production modules before test files."""
     resolved_root = repo_root.resolve()
-    budget = min(max(200, token_budget), DEFAULT_TOPOLOGY_MAP_BUDGET)
+    budget = min(max(200, token_budget), 2_000)
     files = _discover_source_files(resolved_root)
     if not files:
         return RepoMapResult(
@@ -524,7 +603,11 @@ def build_topology_repo_map(
 
     edges, _ = _build_reference_graph(resolved_root, files, sources, graph)
     scores = compute_pagerank(files, edges, personalization=None)
-    ranked_files = sorted(files, key=lambda f: (-scores.get(f, 0.0), f))
+    # Rank production modules before test/e2e suites so REPO_MAP reflects real architecture hubs.
+    ranked_files = sorted(
+        files,
+        key=lambda f: (1 if _is_test_rel_path(f) else 0, -scores.get(f, 0.0), f),
+    )
     parsers_map = load_parsers()
 
     lines: list[str] = ["# Repository Topology (Top Modules)"]
@@ -581,7 +664,7 @@ def build_focus_repo_map(
         )
 
     parsers_map = parsers if parsers is not None else load_parsers()
-    per_file_chars = max(320, min(720, (token_budget * 4) // max(1, len(norm_focus))))
+    per_file_tok = max(80, min(180, token_budget // max(1, min(len(norm_focus), 8))))
     blocks: list[str] = []
     included: list[str] = []
     used = 0
@@ -593,7 +676,9 @@ def build_focus_repo_map(
         skel = _render_file_skeleton(rel, src, parsers_map)
         if not skel:
             continue
-        trimmed = skel[:per_file_chars].rstrip()
+        trimmed = _fit_single_block_without_mid_signature_cut(skel, per_file_tok)
+        if not trimmed:
+            continue
         tok = estimate_tokens(trimmed)
         if used + tok > token_budget and blocks:
             break

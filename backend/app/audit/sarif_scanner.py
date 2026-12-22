@@ -42,10 +42,13 @@ _SKIP_DIRS: Final[frozenset[str]] = frozenset(
 )
 _BIDI_UNICODE_RE: Final[re.Pattern[str]] = re.compile(r"[\u202A-\u202E\u2066-\u2069]")
 _CREATE_TABLE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?"
+    r"(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\"?([A-Za-z_][A-Za-z0-9_]*)\"?)\.)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?"
 )
 _ENABLE_RLS_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\bALTER\s+TABLE\s+(?:ONLY\s+)?(?:public\.)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b"
+    r"(?i)\bALTER\s+TABLE\s+(?:ONLY\s+)?(?:(?:\"?([A-Za-z_][A-Za-z0-9_]*)\"?)\.)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b"
+)
+_REVOKE_SCHEMA_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\bREVOKE\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+SCHEMA\s+\"?([A-Za-z_][A-Za-z0-9_]*)\"?\s+FROM\s+([^;]+);"
 )
 _PERMISSIVE_POLICY_RE: Final[re.Pattern[str]] = re.compile(
     r"(?is)\bCREATE\s+POLICY\s+\"?([^\"\n]+)\"?\s+ON\s+([^\s;]+).*?"
@@ -215,6 +218,7 @@ def _scan_sql_rls_security(repo_root: Path) -> tuple[SarifToolStatus, list[Norma
 
     created_tables: dict[str, tuple[str, int]] = {}
     rls_enabled: set[str] = set()
+    revoked_private_schemas: set[str] = set()
     findings: list[NormalizedFinding] = []
 
     for sf in sql_files:
@@ -223,12 +227,21 @@ def _scan_sql_rls_security(repo_root: Path) -> tuple[SarifToolStatus, list[Norma
             text = sf.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        for m in _REVOKE_SCHEMA_RE.finditer(text):
+            schema_name = m.group(1).lower()
+            grantees = m.group(2).lower()
+            if schema_name != "public" and ("anon" in grantees and "authenticated" in grantees):
+                revoked_private_schemas.add(schema_name)
         for m in _CREATE_TABLE_RE.finditer(text):
-            tname = m.group(1).lower()
-            if tname not in created_tables:
-                created_tables[tname] = (rel, text[: m.start()].count("\n") + 1)
+            schema_name = (m.group(1) or "public").lower()
+            tbl_name = m.group(2).lower()
+            fqn = f"{schema_name}.{tbl_name}"
+            if fqn not in created_tables:
+                created_tables[fqn] = (rel, text[: m.start()].count("\n") + 1)
         for m in _ENABLE_RLS_RE.finditer(text):
-            rls_enabled.add(m.group(1).lower())
+            schema_name = (m.group(1) or "public").lower()
+            tbl_name = m.group(2).lower()
+            rls_enabled.add(f"{schema_name}.{tbl_name}")
         for m in _PERMISSIVE_POLICY_RE.finditer(text):
             line_no = text[: m.start()].count("\n") + 1
             findings.append(
@@ -260,8 +273,12 @@ def _scan_sql_rls_security(repo_root: Path) -> tuple[SarifToolStatus, list[Norma
                 )
             )
 
-    for tname, (rel, line_no) in sorted(created_tables.items()):
-        if tname not in rls_enabled:
+    for fqn, (rel, line_no) in sorted(created_tables.items()):
+        schema_name, tbl_name = fqn.split(".", 1)
+        if schema_name in revoked_private_schemas:
+            continue
+        if fqn not in rls_enabled:
+            display = tbl_name if schema_name == "public" else fqn
             findings.append(
                 NormalizedFinding(
                     tool="builtin-sql-rls",
@@ -271,7 +288,7 @@ def _scan_sql_rls_security(repo_root: Path) -> tuple[SarifToolStatus, list[Norma
                     file_path=rel,
                     line=line_no,
                     message=(
-                        f"Table `{tname}` has no `ENABLE ROW LEVEL SECURITY` "
+                        f"Table `{display}` has no `ENABLE ROW LEVEL SECURITY` "
                         "statement in SQL migrations."
                     ),
                 )

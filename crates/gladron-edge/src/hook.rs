@@ -151,7 +151,7 @@ fn quality_weakening_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?m)(?:#\s*type:\s*ignore(?:\s*$|\s+#)|@ts-ignore\b|@ts-nocheck\b|@pytest\.mark\.skip\b|@pytest\.mark\.xfail\b)",
+            r"(?m)(?:#\s*type:\s*ignore(?:\s*$|\s+#)|@ts-ignore\b|@ts-nocheck\b|@ts-expect-error\b|@pytest\.mark\.skip\b|@pytest\.mark\.xfail\b|\b(?:it|test|describe)\.skip\s*\(|#\[ignore(?:\s*\([^\)]*\))?\])",
         )
         .expect("valid quality_weakening regex")
     })
@@ -216,8 +216,21 @@ fn save_session_state(index_dir: &Path, state: &SessionState) {
 fn is_shell_tool(tool: &str) -> bool {
     matches!(
         tool,
-        "bash" | "powershell" | "shell" | "run_command" | "terminal" | "execute_command"
-    )
+        "bash"
+            | "powershell"
+            | "shell"
+            | "run_command"
+            | "terminal"
+            | "execute_command"
+            | "exec_command"
+            | "shell_command"
+            | "local_shell"
+            | "run_shell_command"
+            | "bash_tool"
+            | "shell_exec"
+            | "container.exec"
+    ) || tool.contains("shell")
+        || tool.ends_with("exec_command")
 }
 
 fn is_write_tool(tool: &str) -> bool {
@@ -268,9 +281,61 @@ fn is_code_file(target_path: &str) -> bool {
     low.ends_with(".py")
         || low.ends_with(".ts")
         || low.ends_with(".tsx")
+        || low.ends_with(".mts")
+        || low.ends_with(".cts")
         || low.ends_with(".js")
         || low.ends_with(".jsx")
+        || low.ends_with(".mjs")
+        || low.ends_with(".cjs")
         || low.ends_with(".rs")
+        || low.ends_with(".go")
+        || low.ends_with(".cs")
+        || low.ends_with(".sql")
+}
+
+/// Parse Codex `apply_patch` payloads into `(file_path, added_lines_only)` per touched file.
+/// Returns `None` when the text is not a structured `*** Begin Patch` / `*** Update File:` patch.
+fn parse_apply_patch_sections(raw: &str) -> Option<Vec<(String, String)>> {
+    if !(raw.contains("*** Begin Patch")
+        || raw.contains("*** Update File:")
+        || raw.contains("*** Add File:")
+        || raw.contains("*** Delete File:"))
+    {
+        return None;
+    }
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    let mut cur_idx: Option<usize> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(p) = trimmed
+            .strip_prefix("*** Update File:")
+            .or_else(|| trimmed.strip_prefix("*** Add File:"))
+            .or_else(|| trimmed.strip_prefix("*** Delete File:"))
+            .or_else(|| trimmed.strip_prefix("*** Move to:"))
+        {
+            let path = p.trim().replace('\\', "/");
+            sections.push((path, Vec::new()));
+            cur_idx = Some(sections.len() - 1);
+            continue;
+        }
+        if trimmed.starts_with("*** End Patch") || trimmed.starts_with("*** End of File") {
+            cur_idx = None;
+            continue;
+        }
+        if let Some(idx) = cur_idx {
+            if let Some(added) = line.strip_prefix('+') {
+                if !line.starts_with("+++") {
+                    sections[idx].1.push(added.to_string());
+                }
+            }
+        }
+    }
+    Some(
+        sections
+            .into_iter()
+            .map(|(path, lines)| (path, lines.join("\n")))
+            .collect(),
+    )
 }
 
 fn is_dangerous_rm_target(cmd: &str) -> bool {
@@ -308,7 +373,7 @@ fn is_dangerous_rm_target(cmd: &str) -> bool {
     false
 }
 
-fn extract_tool_info(payload: &Value) -> (String, String, String, String) {
+fn extract_tool_info(payload: &Value) -> (String, String, String, String, bool) {
     let tool = payload
         .get("tool_name")
         .or_else(|| payload.get("tool"))
@@ -340,6 +405,7 @@ fn extract_tool_info(payload: &Value) -> (String, String, String, String) {
         .unwrap_or("")
         .to_string();
 
+    let mut has_cmd_field = false;
     let content_or_cmd = if let Some(obj) = input_val.and_then(Value::as_object) {
         if let Some(cmd) = obj
             .get("command")
@@ -347,9 +413,12 @@ fn extract_tool_info(payload: &Value) -> (String, String, String, String) {
             .or_else(|| obj.get("cmd"))
             .and_then(Value::as_str)
         {
+            has_cmd_field = true;
             cmd.to_string()
         } else if let Some(text) = obj
-            .get("content")
+            .get("patch")
+            .or_else(|| obj.get("input"))
+            .or_else(|| obj.get("content"))
             .or_else(|| obj.get("new_string"))
             .or_else(|| obj.get("Replacement"))
             .or_else(|| obj.get("ReplacementContent"))
@@ -375,7 +444,55 @@ fn extract_tool_info(payload: &Value) -> (String, String, String, String) {
         raw_input_str.clone()
     };
 
-    (tool, target_path, content_or_cmd, raw_input_str)
+    (tool, target_path, content_or_cmd, raw_input_str, has_cmd_field)
+}
+
+fn check_write_payload(
+    policy: &PolicyConfig,
+    target_path: &str,
+    added_content: &str,
+) -> Option<(String, &'static str)> {
+    if added_content.is_empty() {
+        return None;
+    }
+    if policy.block_secrets_in_writes {
+        let findings = if is_machine_local_ide_config(target_path) {
+            scan_secret_findings(added_content)
+        } else {
+            scan_findings(added_content)
+        };
+        if !findings.is_empty() {
+            return Some((
+                "Blocked by Gladron policy: secret, <private> block, or local user path detected in edit payload."
+                    .to_string(),
+                "secret_in_write",
+            ));
+        }
+    }
+    if policy.block_stubs_in_writes
+        && is_code_file(target_path)
+        && !is_test_file(target_path)
+        && !added_content.contains("stubcheck: allow(")
+        && stub_write_re().is_match(added_content)
+    {
+        return Some((
+            "Blocked by Gladron policy (F2 Anti-Stub): TODO/FIXME/NotImplementedError/stub marker detected in code edit."
+                .to_string(),
+            "stub_in_write",
+        ));
+    }
+    if policy.block_quality_weakening
+        && is_code_file(target_path)
+        && !added_content.contains("stubcheck: allow(")
+        && quality_weakening_re().is_match(added_content)
+    {
+        return Some((
+            "Blocked by Gladron policy (F8 Anti-Weakening): bare `# type: ignore`, `@ts-ignore`, `@ts-expect-error`, or test skip/xfail detected."
+                .to_string(),
+            "quality_weakening",
+        ));
+    }
+    None
 }
 
 fn check_pre_tool_policy(
@@ -434,38 +551,25 @@ fn check_pre_tool_policy(
     }
 
     if is_write_tool(tool) {
-        if policy.block_secrets_in_writes {
-            let findings = if is_machine_local_ide_config(target_path) {
-                scan_secret_findings(content_or_cmd)
-            } else {
-                scan_findings(content_or_cmd)
-            };
-            if !findings.is_empty() {
-                return Some((
-                    "Blocked by Gladron policy: secret, <private> block, or local user path detected in edit payload."
-                        .to_string(),
-                    "secret_in_write",
-                ));
+        if let Some(sections) = parse_apply_patch_sections(content_or_cmd) {
+            for (sec_path, added_only) in &sections {
+                let sec_low = sec_path.to_ascii_lowercase();
+                if let Some(hit) = policy
+                    .forbidden_paths
+                    .iter()
+                    .find(|pat| sec_low.contains(pat.as_str()))
+                {
+                    return Some((
+                        format!("Blocked by Gladron policy: forbidden path `{hit}`."),
+                        "forbidden_path",
+                    ));
+                }
+                if let Some(denied) = check_write_payload(policy, sec_path, added_only) {
+                    return Some(denied);
+                }
             }
-        }
-        if policy.block_stubs_in_writes
-            && is_code_file(target_path)
-            && !is_test_file(target_path)
-            && !content_or_cmd.contains("stubcheck: allow(")
-            && stub_write_re().is_match(content_or_cmd)
-        {
-            return Some((
-                "Blocked by Gladron policy (F2 Anti-Stub): TODO/FIXME/NotImplementedError/stub marker detected in code edit."
-                    .to_string(),
-                "stub_in_write",
-            ));
-        }
-        if policy.block_quality_weakening && quality_weakening_re().is_match(content_or_cmd) {
-            return Some((
-                "Blocked by Gladron policy (F8 Anti-Weakening): bare `# type: ignore`, `@ts-ignore`, or test skip/xfail detected."
-                    .to_string(),
-                "quality_weakening",
-            ));
+        } else if let Some(denied) = check_write_payload(policy, target_path, content_or_cmd) {
+            return Some(denied);
         }
     }
 
@@ -566,8 +670,13 @@ fn record_dedup_key(state: &mut SessionState, key: &str) -> bool {
 }
 
 /// Safely detect simple, non-interactive, metacharacter-free noisy test/lint commands
-/// eligible for automatic piping through `gladron-edge filter`.
-fn maybe_wrap_noisy_command(cmd: &str, edge_exe: &str) -> Option<String> {
+/// eligible for automatic piping through `gladron-edge filter` with exit-code preservation.
+fn maybe_wrap_noisy_command(
+    cmd: &str,
+    edge_exe: &str,
+    client: &str,
+    tool: &str,
+) -> Option<String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() || trimmed.len() > 260 {
         return None;
@@ -605,7 +714,20 @@ fn maybe_wrap_noisy_command(cmd: &str, edge_exe: &str) -> Option<String> {
         }
     })?;
     let exe_norm = edge_exe.replace('\\', "/");
-    Some(format!("{trimmed} 2>&1 | \"{exe_norm}\" filter --cmd {matched_label}"))
+    let use_powershell = tool == "powershell"
+        || (cfg!(windows)
+            && (client.eq_ignore_ascii_case("codex")
+                || tool == "exec_command"
+                || tool == "shell_command"));
+    if use_powershell {
+        Some(format!(
+            "$__gl_out = ({trimmed} 2>&1 | Out-String); $__gl_rc = $LASTEXITCODE; $__gl_out | & \"{exe_norm}\" filter --cmd {matched_label}; if ($__gl_rc -ne 0) {{ exit $__gl_rc }}"
+        ))
+    } else {
+        Some(format!(
+            "set -o pipefail; {trimmed} 2>&1 | \"{exe_norm}\" filter --cmd {matched_label}"
+        ))
+    }
 }
 
 fn emit_allow_with_rewritten_command(
@@ -813,7 +935,9 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
     let ev_low = event.to_ascii_lowercase();
     let policy = load_policy(&brain_root);
 
-    let (tool, target_path, content_or_cmd, raw_input_str) = extract_tool_info(&payload);
+    let (tool, target_path, content_or_cmd, raw_input_str, has_cmd_field) =
+        extract_tool_info(&payload);
+    let effective_shell = is_shell_tool(&tool) || (!is_write_tool(&tool) && has_cmd_field);
 
     let (output, exit_code, decision, reason) = if ev_low.contains("start")
         || ev_low.contains("invocation")
@@ -857,19 +981,46 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
         let mut captured = false;
         if dedup_ok {
             if is_write_tool(&tool) {
-                state.edits_count += 1;
+                let touched_files: Vec<String> =
+                    if let Some(secs) = parse_apply_patch_sections(&content_or_cmd) {
+                        secs.into_iter()
+                            .map(|(p, _)| p)
+                            .filter(|p| !p.is_empty())
+                            .collect()
+                    } else if !target_path.is_empty() {
+                        vec![target_path.clone()]
+                    } else {
+                        Vec::new()
+                    };
+                state.edits_count += touched_files.len().max(1);
                 state.verified_after_last_edit = false;
-                if !target_path.is_empty() && !state.edited_files.contains(&target_path) {
-                    state.edited_files.push(target_path.clone());
+                for f in &touched_files {
+                    if !state.edited_files.contains(f) {
+                        state.edited_files.push(f.clone());
+                    }
                 }
                 save_session_state(&index_dir, &state);
                 if policy.auto_capture_observations {
-                    let summary =
-                        format!("Edited {}", if target_path.is_empty() { "file" } else { &target_path });
-                    let _ = append_observation(&index_dir, client, event, &tool, &target_path, &summary);
+                    let obs_target = if touched_files.is_empty() {
+                        String::new()
+                    } else {
+                        touched_files.join(", ")
+                    };
+                    let summary = format!(
+                        "Edited {}",
+                        if obs_target.is_empty() { "file" } else { &obs_target }
+                    );
+                    let _ = append_observation(
+                        &index_dir,
+                        client,
+                        event,
+                        &tool,
+                        &obs_target,
+                        &summary,
+                    );
                     captured = true;
                 }
-            } else if is_shell_tool(&tool) && verify_cmd_re().is_match(&content_or_cmd) {
+            } else if effective_shell && verify_cmd_re().is_match(&content_or_cmd) {
                 state.verified_after_last_edit = true;
                 save_session_state(&index_dir, &state);
                 if policy.auto_capture_observations {
@@ -897,18 +1048,30 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
         };
         (o, c, "allow", reason)
     } else if ev_low.contains("pre") || ev_low.contains("before") {
-        if let Some((msg, kind)) =
-            check_pre_tool_policy(&policy, &tool, &target_path, &content_or_cmd, &raw_input_str)
-        {
+        let policy_tool = if effective_shell && !is_shell_tool(&tool) {
+            "shell"
+        } else {
+            tool.as_str()
+        };
+        if let Some((msg, kind)) = check_pre_tool_policy(
+            &policy,
+            policy_tool,
+            &target_path,
+            &content_or_cmd,
+            &raw_input_str,
+        ) {
             let (o, c) = emit_deny(client, event, &msg);
             (o, c, "deny", kind)
-        } else if policy.auto_filter_noisy_commands && is_shell_tool(&tool) {
+        } else if policy.auto_filter_noisy_commands && effective_shell {
             let exe_str = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.to_str().map(str::to_string))
                 .unwrap_or_else(|| "gladron-edge.exe".to_string());
-            if let Some(wrapped) = maybe_wrap_noisy_command(&content_or_cmd, &exe_str) {
-                if check_pre_tool_policy(&policy, &tool, &target_path, &wrapped, &wrapped).is_none()
+            if let Some(wrapped) =
+                maybe_wrap_noisy_command(&content_or_cmd, &exe_str, client, &tool)
+            {
+                if check_pre_tool_policy(&policy, policy_tool, &target_path, &wrapped, &wrapped)
+                    .is_none()
                 {
                     if let Some((o, c)) =
                         emit_allow_with_rewritten_command(client, event, &payload, &wrapped)
@@ -981,16 +1144,68 @@ mod tests {
 
     #[test]
     fn test_safe_auto_wrap_and_event_dedup() {
-        let wrapped = maybe_wrap_noisy_command("pytest -q tests/", "C:/Gladron/gladron-edge.exe");
-        assert!(wrapped.as_deref().unwrap_or("").contains("filter --cmd pytest"));
-        assert!(maybe_wrap_noisy_command("pytest | grep fail", "gladron-edge.exe").is_none());
-        assert!(maybe_wrap_noisy_command("pytest && git push", "gladron-edge.exe").is_none());
-        assert!(maybe_wrap_noisy_command("git status", "gladron-edge.exe").is_none());
+        let wrapped_bash = maybe_wrap_noisy_command(
+            "pytest -q tests/",
+            "C:/Gladron/gladron-edge.exe",
+            "claude",
+            "bash",
+        );
+        let wb = wrapped_bash.as_deref().unwrap_or("");
+        assert!(wb.contains("filter --cmd pytest"));
+        assert!(wb.contains("set -o pipefail"));
+
+        let wrapped_ps = maybe_wrap_noisy_command(
+            "pnpm -r test",
+            "C:/Gladron/gladron-edge.exe",
+            "codex",
+            "exec_command",
+        );
+        let wp = wrapped_ps.as_deref().unwrap_or("");
+        assert!(wp.contains("filter --cmd pnpm-test"));
+        if cfg!(windows) {
+            assert!(wp.contains("& \"C:/Gladron/gladron-edge.exe\""));
+            assert!(wp.contains("$LASTEXITCODE"));
+        }
+
+        assert!(maybe_wrap_noisy_command("pytest | grep fail", "gladron-edge.exe", "claude", "bash").is_none());
+        assert!(maybe_wrap_noisy_command("pytest && git push", "gladron-edge.exe", "claude", "bash").is_none());
+        assert!(maybe_wrap_noisy_command("git status", "gladron-edge.exe", "claude", "bash").is_none());
 
         let mut st = SessionState::default();
         assert!(record_dedup_key(&mut st, "cursor|post|call-1"));
         assert!(!record_dedup_key(&mut st, "cursor|post|call-1"));
         assert!(record_dedup_key(&mut st, "cursor|post|call-2"));
+    }
+
+    #[test]
+    fn test_codex_exec_command_and_apply_patch_boundaries() {
+        let mut p = PolicyConfig::default();
+        p.forbidden_paths = vec!["secret arch.md".to_string()];
+
+        // Codex exec_command & shell_command must NOT bypass git push / destructive shell checks
+        assert!(check_pre_tool_policy(&p, "exec_command", "", "git push origin main", "").is_some());
+        assert!(check_pre_tool_policy(&p, "shell_command", "", "rm -rf /", "").is_some());
+        assert!(check_pre_tool_policy(&p, "exec_command", "", "git status", "").is_none());
+
+        // apply_patch adding a stub to .ts is BLOCKED
+        let add_stub = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n+// TODO: later\n*** End Patch";
+        assert!(check_pre_tool_policy(&p, "apply_patch", "", add_stub, add_stub).is_some());
+
+        // apply_patch REMOVING a stub from .ts is ALLOWED
+        let del_stub = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-// TODO: later\n+const ok = true;\n*** End Patch";
+        assert!(check_pre_tool_policy(&p, "apply_patch", "", del_stub, del_stub).is_none());
+
+        // apply_patch editing AGENTS.md prose mentioning TODO is ALLOWED
+        let doc_patch = "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n+- Never leave // TODO markers.\n*** End Patch";
+        assert!(check_pre_tool_policy(&p, "apply_patch", "", doc_patch, doc_patch).is_none());
+
+        // apply_patch adding it.skip in test file is BLOCKED (anti-weakening)
+        let skip_patch = "*** Begin Patch\n*** Update File: src/app.test.ts\n@@\n+it.skip('broken', () => {});\n*** End Patch";
+        assert!(check_pre_tool_policy(&p, "apply_patch", "", skip_patch, skip_patch).is_some());
+
+        // apply_patch touching forbidden_paths is BLOCKED
+        let forb_patch = "*** Begin Patch\n*** Update File: Secret Arch.md\n@@\n+hello\n*** End Patch";
+        assert!(check_pre_tool_policy(&p, "apply_patch", "", forb_patch, forb_patch).is_some());
     }
 
     #[test]

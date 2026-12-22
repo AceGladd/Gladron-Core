@@ -38,6 +38,7 @@ BLOCKED_FINISH_REASONS: Final[frozenset[str]] = frozenset({
 })
 
 _NON_TEXT_MODEL_MARKERS: Final[tuple[str, ...]] = (
+    "antigravity",
     "tts",
     "image",
     "transcribe",

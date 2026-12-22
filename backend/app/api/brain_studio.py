@@ -73,6 +73,19 @@ _PROVIDER_ORDER: tuple[str, ...] = (
 )
 _PROVIDER_RANK: dict[str, int] = {name: idx for idx, name in enumerate(_PROVIDER_ORDER)}
 _BANNED_BRAIN_PROVIDERS: frozenset[str] = frozenset({"antigravity_cli"})
+_EXCLUDED_GEMINI_MODEL_MARKERS: tuple[str, ...] = (
+    "antigravity",
+    "tts",
+    "image",
+    "imagen",
+    "veo",
+    "embedding",
+    "lyria",
+    "robotics",
+    "computer-use",
+    "banana",
+    "deep-research",
+)
 _MAX_OPENROUTER_MODELS = 25
 
 
@@ -196,17 +209,24 @@ def build_brain_studio_router(
 
     def _list_configured_models() -> list[ModelInfo]:
         merged: dict[tuple[str, str], ModelInfo] = {}
+        seed_keys: set[tuple[str, str]] = set()
         try:
             seed_models, _ = load_overrides(DEFAULT_OVERRIDES_PATH)
             for sm in seed_models:
                 if sm.provider not in _BANNED_BRAIN_PROVIDERS:
                     merged[(sm.provider, sm.id)] = sm
+                    seed_keys.add((sm.provider, sm.id))
         except Exception:
             seed_models = []
         if model_registry is not None:
             for rm in model_registry.list():
-                if rm.provider not in _BANNED_BRAIN_PROVIDERS:
-                    merged[(rm.provider, rm.id)] = rm
+                if rm.provider in _BANNED_BRAIN_PROVIDERS:
+                    continue
+                if rm.provider == "gemini" and any(
+                    marker in rm.id.lower() for marker in _EXCLUDED_GEMINI_MODEL_MARKERS
+                ):
+                    continue
+                merged[(rm.provider, rm.id)] = rm
 
         configured_cache: dict[str, bool] = {}
         filtered: list[ModelInfo] = []
@@ -218,7 +238,12 @@ def build_brain_studio_router(
 
         return sorted(
             filtered,
-            key=lambda m: (_PROVIDER_RANK.get(m.provider, 999), m.provider, m.id),
+            key=lambda m: (
+                _PROVIDER_RANK.get(m.provider, 999),
+                m.provider,
+                0 if (m.provider, m.id) in seed_keys else 1,
+                m.id,
+            ),
         )
 
     @router.post("/projects/{project_id}/run", dependencies=[auth_dep])

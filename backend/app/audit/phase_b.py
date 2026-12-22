@@ -762,6 +762,21 @@ def _parse_provider_and_model(
     return None, raw, None
 
 
+_INCOMPATIBLE_SKEPTIC_MARKERS: Final[tuple[str, ...]] = (
+    "antigravity",
+    "tts",
+    "image",
+    "imagen",
+    "veo",
+    "embedding",
+    "lyria",
+    "robotics",
+    "computer-use",
+    "banana",
+    "deep-research",
+)
+
+
 def _select_skeptic_target(
     primary_provider: str,
     primary_model: str,
@@ -770,7 +785,7 @@ def _select_skeptic_target(
     skeptic_model_id: str | None = None,
     configured_models: Sequence[tuple[str, str]] | None = None,
 ) -> tuple[str, str, ProviderClient] | None:
-    """Choose a configured provider from a DIFFERENT model family for cross-model verification."""
+    """Choose a configured text/reasoning model from a DIFFERENT model family for cross-model verification."""
     primary_family = infer_model_family(primary_provider, primary_model)
 
     if skeptic_model_id:
@@ -786,6 +801,8 @@ def _select_skeptic_target(
     if configured_models:
         for cand_prov, cand_mod in configured_models:
             if cand_prov not in providers:
+                continue
+            if any(marker in cand_mod.lower() for marker in _INCOMPATIBLE_SKEPTIC_MARKERS):
                 continue
             if infer_model_family(cand_prov, cand_mod) != primary_family:
                 return cand_prov, cand_mod, providers[cand_prov]

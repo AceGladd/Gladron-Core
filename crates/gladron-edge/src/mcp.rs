@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 
 use gladron_core::fs_safe::{atomic_write_text, read_text_bom_tolerant};
 use gladron_core::memory::{
-    load_tasks, queue_depth, recall_get, recall_search, recall_timeline, refresh_brain_index,
-    upsert_lesson,
+    append_journal_entry, hydrate_lessons_from_markdown, load_tasks, queue_depth, recall_get,
+    recall_search, recall_timeline, refresh_brain_index, upsert_lesson,
 };
 use gladron_core::paths::{repo_index_dir, resolve_repo_root, to_forward_slashes};
 use gladron_core::redact::redact_text;
@@ -199,6 +199,37 @@ fn tools_schema(disable_code_search: bool) -> Vec<Value> {
     tools
 }
 
+fn load_forbidden_paths(brain_root: &Path) -> Vec<String> {
+    let policy_path = brain_root.join("policy.json");
+    let Ok(raw) = read_text_bom_tolerant(&policy_path) else {
+        return vec!["archive_refs/".to_string()];
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return vec!["archive_refs/".to_string()];
+    };
+    let Some(arr) = val.get("forbidden_paths").and_then(Value::as_array) else {
+        return vec!["archive_refs/".to_string()];
+    };
+    arr.iter()
+        .filter_map(Value::as_str)
+        .map(|s| s.trim().replace('\\', "/").to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn is_forbidden_rel_path(rel_posix: &str, forbidden: &[String]) -> bool {
+    let low = rel_posix.replace('\\', "/").to_ascii_lowercase();
+    forbidden.iter().any(|pat| {
+        let trimmed = pat.trim_end_matches('/');
+        !trimmed.is_empty()
+            && (low == trimmed
+                || low.starts_with(&format!("{trimmed}/"))
+                || low.contains(&format!("/{trimmed}/"))
+                || low.ends_with(&format!("/{trimmed}"))
+                || low.contains(pat.as_str()))
+    })
+}
+
 fn call_tool(
     repo_root: &Path,
     brain_root: &Path,
@@ -302,6 +333,8 @@ fn call_tool(
                         }
                         let _ = atomic_write_text(Some(repo_root), &brain_root.join("Threads.md"), &t_md);
                     }
+                    let _ = append_journal_entry(repo_root, brain_root, &summary);
+                    let _ = refresh_brain_index(brain_root, index_dir);
                     (json!({"ok": true, "updated_at": now}), false)
                 }
                 Err(err) => (json!({"ok": false, "error": err.to_string()}), true),
@@ -314,6 +347,7 @@ fn call_tool(
             let mut wal_ok = false;
             if let Ok(conn) = connect_wal(&db_path) {
                 let _ = init_index_schema(&conn);
+                let _ = hydrate_lessons_from_markdown(brain_root, &conn);
                 wal_ok = conn
                     .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
                     .map(|m| m.eq_ignore_ascii_case("wal"))
@@ -391,13 +425,35 @@ fn call_tool(
         "gladron_search_code" if !disable_code_search => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let hits = simple_code_search(repo_root, query, limit);
+            let forbidden = load_forbidden_paths(brain_root);
+            let hits = simple_code_search(repo_root, query, limit, &forbidden);
             (json!({"hits": hits}), false)
         }
         "gladron_read_outline" if !disable_code_search => {
-            let rel = args.get("path").and_then(Value::as_str).unwrap_or("");
+            let rel = args.get("path").and_then(Value::as_str).unwrap_or("").trim();
+            if rel.is_empty() {
+                return (json!({"error": "Missing path argument"}), true);
+            }
+            let forbidden = load_forbidden_paths(brain_root);
+            if is_forbidden_rel_path(rel, &forbidden) {
+                return (json!({"error": format!("Access denied by policy.json forbidden_paths: {rel}")}), true);
+            }
+            let canon_root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
             let target = PathBuf::from(repo_root).join(rel);
-            let Ok(text) = read_text_bom_tolerant(&target) else {
+            let Ok(canon_target) = dunce::canonicalize(&target) else {
+                return (json!({"error": format!("Cannot read {rel}")}), true);
+            };
+            if !canon_target.starts_with(&canon_root) {
+                return (json!({"error": "Path escapes repository root"}), true);
+            }
+            let rel_canon = canon_target
+                .strip_prefix(&canon_root)
+                .map(to_forward_slashes)
+                .unwrap_or_else(|_| rel.replace('\\', "/"));
+            if is_forbidden_rel_path(&rel_canon, &forbidden) {
+                return (json!({"error": format!("Access denied by policy.json forbidden_paths: {rel_canon}")}), true);
+            }
+            let Ok(text) = read_text_bom_tolerant(&canon_target) else {
                 return (json!({"error": format!("Cannot read {rel}")}), true);
             };
             let outline: Vec<String> = text
@@ -405,6 +461,7 @@ fn call_tool(
                 .enumerate()
                 .filter_map(|(idx, line)| {
                     let t = line.trim_start();
+                    let up = t.to_ascii_uppercase();
                     let is_decl = t.starts_with("def ")
                         || t.starts_with("async def ")
                         || t.starts_with("class ")
@@ -427,24 +484,30 @@ fn call_tool(
                         || t.starts_with("public interface ")
                         || t.starts_with("public record ")
                         || t.starts_with("public sealed ")
-                        || t.to_ascii_uppercase().starts_with("CREATE TABLE ")
-                        || t.to_ascii_uppercase().starts_with("CREATE POLICY ")
-                        || t.to_ascii_uppercase().starts_with("CREATE OR REPLACE FUNCTION ");
+                        || up.starts_with("CREATE TABLE ")
+                        || up.starts_with("CREATE POLICY ")
+                        || up.starts_with("CREATE OR REPLACE FUNCTION ")
+                        || up.starts_with("CREATE FUNCTION ");
                     if is_decl {
-                        Some(format!("{}: {}", idx + 1, t))
+                        Some(format!("{}: {}", idx + 1, redact_text(t)))
                     } else {
                         None
                     }
                 })
                 .take(120)
                 .collect();
-            (json!({"path": rel, "outline": outline}), false)
+            (json!({"path": rel_canon, "outline": outline}), false)
         }
         _ => (json!({"error": format!("Unknown tool: {name}")}), true),
     }
 }
 
-fn simple_code_search(repo_root: &Path, query: &str, limit: usize) -> Vec<Value> {
+fn simple_code_search(
+    repo_root: &Path,
+    query: &str,
+    limit: usize,
+    forbidden: &[String],
+) -> Vec<Value> {
     if query.trim().is_empty() {
         return Vec::new();
     }
@@ -479,6 +542,13 @@ fn simple_code_search(repo_root: &Path, query: &str, limit: usize) -> Vec<Value>
             ) {
                 continue;
             }
+            let rel_posix = p
+                .strip_prefix(repo_root)
+                .map(to_forward_slashes)
+                .unwrap_or_default();
+            if is_forbidden_rel_path(&rel_posix, forbidden) {
+                continue;
+            }
             if p.is_dir() {
                 stack.push(p);
             } else if p.is_file() {
@@ -502,11 +572,11 @@ fn simple_code_search(repo_root: &Path, query: &str, limit: usize) -> Vec<Value>
                 if let Ok(text) = read_text_bom_tolerant(&p) {
                     for (idx, line) in text.lines().enumerate() {
                         if line.contains(query) || line.to_ascii_lowercase().contains(&query_low) {
-                            let rel = p.strip_prefix(repo_root).unwrap_or(&p);
+                            let safe_snip: String = redact_text(line).chars().take(160).collect();
                             hits.push(json!({
-                                "file": to_forward_slashes(rel),
+                                "file": rel_posix,
                                 "line": idx + 1,
-                                "text": line.chars().take(160).collect::<String>(),
+                                "text": safe_snip,
                             }));
                             if hits.len() >= limit {
                                 break;
@@ -559,16 +629,29 @@ pub fn handle_rpc_request(
             })
         }
         "server/discover" => json!({
-            "protocolVersions": [PROTOCOL_LATEST, PROTOCOL_LEGACY],
-            "capabilities": ["tools", "resources", "skills"],
-            "serverInfo": {
-                "name": "gladron-edge",
-                "version": env!("CARGO_PKG_VERSION")
+            "resultType": "complete",
+            "supportedVersions": [PROTOCOL_LATEST, PROTOCOL_LEGACY],
+            "capabilities": {
+                "tools": {"listChanged": false},
+                "resources": {"listChanged": false},
+                "skills": {"listChanged": false}
             },
-            "toolsCount": tools_schema(disable_code_search).len()
+            "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                    "name": "gladron-edge",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            },
+            "ttlMs": 0,
+            "cacheScope": "private"
         }),
-        "ping" => json!({}),
-        "tools/list" => json!({"tools": tools_schema(disable_code_search)}),
+        "ping" => json!({"resultType": "complete"}),
+        "tools/list" => json!({
+            "tools": tools_schema(disable_code_search),
+            "resultType": "complete",
+            "ttlMs": 0,
+            "cacheScope": "private"
+        }),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -576,7 +659,8 @@ pub fn handle_rpc_request(
                 call_tool(repo_root, brain_root, index_dir, disable_code_search, name, &args);
             json!({
                 "content": [{"type": "text", "text": payload.to_string()}],
-                "isError": is_err
+                "isError": is_err,
+                "resultType": "complete"
             })
         }
         "skills/list" => {
@@ -590,7 +674,10 @@ pub fn handle_rpc_request(
                     "sha256": s.sha256,
                     "frontmatterKeys": s.frontmatter_keys,
                     "validFrontmatter": s.frontmatter_keys <= 6
-                })).collect::<Vec<_>>()
+                })).collect::<Vec<_>>(),
+                "resultType": "complete",
+                "ttlMs": 0,
+                "cacheScope": "private"
             })
         }
         "skills/get" => {
@@ -606,7 +693,8 @@ pub fn handle_rpc_request(
                     "uri": s.uri,
                     "sizeBytes": s.size_bytes,
                     "sha256": s.sha256,
-                    "content": s.content
+                    "content": s.content,
+                    "resultType": "complete"
                 }),
                 None => return Some(json!({
                     "jsonrpc": "2.0",
@@ -623,17 +711,27 @@ pub fn handle_rpc_request(
                     "name": s.name,
                     "mimeType": "text/markdown",
                     "size": s.size_bytes
-                })).collect::<Vec<_>>()
+                })).collect::<Vec<_>>(),
+                "resultType": "complete",
+                "ttlMs": 0,
+                "cacheScope": "private"
             })
         }
+        "resources/templates/list" => json!({
+            "resourceTemplates": [],
+            "resultType": "complete",
+            "ttlMs": 0,
+            "cacheScope": "private"
+        }),
         "resources/read" => {
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
             let skills = list_skills(repo_root);
             match skills.iter().find(|s| s.uri == uri) {
                 Some(s) => json!({
-                    "contents": [{"uri": s.uri, "mimeType": "text/markdown", "text": s.content}]
+                    "contents": [{"uri": s.uri, "mimeType": "text/markdown", "text": s.content}],
+                    "resultType": "complete"
                 }),
-                None => json!({"contents": []}),
+                None => json!({"contents": [], "resultType": "complete"}),
             }
         }
         _ => {
@@ -690,5 +788,87 @@ mod tests {
         assert_eq!(lean.len(), 5);
         let full_json = serde_json::to_string(&full).unwrap();
         assert!(full_json.len() < 4800, "Schema too large: {}", full_json.len());
+    }
+
+    #[test]
+    fn test_mcp_2026_07_28_discover_and_forbidden_path_isolation() {
+        let root = std::env::temp_dir().join(format!("gladron_mcp_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let brain = root.join(".devbrain");
+        let idx = root.join("idx");
+        fs::create_dir_all(&brain).unwrap();
+        fs::write(
+            brain.join("policy.json"),
+            r#"{"forbidden_paths":["Secret Arch.md","archive_refs/"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("Secret Arch.md"), "export function forbiddenToken() {}\n").unwrap();
+        fs::write(root.join("app.ts"), "export function safeToken() {}\n").unwrap();
+
+        let disc = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        let res = &disc["result"];
+        assert_eq!(res["resultType"], "complete");
+        assert!(res["supportedVersions"].as_array().unwrap().contains(&json!("2026-07-28")));
+        assert!(res["capabilities"].is_object());
+        assert_eq!(res["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "gladron-edge");
+        assert_eq!(res["ttlMs"], 0);
+        assert_eq!(res["cacheScope"], "private");
+
+        // Forbidden path blocked in both search and outline
+        let search = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gladron_search_code","arguments":{"query":"Token"}}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        let search_txt = search["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(search_txt.contains("app.ts"));
+        assert!(!search_txt.contains("Secret Arch.md"));
+
+        let outline_forb = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gladron_read_outline","arguments":{"path":"Secret Arch.md"}}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        assert_eq!(outline_forb["result"]["isError"], true);
+
+        let outline_trav = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"gladron_read_outline","arguments":{"path":"../../Windows/win.ini"}}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        assert_eq!(outline_trav["result"]["isError"], true);
+
+        // Checkpoint updates Last-Session.md AND Journal.md
+        let cp = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gladron_brain_checkpoint","arguments":{"summary":"MCP 2026-07-28 verified"}}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        assert_eq!(cp["result"]["resultType"], "complete");
+        assert_eq!(cp["result"]["isError"], false);
+        assert!(read_text_bom_tolerant(&brain.join("Journal.md"))
+            .unwrap()
+            .contains("MCP 2026-07-28 verified"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -305,6 +305,18 @@ def test_multipass_phase_b_nonce_diff_guard_and_cross_model_skeptic(tmp_path: Pa
     arch_md = (repo / ".devbrain" / "knowledge" / "architecture.md").read_text(encoding="utf-8")
     assert "Cache parsed role claims per request." in arch_md
 
+    # Verify non-degradation guard prevents a short fragment from wiping a rich architecture.md
+    from app.audit.phase_b import BrainSynthesisDraft
+
+    rich_body = "# Architecture Overview\n\n" + ("Detailed subsystem architecture notes. " * 20) + "\n"
+    (repo / ".devbrain" / "knowledge" / "architecture.md").write_text(rich_body, encoding="utf-8")
+    downgraded = apply_brain_synthesis(
+        repo,
+        BrainSynthesisDraft(architecture_summary="Short summary."),
+    )
+    assert ".devbrain/knowledge/architecture.md" not in downgraded
+    assert (repo / ".devbrain" / "knowledge" / "architecture.md").read_text(encoding="utf-8") == rich_body
+
     # Verify live health ledger includes ai_audit_synthesis card = GREEN
     edge_exe = resolve_edge_binary()
     assert edge_exe is not None

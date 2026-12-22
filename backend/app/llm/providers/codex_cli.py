@@ -349,6 +349,8 @@ def build_codex_command(
     if schema_path is not None:
         argv.extend(["--output-schema", str(schema_path)])
     argv.extend(["-o", str(output_file)])
+    if schema_path is not None:
+        argv.extend(["--disable", "hooks", "--ignore-rules"])
     if model and model.strip():
         argv.extend(["--model", model.strip()])
     if effort is not None:
@@ -519,6 +521,7 @@ class CodexCliProvider(ProviderClient):
                 tmp_root = Path(tmp_dir)
                 out_file = tmp_root / "last_message.json"
                 schema_path: Path | None = None
+                effective_cwd = cwd
                 if req.json_schema is not None:
                     schema_path = tmp_root / "schema.json"
                     strict_schema = _normalize_codex_strict_schema(req.json_schema)
@@ -527,6 +530,11 @@ class CodexCliProvider(ProviderClient):
                         encoding="utf-8",
                         newline="\n",
                     )
+                    # Isolate structured read-only JSON audits from target-repo interactive chat
+                    # hooks (e.g. 200-char Stop caps) and untrusted target AGENTS.md instructions.
+                    isolated_cwd = tmp_root / "audit_cwd"
+                    isolated_cwd.mkdir(parents=True, exist_ok=True)
+                    effective_cwd = isolated_cwd
                 use_stdin = len(prompt) > _STDIN_PROMPT_THRESHOLD_CHARS
                 cmd = build_codex_command(
                     binary=binary,
@@ -534,13 +542,13 @@ class CodexCliProvider(ProviderClient):
                     prompt="-" if use_stdin else prompt,
                     schema_path=schema_path,
                     model=model,
-                    cwd=cwd,
+                    cwd=effective_cwd,
                     effort=effort,
                     mode="readonly",
                 )
                 result = safe_run(
                     cmd,
-                    cwd=cwd,
+                    cwd=effective_cwd,
                     timeout_s=timeout_s,
                     env_allowlist=_CODEX_ENV_ALLOWLIST,
                     extra_env=INTERNAL_AUDIT_ENV,

@@ -246,9 +246,13 @@ async def test_codex_strict_schema_and_stdin_for_large_prompts(tmp_path: Path) -
     provider = CodexCliProvider(binary="codex", default_cwd=tmp_path)
     captured_schema: list[dict[str, object]] = []
     captured_stdin: list[object] = []
+    captured_cwd: list[object] = []
+    captured_args: list[list[str]] = []
 
     def _fake_safe_run(args: list[str], **kwargs: object) -> ExecResult:
         assert args[-1] == "-"
+        captured_args.append(list(args))
+        captured_cwd.append(kwargs.get("cwd"))
         captured_stdin.append(kwargs.get("stdin_text"))
         schema_idx = args.index("--output-schema") + 1
         captured_schema.append(json.loads(Path(args[schema_idx]).read_text(encoding="utf-8")))
@@ -281,6 +285,10 @@ async def test_codex_strict_schema_and_stdin_for_large_prompts(tmp_path: Path) -
             )
         )
     assert resp.text == '{"findings":[],"synthesis":{}}'
+    assert captured_cwd[0] != tmp_path
+    assert isinstance(captured_cwd[0], Path) and captured_cwd[0].name == "audit_cwd"
+    assert "--ignore-rules" in captured_args[0]
+    assert captured_args[0][captured_args[0].index("--disable") + 1] == "hooks"
     assert isinstance(captured_stdin[0], str) and huge_prompt in captured_stdin[0]
     assert captured_schema[0]["additionalProperties"] is False
     req_fields = captured_schema[0]["required"]

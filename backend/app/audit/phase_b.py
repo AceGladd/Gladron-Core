@@ -1235,8 +1235,16 @@ def apply_brain_synthesis(repo_root: Path, synthesis: BrainSynthesisDraft | None
         if synthesis.optimization_notes:
             opt_lines = "\n".join(f"- {redactor.redact(n)}" for n in synthesis.optimization_notes)
             body_parts.append(f"## Performance & Optimization Targets\n\n{opt_lines}")
-        _atomic_write(arch_path, "\n\n".join(body_parts) + "\n")
-        updated.append(".devbrain/knowledge/architecture.md")
+        rendered_arch = "\n\n".join(body_parts) + "\n"
+        existing_arch = (
+            arch_path.read_text(encoding="utf-8", errors="replace")
+            if arch_path.is_file()
+            else ""
+        )
+        # Never downgrade an existing rich architecture note with a truncated fragment.
+        if not (len(existing_arch.strip()) >= 400 and len(rendered_arch.strip()) < 240):
+            _atomic_write(arch_path, rendered_arch)
+            updated.append(".devbrain/knowledge/architecture.md")
 
     return updated
 

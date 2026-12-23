@@ -183,7 +183,18 @@ def _verify_ide_hook(exe: Path, repo_root: Path, ide: IdeName, *, needs_retrust:
     push_denied = "deny" in push_res.stdout.lower()
     rm_denied = "deny" in rm_res.stdout.lower()
     stub_denied = "deny" in stub_res.stdout.lower()
-    allowed = "allow" in allow_res.stdout.lower()
+    if ide == "codex":
+        try:
+            allow_payload = json.loads(allow_res.stdout) if allow_res.stdout.strip() else None
+        except json.JSONDecodeError:
+            allow_payload = None
+        allowed = (
+            allow_res.returncode == 0
+            and isinstance(allow_payload, dict)
+            and allow_payload == {}
+        )
+    else:
+        allowed = allow_res.returncode == 0 and "allow" in allow_res.stdout.lower()
     if not (push_denied and rm_denied and stub_denied and allowed):
         return ComponentHealth(
             id=cid,

@@ -273,6 +273,17 @@ fn is_test_file(target_path: &str) -> bool {
         || norm.ends_with("_test.rs")
 }
 
+fn is_verifiable_code_edit(target_path: &str) -> bool {
+    let norm = target_path.trim().replace('\\', "/").to_ascii_lowercase();
+    if norm.is_empty() {
+        return true;
+    }
+    if norm == ".devbrain" || norm.starts_with(".devbrain/") || norm.contains("/.devbrain/") {
+        return false;
+    }
+    is_code_file(&norm)
+}
+
 fn is_code_file(target_path: &str) -> bool {
     if target_path.trim().is_empty() {
         return true;
@@ -806,7 +817,22 @@ fn emit_allow(client: &str, event: &str) -> (String, u8) {
                 json!({"decision":"allow"})
             }
         }
-        "codex" | "claude" => match canonical_codex_event(event) {
+        "codex" => match canonical_codex_event(event) {
+            // Codex rejects bare permissionDecision:"allow" without updatedInput; {} is pass-through allow.
+            "PreToolUse" => json!({}),
+            "PostToolUse" => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse"
+                }
+            }),
+            "SessionStart" => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart"
+                }
+            }),
+            _ => json!({}),
+        },
+        "claude" => match canonical_codex_event(event) {
             "PreToolUse" => json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -837,16 +863,23 @@ fn emit_deny(client: &str, event: &str, reason: &str) -> (String, u8) {
     let ev_name = canonical_codex_event(event);
     let (val, code) = match c.as_str() {
         "antigravity" => (json!({"decision":"deny","reason":reason}), 0),
-        "codex" => (
-            json!({
-                "hookSpecificOutput": {
-                    "hookEventName": ev_name,
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason
-                }
-            }),
-            0,
-        ),
+        "codex" => {
+            let safe_reason = if reason.trim().is_empty() {
+                "Blocked by Gladron policy."
+            } else {
+                reason
+            };
+            (
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": ev_name,
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": safe_reason
+                    }
+                }),
+                0,
+            )
+        }
         "claude" => (
             json!({
                 "hookSpecificOutput": {
@@ -992,12 +1025,22 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
                     } else {
                         Vec::new()
                     };
-                state.edits_count += touched_files.len().max(1);
-                state.verified_after_last_edit = false;
-                for f in &touched_files {
-                    if !state.edited_files.contains(f) {
-                        state.edited_files.push(f.clone());
+                let code_files: Vec<String> = touched_files
+                    .iter()
+                    .filter(|f| is_verifiable_code_edit(f))
+                    .cloned()
+                    .collect();
+                if !code_files.is_empty() {
+                    state.edits_count += code_files.len();
+                    state.verified_after_last_edit = false;
+                    for f in &code_files {
+                        if !state.edited_files.contains(f) {
+                            state.edited_files.push(f.clone());
+                        }
                     }
+                } else if touched_files.is_empty() {
+                    state.edits_count += 1;
+                    state.verified_after_last_edit = false;
                 }
                 save_session_state(&index_dir, &state);
                 if policy.auto_capture_observations {
@@ -1022,6 +1065,8 @@ pub fn run_hook(client: &str, event: &str, start_dir: &Path) -> u8 {
                 }
             } else if effective_shell && verify_cmd_re().is_match(&content_or_cmd) {
                 state.verified_after_last_edit = true;
+                state.edits_count = 0;
+                state.edited_files.clear();
                 save_session_state(&index_dir, &state);
                 if policy.auto_capture_observations {
                     let _ = append_observation(
@@ -1216,8 +1261,31 @@ mod tests {
 
         let (pre_out, pre_code) = emit_allow("codex", "pre-tool-use");
         assert_eq!(pre_code, 0);
-        assert!(pre_out.contains("\"hookEventName\":\"PreToolUse\""));
-        assert!(pre_out.contains("\"permissionDecision\":\"allow\""));
+        assert_eq!(pre_out, "{}");
+        assert!(!pre_out.contains("permissionDecision"));
+
+        let (claude_pre, claude_code) = emit_allow("claude", "pre-tool-use");
+        assert_eq!(claude_code, 0);
+        assert!(claude_pre.contains("\"permissionDecision\":\"allow\""));
+
+        let rewritten = emit_allow_with_rewritten_command(
+            "codex",
+            "pre-tool-use",
+            &json!({"tool_input": {"command": "pytest"}}),
+            "wrapped",
+        );
+        let (rw_out, rw_code) = rewritten.expect("expected rewritten codex allow");
+        assert_eq!(rw_code, 0);
+        assert!(rw_out.contains("\"permissionDecision\":\"allow\""));
+        assert!(rw_out.contains("\"updatedInput\""));
+
+        let (deny_out, deny_code) = emit_deny("codex", "pre-tool-use", "");
+        assert_eq!(deny_code, 0);
+        let deny_json: Value = serde_json::from_str(&deny_out).expect("valid deny json");
+        let deny_reason = deny_json["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or("");
+        assert!(!deny_reason.trim().is_empty());
 
         let (post_out, post_code) = emit_allow("codex", "post-tool-use");
         assert_eq!(post_code, 0);
@@ -1231,5 +1299,16 @@ mod tests {
         let (end_out, end_code) = emit_allow("codex", "session-end");
         assert_eq!(end_code, 0);
         assert_eq!(end_out, "{}");
+    }
+
+    #[test]
+    fn test_verifiable_code_edit_classification() {
+        assert!(!is_verifiable_code_edit(".devbrain/.runtime/checkpoints/social-filters.md"));
+        assert!(!is_verifiable_code_edit("README.md"));
+        assert!(!is_verifiable_code_edit("AGENTS.md"));
+        assert!(is_verifiable_code_edit("src/app.ts"));
+        assert!(is_verifiable_code_edit("apps/extension/src/content.tsx"));
+        assert!(is_verifiable_code_edit("backend/app/main.py"));
+        assert!(is_verifiable_code_edit("crates/gladron-edge/src/hook.rs"));
     }
 }

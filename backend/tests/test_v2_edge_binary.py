@@ -200,7 +200,7 @@ def test_edge_codex_exec_command_and_apply_patch_live(tmp_path: Path) -> None:
     assert res_push.returncode == 0
     assert json.loads(res_push.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
-    # Codex apply_patch editing Markdown docs MUST be allowed
+    # Codex apply_patch editing Markdown docs MUST return bare {} (no permissionDecision:allow)
     marker = "TO" + "DO"
     doc_patch = (
         "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n"
@@ -213,7 +213,17 @@ def test_edge_codex_exec_command_and_apply_patch_live(tmp_path: Path) -> None:
         payload={"tool_name": "apply_patch", "tool_input": doc_patch},
     )
     assert res_doc.returncode == 0
-    assert json.loads(res_doc.stdout)["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert json.loads(res_doc.stdout) == {}
+
+    # Safe Codex exec_command MUST return bare {} without permissionDecision
+    res_safe = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "exec_command", "tool_input": {"cmd": "git status"}},
+    )
+    assert res_safe.returncode == 0
+    assert json.loads(res_safe.stdout) == {}
 
     # Codex apply_patch adding a forbidden marker to .ts MUST be denied
     code_patch = (
@@ -228,3 +238,41 @@ def test_edge_codex_exec_command_and_apply_patch_live(tmp_path: Path) -> None:
     )
     assert res_stub.returncode == 0
     assert json.loads(res_stub.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_edge_codex_checkpoint_write_and_verify_reset_stop_reminder(tmp_path: Path) -> None:
+    # Start fresh session
+    run_edge_hook(client="codex", event="session-start", repo_root=tmp_path, payload={})
+
+    # Code edit marks session unverified
+    code_patch = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n+export const x = 1;\n*** End Patch"
+    run_edge_hook(
+        client="codex",
+        event="post-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "apply_patch", "tool_input": code_patch},
+    )
+
+    # Verification command resets edits_count and marks verified
+    run_edge_hook(
+        client="codex",
+        event="post-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "bash", "tool_input": {"command": "pnpm -r test"}},
+    )
+
+    # Non-code checkpoint edit inside .devbrain/ MUST NOT trigger unverified Stop reminder
+    cp_patch = (
+        "*** Begin Patch\n*** Update File: .devbrain/.runtime/checkpoints/task.md\n@@\n"
+        "+# checkpoint\n*** End Patch"
+    )
+    run_edge_hook(
+        client="codex",
+        event="post-tool-use",
+        repo_root=tmp_path,
+        payload={"tool_name": "apply_patch", "tool_input": cp_patch},
+    )
+
+    res_stop = run_edge_hook(client="codex", event="stop", repo_root=tmp_path, payload={})
+    assert res_stop.returncode == 0
+    assert json.loads(res_stop.stdout) == {}

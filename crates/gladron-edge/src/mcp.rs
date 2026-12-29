@@ -11,10 +11,10 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use gladron_core::fs_safe::{atomic_write_text, read_text_bom_tolerant};
+use gladron_core::fs_safe::{atomic_write_text, ensure_within_repo, read_text_bom_tolerant};
 use gladron_core::memory::{
-    append_journal_entry, hydrate_lessons_from_markdown, load_tasks, queue_depth, recall_get,
-    recall_search, recall_timeline, refresh_brain_index, upsert_lesson,
+    append_journal_entry_with_tag, hydrate_lessons_from_markdown, load_tasks, queue_depth,
+    recall_get, recall_search, recall_timeline, refresh_brain_index, upsert_lesson,
 };
 use gladron_core::paths::{repo_index_dir, resolve_repo_root, to_forward_slashes};
 use gladron_core::redact::redact_text;
@@ -139,6 +139,7 @@ fn tools_schema(disable_code_search: bool) -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "milestone": {"type": "string"},
                     "summary": {"type": "string"},
                     "next_step": {"type": "string"},
                     "open_threads": {"type": "array", "items": {"type": "string"}}
@@ -317,11 +318,20 @@ fn call_tool(
             }
         }
         "gladron_brain_checkpoint" => {
+            let milestone = args
+                .get("milestone")
+                .and_then(Value::as_str)
+                .map(|s| redact_text(s).trim().to_string())
+                .filter(|s| !s.is_empty());
             let summary = redact_text(args.get("summary").and_then(Value::as_str).unwrap_or(""));
             let next_step = redact_text(args.get("next_step").and_then(Value::as_str).unwrap_or(""));
             let now = Timestamp::now().to_string();
+            let milestone_line = milestone
+                .as_deref()
+                .map(|m| format!("- **Milestone:** `{m}`\n"))
+                .unwrap_or_default();
             let ls_body = format!(
-                "# Last Session\n\n- **Updated:** {now}\n- **Summary:** {summary}\n- **Next:** {next_step}\n"
+                "# Last Session\n\n- **Updated:** {now}\n{milestone_line}- **Summary:** {summary}\n- **Next:** {next_step}\n"
             );
             let _ = fs::create_dir_all(brain_root);
             match atomic_write_text(Some(repo_root), &brain_root.join("Last-Session.md"), &ls_body) {
@@ -333,9 +343,14 @@ fn call_tool(
                         }
                         let _ = atomic_write_text(Some(repo_root), &brain_root.join("Threads.md"), &t_md);
                     }
-                    let _ = append_journal_entry(repo_root, brain_root, &summary);
+                    let _ = append_journal_entry_with_tag(
+                        repo_root,
+                        brain_root,
+                        &summary,
+                        milestone.as_deref(),
+                    );
                     let _ = refresh_brain_index(brain_root, index_dir);
-                    (json!({"ok": true, "updated_at": now}), false)
+                    (json!({"ok": true, "updated_at": now, "milestone": milestone}), false)
                 }
                 Err(err) => (json!({"ok": false, "error": err.to_string()}), true),
             }
@@ -363,6 +378,11 @@ fn call_tool(
                     .query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0))
                     .unwrap_or(0);
             }
+            let enforcement_mode = read_text_bom_tolerant(&brain_root.join("policy.json"))
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .and_then(|v| v.get("enforcement_mode").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| "strict".to_string());
             (
                 json!({
                     "ok": true,
@@ -371,7 +391,9 @@ fn call_tool(
                     "wal_mode": wal_ok,
                     "lesson_count": lesson_count,
                     "observation_count": observation_count,
-                    "enforcement_mode": "strict",
+                    "enforcement_mode": enforcement_mode,
+                    "has_repo_map": brain_root.join("REPO_MAP.md").is_file(),
+                    "has_verify_suites": brain_root.join("VERIFY_SUITES.json").is_file(),
                     "queue_depth": queue_depth(index_dir),
                     "companion_disabled_code_search": disable_code_search,
                 }),
@@ -440,11 +462,11 @@ fn call_tool(
             }
             let canon_root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
             let target = PathBuf::from(repo_root).join(rel);
-            let Ok(canon_target) = dunce::canonicalize(&target) else {
-                return (json!({"error": format!("Cannot read {rel}")}), true);
-            };
-            if !canon_target.starts_with(&canon_root) {
+            let Ok(canon_target) = ensure_within_repo(&canon_root, &target) else {
                 return (json!({"error": "Path escapes repository root"}), true);
+            };
+            if !canon_target.is_file() {
+                return (json!({"error": format!("Cannot read {rel}")}), true);
             }
             let rel_canon = canon_target
                 .strip_prefix(&canon_root)
@@ -462,32 +484,56 @@ fn call_tool(
                 .filter_map(|(idx, line)| {
                     let t = line.trim_start();
                     let up = t.to_ascii_uppercase();
+                    let is_rust_vis = t.starts_with("pub ")
+                        || t.starts_with("pub(crate) ")
+                        || t.starts_with("pub(super) ");
+                    let is_cs_decl = (t.starts_with("public ")
+                        || t.starts_with("internal ")
+                        || t.starts_with("private ")
+                        || t.starts_with("protected "))
+                        && (t.contains(" class ")
+                            || t.contains(" interface ")
+                            || t.contains(" record ")
+                            || t.contains(" struct ")
+                            || t.contains(" enum "));
                     let is_decl = t.starts_with("def ")
                         || t.starts_with("async def ")
                         || t.starts_with("class ")
-                        || t.starts_with("pub fn ")
-                        || t.starts_with("pub async fn ")
-                        || t.starts_with("pub struct ")
-                        || t.starts_with("pub enum ")
-                        || t.starts_with("pub trait ")
+                        || (is_rust_vis
+                            && (t.contains(" fn ")
+                                || t.contains(" struct ")
+                                || t.contains(" enum ")
+                                || t.contains(" trait ")
+                                || t.contains(" type ")
+                                || t.contains(" const ")
+                                || t.contains(" mod ")))
                         || t.starts_with("fn ")
                         || t.starts_with("async fn ")
+                        || t.starts_with("unsafe fn ")
                         || t.starts_with("struct ")
                         || t.starts_with("enum ")
                         || t.starts_with("trait ")
                         || t.starts_with("impl ")
+                        || t.starts_with("impl<")
                         || t.starts_with("export ")
                         || t.starts_with("interface ")
                         || t.starts_with("type ")
                         || t.starts_with("func ")
-                        || t.starts_with("public class ")
-                        || t.starts_with("public interface ")
-                        || t.starts_with("public record ")
-                        || t.starts_with("public sealed ")
+                        || t.starts_with("namespace ")
+                        || t.starts_with("message ")
+                        || t.starts_with("service ")
+                        || t.starts_with("rpc ")
+                        || is_cs_decl
                         || up.starts_with("CREATE TABLE ")
                         || up.starts_with("CREATE POLICY ")
                         || up.starts_with("CREATE OR REPLACE FUNCTION ")
-                        || up.starts_with("CREATE FUNCTION ");
+                        || up.starts_with("CREATE FUNCTION ")
+                        || up.starts_with("CREATE OR REPLACE TRIGGER ")
+                        || up.starts_with("CREATE TRIGGER ")
+                        || up.starts_with("CREATE VIEW ")
+                        || up.starts_with("CREATE OR REPLACE VIEW ")
+                        || up.starts_with("CREATE INDEX ")
+                        || up.starts_with("CREATE UNIQUE INDEX ");
                     if is_decl {
                         Some(format!("{}: {}", idx + 1, redact_text(t)))
                     } else {
@@ -531,14 +577,25 @@ fn simple_code_search(
                     | "venv"
                     | "dist"
                     | "build"
+                    | "bin"
+                    | "obj"
                     | ".output"
                     | ".wxt"
+                    | ".devbrain"
                     | ".runtime"
                     | ".legacy_migrated"
+                    | "archive_refs"
+                    | "playwright-report"
+                    | "test-results"
+                    | "coverage"
+                    | ".vs"
+                    | ".cargo"
+                    | "logs"
                     | "__pycache__"
                     | ".mypy_cache"
                     | ".ruff_cache"
                     | ".pytest_cache"
+                    | ".hypothesis"
             ) {
                 continue;
             }
@@ -561,6 +618,8 @@ fn simple_code_search(
                     ext.as_str(),
                     "exe" | "dll" | "pdb" | "png" | "jpg" | "jpeg" | "gif" | "ico" | "woff"
                         | "woff2" | "zip" | "pdf" | "docx" | "sqlite" | "sqlite3" | "db" | "lock"
+                        | "wasm" | "node" | "so" | "a" | "rlib" | "o" | "bin" | "map" | "ttf"
+                        | "otf" | "eot" | "mp4" | "webm" | "wav" | "mp3" | "dat" | "snk"
                 ) {
                     continue;
                 }
@@ -854,9 +913,9 @@ mod tests {
         .unwrap();
         assert_eq!(outline_trav["result"]["isError"], true);
 
-        // Checkpoint updates Last-Session.md AND Journal.md
+        // Checkpoint with milestone updates Last-Session.md AND tags Journal.md
         let cp = handle_rpc_request(
-            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gladron_brain_checkpoint","arguments":{"summary":"MCP 2026-07-28 verified"}}}),
+            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gladron_brain_checkpoint","arguments":{"milestone":"M1.2","summary":"MCP 2026-07-28 verified"}}}),
             &root,
             &brain,
             &idx,
@@ -865,9 +924,43 @@ mod tests {
         .unwrap();
         assert_eq!(cp["result"]["resultType"], "complete");
         assert_eq!(cp["result"]["isError"], false);
-        assert!(read_text_bom_tolerant(&brain.join("Journal.md"))
-            .unwrap()
-            .contains("MCP 2026-07-28 verified"));
+        let j_txt = read_text_bom_tolerant(&brain.join("Journal.md")).unwrap();
+        assert!(j_txt.contains("`M1.2`:"));
+        assert!(j_txt.contains("MCP 2026-07-28 verified"));
+        let ls_txt = read_text_bom_tolerant(&brain.join("Last-Session.md")).unwrap();
+        assert!(ls_txt.contains("`M1.2`"));
+
+        // Polyglot outline covers Rust pub(crate), C# sealed partial class, and Protobuf message/rpc
+        fs::write(
+            root.join("broker.rs"),
+            "pub(crate) struct Broker;\npub async fn run_broker() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("MainWindow.cs"),
+            "namespace SampleApp.Ui;\npublic sealed partial class MainWindow {}\n",
+        )
+        .unwrap();
+        let rs_out = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"gladron_read_outline","arguments":{"path":"broker.rs"}}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        let rs_txt = rs_out["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(rs_txt.contains("pub(crate) struct Broker"));
+        let cs_out = handle_rpc_request(
+            &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"gladron_read_outline","arguments":{"path":"MainWindow.cs"}}}),
+            &root,
+            &brain,
+            &idx,
+            false,
+        )
+        .unwrap();
+        let cs_txt = cs_out["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(cs_txt.contains("public sealed partial class MainWindow"));
 
         let _ = fs::remove_dir_all(&root);
     }

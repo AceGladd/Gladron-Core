@@ -62,8 +62,30 @@ _TOOLCHAINS: Final[tuple[str, ...]] = (
 _REQ_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z0-9_.-]+)\s*(?:[=<>!~]+\s*([A-Za-z0-9_.-]+))?")
 _GO_REQ_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([^\s/]+(?:/[^\s]+)+)\s+(v[0-9][^\s]*)\s*$")
 _SKIP_DIRS: Final[frozenset[str]] = frozenset(
-    {".git", "node_modules", "target", ".venv", "venv", "dist", "build", "__pycache__"}
+    {
+        ".git",
+        "node_modules",
+        "target",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+        "bin",
+        "obj",
+        ".output",
+        ".wxt",
+        ".cargo",
+        ".vs",
+        "spikes",
+        "playwright-report",
+        "test-results",
+        "coverage",
+        ".devbrain",
+        "archive_refs",
+        "__pycache__",
+    }
 )
+_LOCAL_NPM_PREFIXES: Final[tuple[str, ...]] = ("workspace:", "file:", "link:", "portal:", "catalog:")
 
 
 class DependencyItem(FrozenModel):
@@ -122,17 +144,15 @@ class PhaseAReport(FrozenModel):
     registries_checked: bool = False
 
 
-def _iter_manifests(repo_root: Path, filename: str, max_hits: int = 8) -> list[Path]:
+def _iter_manifests(repo_root: Path, filename: str, max_hits: int = 16) -> list[Path]:
     hits: list[Path] = []
     for cur, dirs, files in os.walk(repo_root):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         cur_path = Path(cur)
-        for fname in sorted(files):
-            if fnmatch.fnmatch(fname, filename):
-                hits.append(cur_path / fname)
-                if len(hits) >= max_hits:
-                    return hits
-    return hits
+        hits.extend(cur_path / fname for fname in sorted(files) if fnmatch.fnmatch(fname, filename))
+    # Sort shallowest depth first so root workspace Cargo.toml / package.json are always included first.
+    hits.sort(key=lambda p: (len(p.relative_to(repo_root).parts), p.relative_to(repo_root).as_posix()))
+    return hits[:max_hits]
 
 
 def _parse_package_json(path: Path, rel: str, now: str) -> list[DependencyItem]:
@@ -148,6 +168,8 @@ def _parse_package_json(path: Path, rel: str, now: str) -> list[DependencyItem]:
         if isinstance(deps, dict):
             for name, ver in deps.items():
                 if isinstance(name, str) and isinstance(ver, str):
+                    if ver.strip().lower().startswith(_LOCAL_NPM_PREFIXES):
+                        continue
                     items.append(
                         DependencyItem(
                             name=name,
@@ -160,30 +182,52 @@ def _parse_package_json(path: Path, rel: str, now: str) -> list[DependencyItem]:
     return items
 
 
+def _collect_cargo_table(
+    deps: object,
+    rel: str,
+    now: str,
+    items: list[DependencyItem],
+) -> None:
+    if not isinstance(deps, dict):
+        return
+    for name, spec in deps.items():
+        if not isinstance(name, str):
+            continue
+        ver: str | None = None
+        if isinstance(spec, str):
+            ver = spec
+        elif isinstance(spec, dict):
+            # Skip local workspace/path crates so crates.io is not queried for internal members.
+            if spec.get("path") is not None:
+                continue
+            if spec.get("workspace") is True and not isinstance(spec.get("version"), str):
+                continue
+            if isinstance(spec.get("version"), str):
+                ver = spec["version"]
+        if ver is None:
+            continue
+        items.append(
+            DependencyItem(
+                name=name,
+                ecosystem="crates.io",
+                current_version=ver,
+                manifest=rel,
+                checked_at=now,
+            )
+        )
+
+
 def _parse_cargo_toml(path: Path, rel: str, now: str) -> list[DependencyItem]:
     items: list[DependencyItem] = []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, tomllib.TOMLDecodeError):
         return items
+    workspace = data.get("workspace")
+    if isinstance(workspace, dict):
+        _collect_cargo_table(workspace.get("dependencies"), rel, now, items)
     for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-        deps = data.get(section)
-        if isinstance(deps, dict):
-            for name, spec in deps.items():
-                ver: str | None = None
-                if isinstance(spec, str):
-                    ver = spec
-                elif isinstance(spec, dict) and isinstance(spec.get("version"), str):
-                    ver = spec["version"]
-                items.append(
-                    DependencyItem(
-                        name=name,
-                        ecosystem="crates.io",
-                        current_version=ver,
-                        manifest=rel,
-                        checked_at=now,
-                    )
-                )
+        _collect_cargo_table(data.get(section), rel, now, items)
     return items
 
 
@@ -244,10 +288,10 @@ def _parse_csproj(path: Path, rel: str, now: str) -> list[DependencyItem]:
     except (OSError, ET.ParseError):
         return items
     for elem in root.iter():
-        if elem.tag.endswith("PackageReference"):
+        if elem.tag.endswith(("PackageReference", "PackageVersion")):
             pkg = elem.attrib.get("Include") or elem.attrib.get("Update")
             ver = elem.attrib.get("Version")
-            if pkg:
+            if pkg and (ver or elem.tag.endswith("PackageReference")):
                 items.append(
                     DependencyItem(
                         name=pkg,
@@ -494,6 +538,12 @@ def run_phase_a_scan(
         manifests.append(rel)
         languages.add("Python")
         deps.extend(_parse_requirements_txt(p, rel, now))
+
+    for p in _iter_manifests(resolved, "Directory.Packages.props"):
+        rel = p.relative_to(resolved).as_posix()
+        manifests.append(rel)
+        languages.add("C#/.NET")
+        deps.extend(_parse_csproj(p, rel, now))
 
     for p in _iter_manifests(resolved, "*.csproj"):
         rel = p.relative_to(resolved).as_posix()

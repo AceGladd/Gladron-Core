@@ -332,9 +332,22 @@ def build_brain_studio_router(
 
     @router.get("/projects/{project_id}/health", dependencies=[auth_dep])
     async def get_project_health(project_id: str) -> dict[str, object]:
+        proj = fleet.get_project(project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="Project not found")
         ledger = pipeline.get_health(project_id)
         if ledger is None:
-            raise HTTPException(status_code=404, detail="Health ledger not computed yet")
+            ledger = await asyncio.to_thread(
+                verify_project_live,
+                project_id,
+                Path(proj.repo_root),
+                proj.selected_ides,
+                companion_enabled=proj.companion_enabled,
+                phase_a=pipeline.get_phase_a(project_id),
+                phase_b=pipeline.get_phase_b(project_id),
+            )
+            pipeline.set_health(project_id, ledger)
+            fleet.mark_synced(project_id, health_status=ledger.overall_status)
         return ledger.model_dump(mode="json")
 
     @router.get("/projects/{project_id}/tech-radar", dependencies=[auth_dep])
@@ -400,6 +413,7 @@ def build_brain_studio_router(
             phase_a=pipeline.get_phase_a(project_id),
             phase_b=pipeline.get_phase_b(project_id),
         )
+        pipeline.set_health(project_id, ledger)
         fleet.mark_synced(project_id, health_status=ledger.overall_status)
         return ledger.model_dump(mode="json")
 
@@ -474,9 +488,14 @@ def build_brain_studio_router(
         log_file = _index_dir_for(Path(proj.repo_root)) / "hook_decisions.jsonl"
         if not log_file.is_file():
             return {"logs": []}
-        lines = [
-            ln for ln in log_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()
-        ]
+        max_tail_bytes = 262_144
+        file_size = log_file.stat().st_size
+        with log_file.open("rb") as fh:
+            if file_size > max_tail_bytes:
+                fh.seek(file_size - max_tail_bytes)
+                _ = fh.readline()  # discard partial leading line after seek
+            raw_tail = fh.read().decode("utf-8", errors="replace")
+        lines = [ln for ln in raw_tail.splitlines() if ln.strip()]
         entries: list[object] = []
         for ln in lines[-limit:]:
             try:
@@ -508,11 +527,20 @@ def build_brain_studio_router(
             timeout=15,
             check=False,
         )
-        by_id = {
-            json.loads(ln)["id"]: json.loads(ln).get("result", {})
-            for ln in proc.stdout.splitlines()
-            if ln.strip()
-        }
+        by_id: dict[int, dict[str, object]] = {}
+        for ln in proc.stdout.splitlines():
+            trimmed = ln.strip()
+            if not trimmed:
+                continue
+            try:
+                parsed: object = json.loads(trimmed)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                raw_id = parsed.get("id")
+                raw_res = parsed.get("result")
+                if isinstance(raw_id, int) and isinstance(raw_res, dict):
+                    by_id[raw_id] = raw_res
         return {
             "discover": by_id.get(1, {}),
             "tools": by_id.get(2, {}).get("tools", []),

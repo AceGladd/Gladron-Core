@@ -15,7 +15,7 @@ gladron-core = { path = "../gladron-core" }
 hex = "0.4"
 jiff = "0.2"
 regex = "1.11"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"

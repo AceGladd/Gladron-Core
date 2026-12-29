@@ -16,6 +16,20 @@ from app.core.ids import to_iso_z
 from app.core.types import FrozenModel
 from app.sync.compiler import ALL_IDES, IdeName, SyncResult, apply_sync
 
+_BACKUP_IGNORE_PATTERNS: tuple[str, ...] = (
+    ".runtime",
+    ".legacy_migrated",
+    "__pycache__",
+    "*.sqlite",
+    "*.sqlite3",
+    "*.db",
+    "*.db-wal",
+    "*.db-shm",
+    "*.log",
+    "*.png",
+)
+_MAX_BACKUPS_PER_PROJECT: int = 5
+
 _BACKUP_PATHS: tuple[str, ...] = (
     "AGENTS.md",
     ".devbrain",
@@ -67,6 +81,10 @@ class FleetManager:
         self._state_dir = (state_dir or _default_state_dir()).resolve()
         self._fleet_file = self._state_dir / "fleet.json"
         self._backups_dir = self._state_dir / "backups"
+
+    @property
+    def state_dir(self) -> Path:
+        return self._state_dir
 
     @property
     def fleet_file(self) -> Path:
@@ -191,6 +209,7 @@ class FleetManager:
         ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         dest = self._backups_dir / proj.id / ts
         dest.mkdir(parents=True, exist_ok=True)
+        ignore_fn = shutil.ignore_patterns(*_BACKUP_IGNORE_PATTERNS)
         for rel in _BACKUP_PATHS:
             src = repo / rel
             dst = dest / rel
@@ -198,8 +217,18 @@ class FleetManager:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
             elif src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=True)
+                shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore_fn)
+        self._prune_old_backups(proj.id)
         return dest
+
+    def _prune_old_backups(self, project_id: str) -> None:
+        proj_backups = self._backups_dir / project_id
+        if not proj_backups.is_dir():
+            return
+        snaps = sorted(p for p in proj_backups.iterdir() if p.is_dir())
+        excess = len(snaps) - _MAX_BACKUPS_PER_PROJECT
+        for old in snaps[: max(0, excess)]:
+            shutil.rmtree(old, ignore_errors=True)
 
     def rollback_project(self, project_id: str) -> bool:
         proj = self.get_project(project_id)

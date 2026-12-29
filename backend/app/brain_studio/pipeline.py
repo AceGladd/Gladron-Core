@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -82,8 +84,40 @@ class BrainStudioPipeline:
     def get_job(self, job_id: str) -> BrainJobState | None:
         return self._jobs.get(job_id)
 
+    def _health_cache_path(self, project_id: str) -> Path:
+        return self._fleet.state_dir / "indexes" / project_id / "health_ledger.json"
+
+    def set_health(self, project_id: str, ledger: ProjectHealthLedger) -> None:
+        self._health[project_id] = ledger
+        cache_path = self._health_cache_path(project_id)
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.parent / f".health_ledger.json.tmp.{os.getpid()}"
+            tmp.write_text(
+                json.dumps(ledger.model_dump(mode="json"), indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            tmp.replace(cache_path)
+        except OSError:
+            return
+
     def get_health(self, project_id: str) -> ProjectHealthLedger | None:
-        return self._health.get(project_id)
+        cached = self._health.get(project_id)
+        if cached is not None:
+            return cached
+        cache_path = self._health_cache_path(project_id)
+        if not cache_path.is_file():
+            return None
+        try:
+            raw: object = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                ledger = ProjectHealthLedger.model_validate(raw)
+                self._health[project_id] = ledger
+                return ledger
+        except (OSError, ValueError):
+            return None
+        return None
 
     def get_phase_a(self, project_id: str) -> PhaseAReport | None:
         return self._phase_a.get(project_id)
@@ -397,7 +431,7 @@ class BrainStudioPipeline:
                     phase_b=phase_b,
                     needs_codex_retrust=sync_res.needs_codex_retrust,
                 )
-                self._health[project_id] = ledger
+                self.set_health(project_id, ledger)
                 if ledger.overall_status != "FAIL":
                     break
                 if cycle < 3:

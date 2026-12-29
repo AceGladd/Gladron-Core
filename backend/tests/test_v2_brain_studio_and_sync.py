@@ -210,9 +210,40 @@ def test_live_verifier_and_brain_studio_api(tmp_path: Path) -> None:
     pid = r_att.json()["id"]
 
     assert client.get("/api/brain/fleet", headers=headers).status_code == 200
+    r_health = client.get(f"/api/brain/projects/{pid}/health", headers=headers)
+    assert r_health.status_code == 200
+    assert r_health.json()["project_id"] == pid
+    # Health ledger persists across BrainStudioPipeline restarts
+    pipeline2 = BrainStudioPipeline(fleet, edge_binary=edge_exe)
+    assert pipeline2.get_health(pid) is not None
     assert client.get(f"/api/brain/projects/{pid}/tech-radar", headers=headers).status_code == 200
     assert client.get(f"/api/brain/projects/{pid}/memory", headers=headers).status_code == 200
     assert client.get(f"/api/brain/projects/{pid}/findings", headers=headers).status_code == 200
     assert client.get(f"/api/brain/projects/{pid}/hook-logs", headers=headers).status_code == 200
     assert client.get(f"/api/brain/projects/{pid}/mcp-inspect", headers=headers).status_code == 200
     assert client.delete(f"/api/brain/projects/{pid}", headers=headers).status_code == 200
+
+
+def test_fleet_backup_excludes_runtime_and_sync_seeds_legacy_decisions(tmp_path: Path) -> None:
+    repo = tmp_path / "decisions_repo"
+    (repo / ".devbrain" / "knowledge").mkdir(parents=True)
+    (repo / ".devbrain" / ".runtime").mkdir(parents=True)
+    (repo / ".devbrain" / ".runtime" / "huge.log").write_text("x" * 10_000, encoding="utf-8")
+    (repo / ".devbrain" / "knowledge" / "Decisions.md").write_text(
+        "# Decisions Log\n\n- **ADR-001**: Keep SQLite indexes outside cloud sync.\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    edge_exe = resolve_edge_binary()
+    assert edge_exe is not None
+
+    apply_sync(repo, ["antigravity"], edge_binary_path=edge_exe)
+    root_decisions = (repo / ".devbrain" / "Decisions.md").read_text(encoding="utf-8")
+    assert "ADR-001" in root_decisions
+
+    fleet = FleetManager(state_dir=tmp_path / "fleet_state")
+    proj = fleet.attach_project(repo, selected_ides=["antigravity"])
+    snap = fleet.backup_project(proj.id)
+    assert snap is not None
+    assert not (snap / ".devbrain" / ".runtime" / "huge.log").exists()
+    assert (snap / ".devbrain" / "Decisions.md").is_file()

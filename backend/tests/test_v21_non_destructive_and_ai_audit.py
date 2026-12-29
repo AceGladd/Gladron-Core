@@ -375,3 +375,64 @@ def test_verifier_treats_info_cloud_hazard_as_green(tmp_path: Path) -> None:
     by_id = {c.id: c.status for c in ledger.components}
     assert by_id["tech_radar"] == "GREEN"
     assert ledger.overall_status == "GREEN"
+
+
+def test_phase_a_workspace_cargo_cpm_nuget_and_devbrain_exclusion(tmp_path: Path) -> None:
+    repo = tmp_path / "rust_csharp_ws"
+    (repo / ".devbrain" / "scripts").mkdir(parents=True)
+    (repo / "crates" / "policy" / "src").mkdir(parents=True)
+    (repo / "bins" / "daemon" / "src").mkdir(parents=True)
+    (repo / "apps" / "ui" / "ViewModels").mkdir(parents=True)
+    (repo / "proto").mkdir(parents=True)
+
+    # Legacy brain_cli.py inside .devbrain/ MUST NOT appear in RepoMap or AST graph
+    (repo / ".devbrain" / "scripts" / "brain_cli.py").write_text(
+        "def cmd_recall() -> int:\n    return 0\n",
+        encoding="utf-8",
+    )
+    (repo / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["crates/policy", "bins/daemon"]\n'
+        '[workspace.dependencies]\ntokio = "1.43.0"\n'
+        'internal-crate = { path = "crates/policy", version = "0.1.0" }\n',
+        encoding="utf-8",
+    )
+    (repo / "package.json").write_text(
+        json.dumps({"dependencies": {"@internal/shared": "workspace:*", "zod": "4.6.7"}}),
+        encoding="utf-8",
+    )
+    (repo / "apps" / "ui" / "Directory.Packages.props").write_text(
+        '<Project><ItemGroup><PackageVersion Include="Newtonsoft.Json" '
+        'Version="13.0.3" /></ItemGroup></Project>',
+        encoding="utf-8",
+    )
+    (repo / "crates" / "policy" / "src" / "lib.rs").write_text(
+        "pub(crate) struct BrokerState;\npub fn evaluate_grant() -> bool { true }\n",
+        encoding="utf-8",
+    )
+    (repo / "bins" / "daemon" / "src" / "main.rs").write_text(
+        "pub async fn start_daemon() {}\n",
+        encoding="utf-8",
+    )
+    (repo / "apps" / "ui" / "ViewModels" / "MainViewModel.cs").write_text(
+        "public sealed partial class MainViewModel {}\n",
+        encoding="utf-8",
+    )
+    (repo / "proto" / "ipc.proto").write_text(
+        "message IpcEnvelope {}\nservice DaemonService { rpc Ping (IpcEnvelope) returns (IpcEnvelope); }\n",
+        encoding="utf-8",
+    )
+
+    pa = run_phase_a_scan(repo, probe_tools=False, include_code_intel=True, write_artifacts=True)
+    dep_names = {d.name for d in pa.dependencies}
+    assert "tokio" in dep_names
+    assert "Newtonsoft.Json" in dep_names
+    assert "zod" in dep_names
+    assert "@internal/shared" not in dep_names
+    assert "internal-crate" not in dep_names
+
+    repomap_md = (repo / ".devbrain" / "REPO_MAP.md").read_text(encoding="utf-8")
+    assert "brain_cli.py" not in repomap_md
+    assert "crates/policy/src/lib.rs" in repomap_md
+    assert "bins/daemon/src/main.rs" in repomap_md
+    assert "apps/ui/ViewModels/MainViewModel.cs" in repomap_md
+    assert "proto/ipc.proto" in repomap_md

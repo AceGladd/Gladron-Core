@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use jiff::Timestamp;
 use rusqlite::params;
@@ -176,8 +177,19 @@ pub fn normalize_tr_en(input: &str) -> String {
 }
 
 /// Parse UTF-8 BOM-tolerant `Glossary.md` (both root and `knowledge/Glossary.md`).
+/// Supports both `key: val1, val2` and bidirectional `a = b = c` equivalence chains.
 pub fn load_glossary_synonyms(brain_root: &Path) -> HashMap<String, Vec<String>> {
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut add_syn = |k: &str, v: &str| {
+        if k.is_empty() || v.is_empty() || k == v {
+            return;
+        }
+        let entry = map.entry(k.to_string()).or_default();
+        if entry.len() < 24 && !entry.iter().any(|x| x == v) {
+            entry.push(v.to_string());
+        }
+    };
+
     for path in [
         brain_root.join("Glossary.md"),
         brain_root.join("knowledge").join("Glossary.md"),
@@ -190,44 +202,93 @@ pub fn load_glossary_synonyms(brain_root: &Path) -> HashMap<String, Vec<String>>
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            let sep = trimmed.find(':').or_else(|| trimmed.find('='));
-            let Some(idx) = sep else { continue };
-            let key = normalize_tr_en(&trimmed[..idx]);
-            if key.is_empty() {
-                continue;
-            }
-            let vals: Vec<String> = trimmed[idx + 1..]
-                .split([',', ';', '|'])
-                .map(normalize_tr_en)
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !vals.is_empty() {
-                map.entry(key).or_default().extend(vals);
+            let colon_pos = trimmed.find(':');
+            let eq_pos = trimmed.find('=');
+            match (colon_pos, eq_pos) {
+                (Some(c), Some(e)) if c < e => {
+                    let key = normalize_tr_en(&trimmed[..c]);
+                    let vals: Vec<String> = trimmed[c + 1..]
+                        .split([',', ';', '|', '='])
+                        .map(normalize_tr_en)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    for v in &vals {
+                        add_syn(&key, v);
+                        if v.split_whitespace().count() == 1 && v.len() >= 3 {
+                            add_syn(v, &key);
+                        }
+                    }
+                }
+                (Some(c), None) => {
+                    let key = normalize_tr_en(&trimmed[..c]);
+                    let vals: Vec<String> = trimmed[c + 1..]
+                        .split([',', ';', '|'])
+                        .map(normalize_tr_en)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    for v in &vals {
+                        add_syn(&key, v);
+                        if v.split_whitespace().count() == 1 && v.len() >= 3 {
+                            add_syn(v, &key);
+                        }
+                    }
+                }
+                (_, Some(_)) => {
+                    let terms: Vec<String> = trimmed
+                        .split(['=', ',', ';', '|'])
+                        .map(normalize_tr_en)
+                        .filter(|s| !s.is_empty())
+                        .take(16)
+                        .collect();
+                    for (i, left) in terms.iter().enumerate() {
+                        for (j, right) in terms.iter().enumerate() {
+                            if i != j {
+                                add_syn(left, right);
+                            }
+                        }
+                    }
+                }
+                (None, None) => {}
             }
         }
     }
     map
 }
 
-/// Expand query tokens using `Glossary.md` synonyms, with single-short-identifier fallback.
+/// Expand query tokens using `Glossary.md` synonyms (unigrams + bigrams), with single-short-identifier fallback.
 pub fn expand_query_tokens(query: &str, glossary: &HashMap<String, Vec<String>>) -> Vec<String> {
     let norm = normalize_tr_en(query);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let tokens: Vec<&str> = norm.split_whitespace().collect();
-    for tok in &tokens {
-        if (tok.len() >= 2 || tokens.len() == 1) && seen.insert((*tok).to_string()) {
-            out.push((*tok).to_string());
-        }
-        if let Some(syns) = glossary.get(*tok) {
+    let push_syns = |key: &str, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if let Some(syns) = glossary.get(key) {
             for syn in syns {
                 for sub in syn.split_whitespace() {
+                    if out.len() >= 24 {
+                        return;
+                    }
                     if sub.len() >= 2 && seen.insert(sub.to_string()) {
                         out.push(sub.to_string());
                     }
                 }
             }
         }
+    };
+
+    for tok in &tokens {
+        if (tok.len() >= 2 || tokens.len() == 1) && seen.insert((*tok).to_string()) {
+            out.push((*tok).to_string());
+        }
+    }
+    if tokens.len() >= 2 {
+        for pair in tokens.windows(2) {
+            let bigram = format!("{} {}", pair[0], pair[1]);
+            push_syns(&bigram, &mut out, &mut seen);
+        }
+    }
+    for tok in &tokens {
+        push_syns(tok, &mut out, &mut seen);
     }
     out
 }
@@ -302,19 +363,62 @@ pub fn validate_size_caps(repo_root: &Path, brain_root: &Path) -> Vec<SizeCapVio
     violations
 }
 
+/// Append a single serialized JSON line in one `write_all` syscall to prevent concurrent
+/// interleaving across parallel hook processes, with optional bounded tail rotation.
+pub fn append_jsonl_line(
+    path: &Path,
+    line_json: &str,
+    max_bytes: u64,
+    keep_tail_lines: usize,
+) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let clean = line_json.replace(['\r', '\n'], " ");
+    let mut buf = Vec::with_capacity(clean.len() + 1);
+    buf.extend_from_slice(clean.as_bytes());
+    buf.push(b'\n');
+
+    {
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        file.write_all(&buf)?;
+    }
+
+    if max_bytes > 0 && keep_tail_lines > 0 {
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.len() > max_bytes {
+                let _ = compact_jsonl_tail(path, keep_tail_lines);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn compact_jsonl_tail(path: &Path, keep_tail_lines: usize) -> Result<()> {
+    let raw = read_text_bom_tolerant(path)?;
+    let valid_lines: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && serde_json::from_str::<serde_json::Value>(l).is_ok())
+        .collect();
+    let start = valid_lines.len().saturating_sub(keep_tail_lines);
+    let mut compacted = valid_lines[start..].join("\n");
+    if !compacted.is_empty() {
+        compacted.push('\n');
+    }
+    let _ = atomic_write_text(None, path, &compacted);
+    Ok(())
+}
+
 /// Append a lightweight index-refresh event to `<index_dir>/queue/events.jsonl` (<5 ms).
 pub fn enqueue_index_sync(index_dir: &Path, client: &str, event: &str) -> Result<()> {
-    let qdir = index_dir.join("queue");
-    fs::create_dir_all(&qdir)?;
-    let qfile = qdir.join("events.jsonl");
+    let qfile = index_dir.join("queue").join("events.jsonl");
     let rec = serde_json::json!({
         "ts": Timestamp::now().to_string(),
         "client": client,
         "event": event,
     });
-    let mut file = OpenOptions::new().create(true).append(true).open(&qfile)?;
-    writeln!(file, "{rec}")?;
-    Ok(())
+    append_jsonl_line(&qfile, &serde_json::to_string(&rec)?, 262_144, 500)
 }
 
 /// Count pending lines inside `<index_dir>/queue/events.jsonl`.
@@ -357,7 +461,7 @@ pub fn hydrate_lessons_from_markdown(
     conn: &rusqlite::Connection,
 ) -> Result<usize> {
     let mut parsed: Vec<(String, String, String, String, String, Vec<String>)> = Vec::new();
-    let mut seen_slugs: HashSet<String> = HashSet::new();
+    let mut idx_by_slug: HashMap<String, usize> = HashMap::new();
     let now = Timestamp::now().to_string();
 
     for candidate in [
@@ -395,7 +499,7 @@ pub fn hydrate_lessons_from_markdown(
             };
             let raw_slug = &rest_after_bt[..bt_end];
             let clean_slug = normalize_tr_en(raw_slug).replace(' ', "-");
-            if clean_slug.is_empty() || !seen_slugs.insert(clean_slug.clone()) {
+            if clean_slug.is_empty() {
                 continue;
             }
             let prefix = &body_line[..bt_start].to_ascii_lowercase();
@@ -444,9 +548,29 @@ pub fn hydrate_lessons_from_markdown(
                     text = text[..s_idx].trim().to_string();
                 }
             }
+            // Also check for `[receipt: ...]` preceding `_(scope: ...)_`
+            if receipt.is_empty() {
+                if let Some(r_idx) = text.rfind(" [receipt: ") {
+                    if text.ends_with(']') {
+                        receipt = text[r_idx + 11..text.len() - 1].trim().to_string();
+                        text = text[..r_idx].trim().to_string();
+                    }
+                }
+            }
             if text.is_empty() {
                 continue;
             }
+            if let Some(&existing_idx) = idx_by_slug.get(&clean_slug) {
+                // Backfill missing scope_globs or receipt from legacy `knowledge/Lessons.md` without overwriting text.
+                if parsed[existing_idx].5.is_empty() && !globs.is_empty() {
+                    parsed[existing_idx].5 = globs;
+                }
+                if parsed[existing_idx].4.is_empty() && !receipt.is_empty() {
+                    parsed[existing_idx].4 = receipt;
+                }
+                continue;
+            }
+            idx_by_slug.insert(clean_slug.clone(), parsed.len());
             parsed.push((clean_slug, text, status.to_string(), valid_from, receipt, globs));
         }
     }
@@ -469,6 +593,12 @@ pub fn hydrate_lessons_from_markdown(
                  VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8)",
                 params![id, slug, text, status, valid_from, receipt, globs_json, now],
             )?;
+            if changed == 0 && !globs.is_empty() {
+                let _ = tx.execute(
+                    "UPDATE lessons SET scope_globs = ?1 WHERE slug = ?2 AND (scope_globs = '[]' OR scope_globs = '')",
+                    params![globs_json, slug],
+                );
+            }
             inserted += changed;
         }
         Ok(())
@@ -476,8 +606,31 @@ pub fn hydrate_lessons_from_markdown(
     Ok(inserted)
 }
 
+fn truncate_word_boundary(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let slice: String = text.chars().take(max_chars.saturating_sub(3)).collect();
+    if let Some(pos) = slice.rfind(' ') {
+        if pos > max_chars / 2 {
+            return format!("{}...", slice[..pos].trim_end());
+        }
+    }
+    format!("{}...", slice.trim_end())
+}
+
 /// Idempotently append a dated, redacted handoff entry to `.devbrain/Journal.md`.
 pub fn append_journal_entry(repo_root: &Path, brain_root: &Path, summary: &str) -> Result<()> {
+    append_journal_entry_with_tag(repo_root, brain_root, summary, None)
+}
+
+/// Idempotently append a dated, tagged, word-boundary-safe handoff entry to `.devbrain/Journal.md`.
+pub fn append_journal_entry_with_tag(
+    repo_root: &Path,
+    brain_root: &Path,
+    summary: &str,
+    tag: Option<&str>,
+) -> Result<()> {
     let clean = redact_text(summary)
         .replace(['\r', '\n'], " ")
         .split_whitespace()
@@ -486,9 +639,13 @@ pub fn append_journal_entry(repo_root: &Path, brain_root: &Path, summary: &str) 
     if clean.is_empty() {
         return Ok(());
     }
-    let capped: String = clean.chars().take(480).collect();
+    let capped = truncate_word_boundary(&clean, 600);
+    let clean_tag = tag
+        .map(|t| redact_text(t).replace(['`', '\r', '\n'], "").trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "checkpoint".to_string());
     let date_prefix: String = Timestamp::now().to_string().chars().take(10).collect();
-    let entry = format!("- [{date_prefix}] `checkpoint`: {capped}");
+    let entry = format!("- [{date_prefix}] `{clean_tag}`: {capped}");
     let journal_path = brain_root.join("Journal.md");
     let existing = read_text_bom_tolerant(&journal_path).unwrap_or_else(|_| "# Journal\n".to_string());
     let norm = existing.replace("\r\n", "\n");
@@ -516,6 +673,7 @@ pub fn append_journal_entry(repo_root: &Path, brain_root: &Path, summary: &str) 
 }
 
 /// Store a bi-temporal lesson in `index.sqlite` and mirror active lessons to `.devbrain/Lessons.md`.
+#[allow(clippy::too_many_arguments)]
 pub fn upsert_lesson(
     repo_root: &Path,
     brain_root: &Path,
@@ -593,14 +751,15 @@ pub fn upsert_lesson(
     Ok(rec)
 }
 
-/// Mirror non-superseded lessons from `index.sqlite` to portable `.devbrain/Lessons.md`.
-fn sync_lessons_markdown(
+/// Mirror non-superseded lessons from `index.sqlite` to portable `.devbrain/Lessons.md`,
+/// preserving `scope_globs` and `evidence_receipt` for lossless round-trips.
+pub fn sync_lessons_markdown(
     repo_root: &Path,
     brain_root: &Path,
     conn: &rusqlite::Connection,
 ) -> Result<()> {
     let mut stmt = conn.prepare(
-        "SELECT slug, text, status, valid_from, evidence_receipt
+        "SELECT slug, text, status, valid_from, evidence_receipt, scope_globs
          FROM lessons WHERE status != 'superseded' ORDER BY slug ASC",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -610,19 +769,26 @@ fn sync_lessons_markdown(
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
             r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
         ))
     })?;
 
     let mut md = String::from("# Lessons\n\n");
     for row in rows.flatten() {
-        let (slug, text, status, valid_from, receipt) = row;
+        let (slug, text, status, valid_from, receipt, globs_raw) = row;
+        let globs: Vec<String> = serde_json::from_str(&globs_raw).unwrap_or_default();
+        let scope_part = if globs.is_empty() {
+            String::new()
+        } else {
+            format!(" _(scope: {})_", globs.join(", "))
+        };
         let receipt_part = if receipt.is_empty() {
             String::new()
         } else {
             format!(" [receipt: {receipt}]")
         };
         md.push_str(&format!(
-            "- **[{status}] `{slug}`** ({valid_from}): {}{receipt_part}\n",
+            "- **[{status}] `{slug}`** ({valid_from}): {}{scope_part}{receipt_part}\n",
             redact_text(&text)
         ));
     }
@@ -685,21 +851,91 @@ fn push_chunked_section(
     }
 }
 
+fn compute_brain_fingerprint(md_files: &[(String, PathBuf)]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"gladron-index-v2.3\n");
+    for (rel, path) in md_files {
+        h.update(rel.as_bytes());
+        h.update(b"\t");
+        if let Ok(meta) = fs::metadata(path) {
+            h.update(meta.len().to_le_bytes());
+            let mtime_ns = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            h.update(mtime_ns.to_le_bytes());
+        }
+        h.update(b"\n");
+    }
+    hex::encode(h.finalize())
+}
+
+fn extract_line_lesson_slug(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if !(trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
+        return None;
+    }
+    let body = trimmed[2..].trim();
+    let bt_start = body.find('`')?;
+    let rest = &body[bt_start + 1..];
+    let bt_end = rest.find('`')?;
+    let slug = normalize_tr_en(&rest[..bt_end]).replace(' ', "-");
+    if slug.is_empty() { None } else { Some(slug) }
+}
+
 /// Recursively re-index `.devbrain/**/*.md` into `passages` + `passages_fts`, hydrate `lessons`,
-/// strip `<private>` blocks, and drain pending `<index_dir>/queue/events.jsonl` sync markers.
+/// deduplicate mirrored `knowledge/Lessons.md` slugs, strip `<private>` blocks, and drain pending
+/// `<index_dir>/queue/events.jsonl` sync markers. Skips full re-index when fingerprint is unchanged.
 pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize> {
     let db_path = index_dir.join("index.sqlite");
     let conn = connect_wal(&db_path)?;
     init_index_schema(&conn)?;
+
+    let md_files = collect_devbrain_markdown_files(brain_root);
+    let fingerprint = compute_brain_fingerprint(&md_files);
+    let prev_fp: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'brain_fingerprint'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let existing_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM passages", [], |r| r.get(0))
+        .unwrap_or(0);
+
+    if prev_fp.as_deref() == Some(fingerprint.as_str()) && (existing_count > 0 || md_files.is_empty()) {
+        let qfile = index_dir.join("queue").join("events.jsonl");
+        if qfile.is_file() && fs::metadata(&qfile).map(|m| m.len() > 0).unwrap_or(false) {
+            let _ = fs::write(&qfile, "");
+        }
+        return Ok(existing_count as usize);
+    }
+
     let _ = hydrate_lessons_from_markdown(brain_root, &conn);
     let now = Timestamp::now().to_string();
 
+    // Collect lesson slugs already present in root `Lessons.md` so mirrored copies in
+    // `knowledge/Lessons.md` do not duplicate search passages while unique entries stay indexed.
+    let mut root_lesson_slugs: HashSet<String> = HashSet::new();
+    if let Ok(root_lessons_raw) = read_text_bom_tolerant(&brain_root.join("Lessons.md")) {
+        for ln in root_lessons_raw.lines() {
+            if let Some(slug) = extract_line_lesson_slug(ln) {
+                root_lesson_slugs.insert(slug);
+            }
+        }
+    }
+
     let mut entries: Vec<(String, String, String, String)> = Vec::new();
-    for (source, p) in collect_devbrain_markdown_files(brain_root) {
+    for (source, p) in md_files {
         let Ok(raw) = read_text_bom_tolerant(&p) else {
             continue;
         };
         let cleaned = redact_text(&raw);
+        let dedup_legacy_lessons =
+            source == "knowledge/Lessons.md" && !root_lesson_slugs.is_empty();
         let mut heading = source.clone();
         let mut buf = String::new();
         let mut idx = 0usize;
@@ -711,6 +947,13 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
                 }
                 heading = h.trim_start_matches('#').trim().to_string();
             } else {
+                if dedup_legacy_lessons {
+                    if let Some(slug) = extract_line_lesson_slug(line) {
+                        if root_lesson_slugs.contains(&slug) {
+                            continue;
+                        }
+                    }
+                }
                 buf.push_str(line);
                 buf.push('\n');
             }
@@ -737,6 +980,10 @@ pub fn refresh_brain_index(brain_root: &Path, index_dir: &Path) -> Result<usize>
         tx.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_indexed_at', ?1)",
             params![now],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('brain_fingerprint', ?1)",
+            params![fingerprint],
         )?;
         Ok(())
     })?;
@@ -875,6 +1122,54 @@ pub fn recall_search(
         }
     }
 
+    // Signal 4 (w=1.2 confirmed / 0.9 candidate): Direct active lessons match for focused single-lesson hits
+    if !expanded_tokens.is_empty() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT slug, status, text, scope_globs FROM lessons WHERE status != 'superseded'",
+        ) {
+            let mut scored_lessons: Vec<(usize, String, String, String, f64)> = Vec::new();
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                for (slug, status, text, globs_raw) in rows.flatten() {
+                    let hay = normalize_tr_en(&format!("{slug} {text} {globs_raw}"));
+                    let matched = expanded_tokens
+                        .iter()
+                        .filter(|tok| hay.contains(tok.as_str()))
+                        .count();
+                    if matched > 0 {
+                        let slug_bonus = if !norm_raw.is_empty() && hay.contains(&norm_raw) {
+                            2
+                        } else {
+                            0
+                        };
+                        let w = if status == "confirmed" { 1.2 } else { 0.9 };
+                        let snip: String = format!("[{status}] {text}").chars().take(180).collect();
+                        scored_lessons.push((matched + slug_bonus, slug, status, snip, w));
+                    }
+                }
+            }
+            scored_lessons.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            for (idx, (_, slug, status, snip, w)) in
+                scored_lessons.into_iter().take(lim * 2).enumerate()
+            {
+                add_rank(
+                    format!("lesson:{slug}"),
+                    "lessons".to_string(),
+                    format!("[{status}] {slug}"),
+                    snip,
+                    idx + 1,
+                    w,
+                );
+            }
+        }
+    }
+
     let mut ranked: Vec<RecallHit> = rrf
         .into_iter()
         .map(|(id, (source, heading, snippet, score))| RecallHit {
@@ -914,13 +1209,38 @@ pub fn recall_search(
     Ok(out)
 }
 
-/// 3-tier recall (`mode = "get"`): returns full body text for requested passage IDs.
+/// 3-tier recall (`mode = "get"`): returns full body text for requested passage or `lesson:<slug>` IDs.
 pub fn recall_get(index_dir: &Path, ids: &[String]) -> Result<Vec<(String, String, String, String)>> {
     let db_path = index_dir.join("index.sqlite");
     let conn = connect_wal(&db_path)?;
     init_index_schema(&conn)?;
     let mut out = Vec::new();
     for id in ids.iter().take(12) {
+        if let Some(slug) = id.strip_prefix("lesson:") {
+            if let Ok(row) = conn.query_row(
+                "SELECT slug, status, text, scope_globs, evidence_receipt FROM lessons WHERE slug = ?1",
+                params![slug],
+                |r| {
+                    let s: String = r.get(0)?;
+                    let st: String = r.get(1)?;
+                    let txt: String = r.get(2)?;
+                    let globs_raw: String = r.get(3)?;
+                    let rcpt: String = r.get(4)?;
+                    let globs: Vec<String> = serde_json::from_str(&globs_raw).unwrap_or_default();
+                    let mut body = txt;
+                    if !globs.is_empty() {
+                        body.push_str(&format!(" _(scope: {})_", globs.join(", ")));
+                    }
+                    if !rcpt.is_empty() {
+                        body.push_str(&format!(" [receipt: {rcpt}]"));
+                    }
+                    Ok((format!("lesson:{s}"), "lessons".to_string(), format!("[{st}] {s}"), body))
+                },
+            ) {
+                out.push(row);
+            }
+            continue;
+        }
         if let Ok(row) = conn.query_row(
             "SELECT id, source, heading, body FROM passages WHERE id = ?1",
             params![id],
@@ -932,7 +1252,8 @@ pub fn recall_get(index_dir: &Path, ids: &[String]) -> Result<Vec<(String, Strin
     Ok(out)
 }
 
-/// Append a redacted session observation to `observations` (SQLite WAL) and `observations.jsonl`.
+/// Append a redacted session observation to `observations` (SQLite WAL) and `observations.jsonl`,
+/// bounding retention so long-lived repos stay fast and compact.
 pub fn append_observation(
     index_dir: &Path,
     client: &str,
@@ -964,10 +1285,28 @@ pub fn append_observation(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![id, ts, client, event, tool, clean_target, clean_summary],
         )?;
+        tx.execute("DELETE FROM observations_fts WHERE id = ?1", params![id])?;
         tx.execute(
             "INSERT INTO observations_fts (id, tool, target, summary) VALUES (?1, ?2, ?3, ?4)",
             params![id, tool, clean_target, clean_summary],
         )?;
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM observations", [], |r| r.get(0))
+            .unwrap_or(0);
+        if count > 2_200 {
+            tx.execute(
+                "DELETE FROM observations_fts WHERE id IN (
+                    SELECT id FROM observations ORDER BY ts DESC LIMIT -1 OFFSET 2000
+                 )",
+                [],
+            )?;
+            tx.execute(
+                "DELETE FROM observations WHERE id IN (
+                    SELECT id FROM observations ORDER BY ts DESC LIMIT -1 OFFSET 2000
+                 )",
+                [],
+            )?;
+        }
         Ok(())
     })?;
 
@@ -981,13 +1320,12 @@ pub fn append_observation(
         summary: clean_summary,
     };
     let obs_path = index_dir.join("observations.jsonl");
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&obs_path) {
-        let _ = writeln!(file, "{}", serde_json::to_string(&rec)?);
-    }
+    let _ = append_jsonl_line(&obs_path, &serde_json::to_string(&rec)?, 1_048_576, 1_500);
     Ok(rec)
 }
 
-/// 3-tier recall (`mode = "timeline"`): returns recent observations ordered newest first.
+/// 3-tier recall (`mode = "timeline"`): returns recent observations ordered newest first,
+/// accelerating filtered queries via `observations_fts` with `LIKE` fallback.
 pub fn recall_timeline(
     index_dir: &Path,
     query: &str,
@@ -1019,6 +1357,41 @@ pub fn recall_timeline(
             .collect();
         return Ok(rows);
     }
+
+    let fts_terms: Vec<String> = normalize_tr_en(trimmed)
+        .split_whitespace()
+        .filter(|t| t.len() >= 2)
+        .take(8)
+        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .collect();
+    if !fts_terms.is_empty() {
+        let fts_q = fts_terms.join(" AND ");
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT o.id, o.ts, o.client, o.event, o.tool, o.target, o.summary
+             FROM observations o
+             JOIN observations_fts f ON f.id = o.id
+             WHERE observations_fts MATCH ?1
+             ORDER BY o.ts DESC LIMIT ?2",
+        ) {
+            if let Ok(mapped) = stmt.query_map(params![fts_q, lim], |r| {
+                Ok(ObservationRecord {
+                    id: r.get(0)?,
+                    ts: r.get(1)?,
+                    client: r.get(2)?,
+                    event: r.get(3)?,
+                    tool: r.get(4)?,
+                    target: r.get(5)?,
+                    summary: r.get(6)?,
+                })
+            }) {
+                let rows: Vec<ObservationRecord> = mapped.filter_map(|r| r.ok()).collect();
+                if !rows.is_empty() {
+                    return Ok(rows);
+                }
+            }
+        }
+    }
+
     let like = format!("%{trimmed}%");
     let mut stmt = conn.prepare(
         "SELECT id, ts, client, event, tool, target, summary
@@ -1049,6 +1422,10 @@ fn detect_tr_en_contradictions(md_files: &[(String, PathBuf)]) -> Vec<String> {
     const STOP: &[&str] = &[
         "the", "and", "for", "with", "this", "that", "from", "into", "must", "only", "all",
         "are", "not", "ile", "icin", "olan", "veya", "gibi", "daha", "tum", "her",
+        "confirmed", "candidate", "superseded", "lesson", "lessons", "rule", "rules", "note",
+        "notes", "always", "never", "keep", "use", "when", "after", "before", "without",
+        "should", "test", "tests", "file", "files", "check", "verify", "run", "make", "ensure",
+        "avoid", "receipt", "scope",
     ];
 
     let mut polarity_by_subject: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
@@ -1067,7 +1444,18 @@ fn detect_tr_en_contradictions(md_files: &[(String, PathBuf)]) -> Vec<String> {
             if !(trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
                 continue;
             }
-            let norm = normalize_tr_en(trimmed);
+            // Strip receipt and scope trailers before polarity evaluation so `[receipt: ... PASS]`
+            // on a failure-prevention lesson does not synthesize false polarity.
+            let mut eval_text = trimmed;
+            if let Some(r_idx) = eval_text.rfind(" [receipt: ") {
+                eval_text = &eval_text[..r_idx];
+            }
+            if let Some(s_idx) = eval_text.rfind("_(scope: ") {
+                eval_text = &eval_text[..s_idx];
+            }
+            let explicit_slug = extract_line_lesson_slug(trimmed);
+
+            let norm = normalize_tr_en(eval_text);
             let words: Vec<&str> = norm.split_whitespace().collect();
             if words.len() < 2 {
                 continue;
@@ -1077,17 +1465,20 @@ fn detect_tr_en_contradictions(md_files: &[(String, PathBuf)]) -> Vec<String> {
             if has_pos == has_neg {
                 continue;
             }
-            let subject = words
-                .iter()
-                .copied()
-                .find(|w| {
+            let subject: String = if let Some(slug) = explicit_slug {
+                slug
+            } else {
+                let Some(subj) = words.iter().copied().find(|w| {
                     w.len() >= 3
                         && !POSITIVE.contains(w)
                         && !NEGATIVE.contains(w)
                         && !STOP.contains(w)
-                });
-            let Some(subj) = subject else { continue };
-            let entry = polarity_by_subject.entry(subj.to_string()).or_insert((None, None));
+                }) else {
+                    continue;
+                };
+                subj.to_string()
+            };
+            let entry = polarity_by_subject.entry(subject).or_insert((None, None));
             let snippet = format!("{rel}: {}", trimmed.chars().take(72).collect::<String>());
             if has_pos && entry.0.is_none() {
                 entry.0 = Some(snippet);
@@ -1336,6 +1727,71 @@ mod tests {
         assert!(!hygiene.cache_lint_warnings.is_empty());
         assert!(hygiene.indexed_md_files >= 3);
 
+        // Distinct confirmed lessons mentioning `passed` vs `failed` MUST NOT trigger bogus `confirmed` contradiction
+        let clean_root = std::env::temp_dir().join(format!("gladron_contra_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&clean_root);
+        let clean_brain = clean_root.join(".devbrain");
+        let clean_idx = clean_root.join("idx");
+        fs::create_dir_all(clean_brain.join("knowledge")).unwrap();
+        let _ = upsert_lesson(
+            &clean_root,
+            &clean_brain,
+            &clean_idx,
+            "rule-alpha",
+            "Feature enabled and working cleanly.",
+            "commit abc123",
+            None,
+            "confirmed",
+            &["crates/core/**".to_string()],
+        )
+        .unwrap();
+        let _ = upsert_lesson(
+            &clean_root,
+            &clean_brain,
+            &clean_idx,
+            "rule-beta",
+            "Legacy path failed and stays disabled.",
+            "commit def456",
+            None,
+            "confirmed",
+            &["apps/ui/**".to_string()],
+        )
+        .unwrap();
+        let synced_md = read_text_bom_tolerant(&clean_brain.join("Lessons.md")).unwrap();
+        assert!(synced_md.contains("_(scope: crates/core/**)_"));
+        assert!(synced_md.contains("[receipt: commit abc123]"));
+        let clean_hygiene = lint_brain_hygiene(&clean_root, &clean_brain, 14);
+        assert!(
+            clean_hygiene.contradictions.is_empty(),
+            "Unexpected contradictions: {:?}",
+            clean_hygiene.contradictions
+        );
+
+        // Bidirectional `=` equivalence glossary + bigram matching
+        fs::write(
+            clean_brain.join("knowledge").join("Glossary.md"),
+            "- auth = login = oturum = kimlik dogrulama\n- rate limit = throttle = kota\n",
+        )
+        .unwrap();
+        let gloss = load_glossary_synonyms(&clean_brain);
+        let exp_auth = expand_query_tokens("oturum", &gloss);
+        assert!(exp_auth.contains(&"auth".to_string()));
+        let exp_rl = expand_query_tokens("rate limit", &gloss);
+        assert!(exp_rl.contains(&"throttle".to_string()));
+
+        // Milestone-tagged Journal entry + word-boundary truncation
+        append_journal_entry_with_tag(
+            &clean_root,
+            &clean_brain,
+            &"word ".repeat(160),
+            Some("M1.2"),
+        )
+        .unwrap();
+        let j2 = read_text_bom_tolerant(&clean_brain.join("Journal.md")).unwrap();
+        assert!(j2.contains("`M1.2`:"));
+        assert!(j2.trim_end().ends_with("..."));
+
+        let _ = fs::remove_dir_all(&clean_root);
         let _ = fs::remove_dir_all(&root);
     }
 }

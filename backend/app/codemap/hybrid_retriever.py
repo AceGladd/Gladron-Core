@@ -100,7 +100,10 @@ _RS_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?"
     r"(?:fn|struct|enum|trait|type|mod|const)\s+([A-Za-z_][A-Za-z0-9_]*)"
 )
-_RS_IMPORT_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*(?:pub\s+)?use\s+([A-Za-z0-9_:]+)")
+_RS_IMPORT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:use\s+([A-Za-z0-9_:]+)|mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;)"
+)
+_FTS_SCHEMA_VERSION: Final[str] = "2"
 _CS_SYMBOL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?m)^\s*(?:public|internal|private|protected)?\s*(?:sealed|abstract|static|partial)?\s*"
     r"(?:class|struct|interface|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)"
@@ -182,7 +185,11 @@ def _extract_symbols_and_imports(rel_path: str, content: str) -> tuple[list[str]
             _ = exc
     elif rel_path.endswith(".rs"):
         symbols.extend(_RS_SYMBOL_RE.findall(content)[:100])
-        imports.extend(_RS_IMPORT_RE.findall(content)[:50])
+        for use_ref, mod_ref in _RS_IMPORT_RE.findall(content)[:60]:
+            if use_ref:
+                imports.append(use_ref)
+            elif mod_ref:
+                imports.append(f"mod::{mod_ref}")
     elif rel_path.endswith(".cs"):
         symbols.extend(_CS_SYMBOL_RE.findall(content)[:100])
         imports.extend(_CS_IMPORT_RE.findall(content)[:50])
@@ -209,6 +216,59 @@ def _resolve_import_target(
         prefixed = f"backend/{as_path}"
         if prefixed in known_files:
             return prefixed
+        return None
+    if src_rel.endswith(".rs"):
+        cur_dir = Path(src_rel).parent.as_posix()
+        cur_dir = "" if cur_dir == "." else cur_dir
+        stem = Path(src_rel).stem
+        prefix = f"{cur_dir}/" if cur_dir else ""
+        if imp.startswith("mod::"):
+            mod_name = imp[5:]
+            mod_base = prefix if stem in ("lib", "main", "mod") else f"{prefix}{stem}/"
+            for cand in (f"{mod_base}{mod_name}.rs", f"{mod_base}{mod_name}/mod.rs"):
+                if cand in known_files:
+                    return cand
+            return None
+        parts = [p for p in imp.split("::") if p]
+        if not parts:
+            return None
+        head = parts[0]
+        if head == "crate" and len(parts) >= 2:
+            src_idx = src_rel.find("/src/")
+            crate_src = src_rel[: src_idx + 5] if src_idx != -1 else ""
+            for cand in (f"{crate_src}{parts[1]}.rs", f"{crate_src}{parts[1]}/mod.rs"):
+                if cand in known_files:
+                    return cand
+        elif head == "self" and len(parts) >= 2:
+            mod_base = prefix if stem in ("lib", "main", "mod") else f"{prefix}{stem}/"
+            for cand in (f"{mod_base}{parts[1]}.rs", f"{mod_base}{parts[1]}/mod.rs"):
+                if cand in known_files:
+                    return cand
+        elif head == "super" and len(parts) >= 2:
+            parent = Path(cur_dir).parent.as_posix() if stem in ("lib", "main", "mod") else cur_dir
+            parent_pref = "" if parent in ("", ".") else f"{parent}/"
+            for cand in (f"{parent_pref}{parts[1]}.rs", f"{parent_pref}{parts[1]}/mod.rs"):
+                if cand in known_files:
+                    return cand
+        else:
+            dashed = head.replace("_", "-")
+            for known in known_files:
+                if known.endswith(f"/{head}/src/lib.rs") or known.endswith(f"/{dashed}/src/lib.rs"):
+                    return known
+            if "_" in head:
+                suffix_crate = head.split("_", 1)[1].replace("_", "-")
+                for known in known_files:
+                    if known.endswith(f"/{suffix_crate}/src/lib.rs"):
+                        return known
+        return None
+    if src_rel.endswith(".cs"):
+        seg_path = imp.replace(".", "/")
+        tail_seg = imp.rsplit(".", 1)[-1]
+        for known in known_files:
+            if not known.endswith(".cs"):
+                continue
+            if f"/{seg_path}/" in f"/{known}" or known.endswith(f"/{tail_seg}.cs"):
+                return known
         return None
     if imp.startswith("."):
         base_dir = Path(src_rel).parent
@@ -261,17 +321,6 @@ class HybridRetriever:
                 )
                 con.execute(
                     """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS code_fts USING fts5(
-                        path,
-                        symbols,
-                        docstrings,
-                        body_tokens,
-                        tokenize='unicode61'
-                    )
-                    """
-                )
-                con.execute(
-                    """
                     CREATE TABLE IF NOT EXISTS co_change_edges (
                         file_a TEXT NOT NULL,
                         file_b TEXT NOT NULL,
@@ -299,6 +348,43 @@ class HybridRetriever:
                     )
                     """
                 )
+                ver_row = con.execute(
+                    "SELECT value FROM meta WHERE key = 'fts_schema_version'"
+                ).fetchone()
+                cur_ver = str(ver_row[0]) if ver_row is not None else ""
+                if cur_ver != _FTS_SCHEMA_VERSION:
+                    con.execute("DROP TABLE IF EXISTS code_fts")
+                    con.execute("DELETE FROM indexed_files")
+                    con.execute("DELETE FROM import_edges")
+                    con.execute(
+                        """
+                        CREATE VIRTUAL TABLE code_fts USING fts5(
+                            raw_path UNINDEXED,
+                            path,
+                            symbols,
+                            docstrings,
+                            body_tokens,
+                            tokenize='unicode61'
+                        )
+                        """
+                    )
+                    con.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES ('fts_schema_version', ?)",
+                        (_FTS_SCHEMA_VERSION,),
+                    )
+                else:
+                    con.execute(
+                        """
+                        CREATE VIRTUAL TABLE IF NOT EXISTS code_fts USING fts5(
+                            raw_path UNINDEXED,
+                            path,
+                            symbols,
+                            docstrings,
+                            body_tokens,
+                            tokenize='unicode61'
+                        )
+                        """
+                    )
         finally:
             con.close()
 
@@ -469,7 +555,7 @@ class HybridRetriever:
             with write_transaction(con):
                 for rel in to_remove:
                     con.execute("DELETE FROM indexed_files WHERE path = ?", (rel,))
-                    con.execute("DELETE FROM code_fts WHERE path = ?", (rel,))
+                    con.execute("DELETE FROM code_fts WHERE raw_path = ?", (rel,))
                     con.execute(
                         "DELETE FROM import_edges WHERE src_file = ? OR dst_file = ?", (rel, rel)
                     )
@@ -482,11 +568,12 @@ class HybridRetriever:
                     )
 
                 for rel, digest, mtime_ns, size_bytes, symbols, docs, body_head, targets in upserts:
-                    con.execute("DELETE FROM code_fts WHERE path = ?", (rel,))
+                    con.execute("DELETE FROM code_fts WHERE raw_path = ?", (rel,))
                     con.execute(
-                        "INSERT INTO code_fts(path, symbols, docstrings, body_tokens) "
-                        "VALUES (?, ?, ?, ?)",
+                        "INSERT INTO code_fts(raw_path, path, symbols, docstrings, body_tokens) "
+                        "VALUES (?, ?, ?, ?, ?)",
                         (
+                            rel,
                             split_code_identifiers(rel),
                             split_code_identifiers(" ".join(symbols)),
                             split_code_identifiers(docs),
@@ -554,21 +641,20 @@ class HybridRetriever:
                 for row in con.execute("SELECT path, symbols_csv FROM indexed_files")
             }
 
-            # 1. BM25 over FTS5 (column weights: path=4.0, symbols=3.5, docstrings=1.5, body=1.0)
+            # 1. BM25 over FTS5 (column weights: raw_path=0, path=4.0, symbols=3.5, docstrings=1.5, body=1.0)
             bm25_paths: list[str] = []
             try:
                 rows = con.execute(
                     """
-                    SELECT f.path, bm25(code_fts, 4.0, 3.5, 1.5, 1.0) AS score
+                    SELECT raw_path, bm25(code_fts, 0.0, 4.0, 3.5, 1.5, 1.0) AS score
                     FROM code_fts
-                    JOIN indexed_files f ON f.rowid = code_fts.rowid
                     WHERE code_fts MATCH ?
                     ORDER BY score ASC
                     LIMIT ?
                     """,
                     (fts_query, max(top_k * 3, 20)),
                 ).fetchall()
-                bm25_paths = [str(r[0]) for r in rows]
+                bm25_paths = [str(r[0]) for r in rows if str(r[0]) in symbols_by_path]
             except sqlite3.OperationalError:
                 bm25_paths = []
 

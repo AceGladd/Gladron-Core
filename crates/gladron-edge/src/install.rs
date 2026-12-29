@@ -24,13 +24,12 @@ pub fn run_install(dest_dir: &Path) -> Result<Value> {
     if let Ok(rd) = fs::read_dir(dest_dir) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.ends_with(".old")
+            if (name.ends_with(".old")
                 || name.contains(".old.")
-                || name.starts_with(".gladron-edge.tmp.")
+                || name.starts_with(".gladron-edge.tmp."))
+                && entry.path() != tmp
             {
-                if entry.path() != tmp {
-                    let _ = fs::remove_file(entry.path());
-                }
+                let _ = fs::remove_file(entry.path());
             }
         }
     }

@@ -399,7 +399,27 @@ def _render_portable_files(
     )
 
     lessons_md = "# Lessons\n\n"
-    decisions_md = "# Decisions\n\n"
+    decisions_path = repo_root / ".devbrain" / "Decisions.md"
+    legacy_decisions_path = repo_root / ".devbrain" / "knowledge" / "Decisions.md"
+    decisions_has_content = decisions_path.is_file() and _has_user_content(
+        decisions_path.read_text(encoding="utf-8", errors="replace"),
+        "# Decisions\n\n",
+    )
+    if (
+        not decisions_has_content
+        and legacy_decisions_path.is_file()
+        and _has_user_content(
+            legacy_decisions_path.read_text(encoding="utf-8", errors="replace"),
+            "# Decisions\n\n",
+        )
+    ):
+        decisions_md = redactor.redact(
+            legacy_decisions_path.read_text(encoding="utf-8", errors="replace")
+        )
+        decisions_preserve = False
+    else:
+        decisions_md = "# Decisions\n\n"
+        decisions_preserve = True
 
     portable: dict[str, tuple[str, bool]] = {
         "AGENTS.md": (redactor.redact(agents_md), False),
@@ -408,7 +428,7 @@ def _render_portable_files(
         ".devbrain/Glossary.md": (redactor.redact(_DEFAULT_GLOSSARY_MD), glossary_preserve),
         ".devbrain/policy.json": (policy_json, False),
         ".devbrain/Lessons.md": (lessons_md, True),
-        ".devbrain/Decisions.md": (decisions_md, True),
+        ".devbrain/Decisions.md": (decisions_md, decisions_preserve),
     }
     for skill_rel, skill_body in curated_skills.items():
         portable[skill_rel] = (skill_body, False)

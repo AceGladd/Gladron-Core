@@ -276,3 +276,62 @@ def test_edge_codex_checkpoint_write_and_verify_reset_stop_reminder(tmp_path: Pa
     res_stop = run_edge_hook(client="codex", event="stop", repo_root=tmp_path, payload={})
     assert res_stop.returncode == 0
     assert json.loads(res_stop.stdout) == {}
+
+
+def test_edge_v23_sqlite_wal_safe_and_zero_false_positive_hooks(tmp_path: Path) -> None:
+    brain = tmp_path / ".devbrain"
+    brain.mkdir()
+    (brain / "Lessons.md").write_text(
+        "# Lessons\n\n"
+        "- **[confirmed] `rule-one`** (2026-12-22T01:00:00Z): Feature enabled and working cleanly.\n"
+        "- **[confirmed] `rule-two`** (2026-12-23T01:00:00Z): Legacy flow failed and stays disabled.\n",
+        encoding="utf-8",
+    )
+    doc = run_edge_doctor(tmp_path)
+    assert doc["ok"] is True
+    sq = doc["sqlite_engine"]
+    assert isinstance(sq, dict)
+    assert sq["fts5_enabled"] is True
+    assert sq["wal_reset_safe"] is True
+    hygiene = doc["brain_hygiene"]
+    assert isinstance(hygiene, dict)
+    assert hygiene["contradictions"] == []
+
+    # Benign import.meta.env inspection and .env.example MUST be allowed (bare {} for codex)
+    r_meta = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={
+            "tool_name": "bash",
+            "tool_input": {"command": "Get-Content apps/ext/config.ts | Select-String 'import.meta.env'"},
+        },
+    )
+    assert r_meta.returncode == 0
+    assert json.loads(r_meta.stdout) == {}
+
+    # Targeted .devbrain/.runtime cleanup MUST be allowed while whole .devbrain delete stays blocked
+    r_rt = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={
+            "tool_name": "bash",
+            "tool_input": {
+                "command": "Remove-Item -Recurse -Force C:\\work\\sample-repo\\.devbrain\\.runtime\\tmp-run"
+            },
+        },
+    )
+    assert r_rt.returncode == 0
+    assert json.loads(r_rt.stdout) == {}
+
+    r_root = run_edge_hook(
+        client="codex",
+        event="pre-tool-use",
+        repo_root=tmp_path,
+        payload={
+            "tool_name": "bash",
+            "tool_input": {"command": "Remove-Item -Recurse -Force .devbrain"},
+        },
+    )
+    assert json.loads(r_root.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"

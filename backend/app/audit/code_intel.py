@@ -27,7 +27,7 @@ from app.core.deep_analyzer import (
 from app.core.redactor import get_redactor
 from app.core.types import FrozenModel
 
-_EXTRA_LANG_EXTS: Final[frozenset[str]] = frozenset({".rs", ".cs", ".go", ".sql"})
+_EXTRA_LANG_EXTS: Final[frozenset[str]] = frozenset({".rs", ".cs", ".go", ".sql", ".proto"})
 _SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset(
     {
         ".git",
@@ -37,21 +37,32 @@ _SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset(
         "venv",
         "dist",
         "build",
+        "bin",
+        "obj",
         ".output",
         ".wxt",
+        ".cargo",
+        ".vs",
+        "spikes",
+        "playwright-report",
+        "test-results",
+        "coverage",
+        "logs",
         "__pycache__",
         ".mypy_cache",
         ".ruff_cache",
         ".pytest_cache",
+        ".hypothesis",
         ".devbrain",
         "archive_refs",
     }
 )
 _DECL_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
-    r"(?:fn|struct|enum|trait|impl|class|interface|record|func|type|"
+    r"^\s*(?:(?:pub(?:\([^)]*\))?|public|internal|private|protected)\s+)*"
+    r"(?:(?:async|unsafe|sealed|abstract|static|partial|readonly|ref)\s+)*"
+    r"(?:fn|struct|enum|trait|impl|class|interface|record|func|type|const|message|service|rpc|"
     r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|POLICY|FUNCTION|TRIGGER|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?)"
-    r"\s*\"?([A-Za-z_][A-Za-z0-9_<>:.]*)\"?",
+    r"\s*\"?([A-Za-z_][A-Za-z0-9_.]*)\"?",
     re.IGNORECASE,
 )
 
@@ -195,12 +206,25 @@ def _discover_extended_suites(repo_root: Path) -> list[DiscoveredVerifySuite]:
     return suites
 
 
-def _build_polyglot_outline_section(repo_root: Path, *, max_files: int = 24) -> tuple[str, list[str], int]:
-    """Extract compact outlines for Rust, C#, Go, and SQL files alongside Python/TS RepoMap."""
+def _is_polyglot_test_path(rel_posix: str) -> bool:
+    low = f"/{rel_posix.lower()}"
+    return (
+        "/tests/" in low
+        or "/test/" in low
+        or ".tests/" in low
+        or "_test." in low
+        or ".test." in low
+        or low.endswith("tests.cs")
+    )
+
+
+def _build_polyglot_outline_section(repo_root: Path, *, max_files: int = 36) -> tuple[str, list[str], int]:
+    """Extract balanced production outlines for Rust, C#, Go, Protobuf, and SQL files."""
     lines: list[str] = []
     modules: list[str] = []
     sym_count = 0
-    found_files: list[Path] = []
+    prod_files: list[Path] = []
+    test_files: list[Path] = []
     for cur, dirs, files in os.walk(repo_root):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_WALK_DIRS)
         cur_p = Path(cur)
@@ -208,14 +232,43 @@ def _build_polyglot_outline_section(repo_root: Path, *, max_files: int = 24) -> 
             p = cur_p / fname
             if p.suffix.lower() not in _EXTRA_LANG_EXTS:
                 continue
-            found_files.append(p)
-            if len(found_files) >= max_files * 3:
-                break
-        if len(found_files) >= max_files * 3:
-            break
-    found_files.sort(key=lambda item: item.relative_to(repo_root).as_posix())
+            rel = p.relative_to(repo_root).as_posix()
+            if _is_polyglot_test_path(rel):
+                test_files.append(p)
+            else:
+                prod_files.append(p)
 
-    for fpath in found_files[:max_files]:
+    # Round-robin across top-level subsystem roots (crates/, bins/, apps/, proto/, supabase/, ...)
+    # so one alphabetical directory never crowds out other subsystems.
+    buckets: dict[str, list[Path]] = {}
+    for p in sorted(prod_files, key=lambda item: item.relative_to(repo_root).as_posix()):
+        rel = p.relative_to(repo_root).as_posix()
+        parts = rel.split("/")
+        if len(parts) >= 3 and parts[0] in ("crates", "bins", "apps"):
+            bucket = "/".join(parts[:2])
+        else:
+            bucket = parts[0]
+        buckets.setdefault(bucket, []).append(p)
+
+    selected: list[Path] = []
+    bucket_keys = sorted(buckets.keys())
+    while len(selected) < max_files and bucket_keys:
+        next_keys: list[str] = []
+        for k in bucket_keys:
+            items = buckets[k]
+            if items and len(selected) < max_files:
+                selected.append(items.pop(0))
+            if items:
+                next_keys.append(k)
+        bucket_keys = next_keys
+
+    if len(selected) < max_files:
+        for p in sorted(test_files, key=lambda item: item.relative_to(repo_root).as_posix()):
+            if len(selected) >= max_files:
+                break
+            selected.append(p)
+
+    for fpath in selected:
         rel = fpath.relative_to(repo_root).as_posix()
         try:
             text = fpath.read_text(encoding="utf-8", errors="replace")[:120_000]
@@ -332,9 +385,9 @@ def run_code_intelligence(
         repomap_files += len(poly_mods)
         if poly_md:
             repomap_text = (
-                f"{repomap_text}\n\n## Polyglot Outlines (Rust / C# / Go / SQL)\n\n{poly_md}".strip()
+                f"{repomap_text}\n\n## Polyglot Outlines (Rust / C# / Go / Proto / SQL)\n\n{poly_md}".strip()
                 if repomap_text
-                else f"# RepoMap\n\n## Polyglot Outlines (Rust / C# / Go / SQL)\n\n{poly_md}"
+                else f"# RepoMap\n\n## Polyglot Outlines (Rust / C# / Go / Proto / SQL)\n\n{poly_md}"
             )
             repomap_tokens = max(repomap_tokens, len(repomap_text) // 4)
 

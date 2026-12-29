@@ -89,3 +89,74 @@ def test_hybrid_retriever_fuses_bm25_cochange_ppr_and_delta_skips_unchanged(tmp_
     assert paths[0] == "billing_engine.py"
     # Co-changed TS hook must be surfaced alongside the Python engine!
     assert "billing_hook.ts" in paths[:3]
+
+
+def test_hybrid_retriever_v2_no_fts_orphans_and_rust_csharp_edges(tmp_path: Path) -> None:
+    import sqlite3
+
+    repo = tmp_path / "poly_repo"
+    (repo / "crates" / "policy" / "src").mkdir(parents=True)
+    (repo / "crates" / "core" / "src").mkdir(parents=True)
+    (repo / "apps" / "ui" / "ViewModels").mkdir(parents=True)
+    (repo / "apps" / "ui" / "Views").mkdir(parents=True)
+
+    (repo / "crates" / "policy" / "src" / "lib.rs").write_text(
+        "pub mod broker;\npub struct PolicyEngine;\n",
+        encoding="utf-8",
+    )
+    (repo / "crates" / "policy" / "src" / "broker.rs").write_text(
+        "pub fn evaluate_access_request() -> bool { true }\n",
+        encoding="utf-8",
+    )
+    (repo / "crates" / "core" / "src" / "lib.rs").write_text(
+        "use sample_policy::PolicyEngine;\npub fn boot_daemon() {}\n",
+        encoding="utf-8",
+    )
+    (repo / "apps" / "ui" / "ViewModels" / "MainViewModel.cs").write_text(
+        "namespace SampleApp.Ui.ViewModels;\npublic sealed class MainViewModel {}\n",
+        encoding="utf-8",
+    )
+    (repo / "apps" / "ui" / "Views" / "MainWindow.cs").write_text(
+        "using SampleApp.Ui.ViewModels;\npublic sealed partial class MainWindow {}\n",
+        encoding="utf-8",
+    )
+
+    db_path = tmp_path / RETRIEVAL_INDEX_DB
+    # Simulate a corrupted legacy v1 database (no raw_path column, duplicate orphan FTS rows)
+    con = sqlite3.connect(str(db_path))
+    con.execute(
+        "CREATE TABLE indexed_files "
+        "(path TEXT PRIMARY KEY, sha256 TEXT, mtime_ns INTEGER, size_bytes INTEGER, symbols_csv TEXT)"
+    )
+    con.execute("CREATE VIRTUAL TABLE code_fts USING fts5(path, symbols, docstrings, body_tokens)")
+    con.execute("INSERT INTO code_fts VALUES ('stale orphan', 'orphan', '', '')")
+    con.execute("INSERT INTO code_fts VALUES ('stale orphan 2', 'orphan', '', '')")
+    con.commit()
+    con.close()
+
+    retriever = HybridRetriever(db_path, repo)
+    d1 = retriever.sync_delta()
+    assert d1.total_indexed_files == 5
+
+    # Update a file multiple times and confirm ZERO orphan rows accumulate in code_fts
+    for i in range(3):
+        (repo / "crates" / "policy" / "src" / "broker.rs").write_text(
+            f"pub fn evaluate_access_request() -> usize {{ {i + 1} }}\n",
+            encoding="utf-8",
+        )
+        retriever.sync_delta()
+
+    ro = sqlite3.connect(str(db_path))
+    try:
+        idx_cnt = ro.execute("SELECT COUNT(*) FROM indexed_files").fetchone()[0]
+        fts_cnt = ro.execute("SELECT COUNT(*) FROM code_fts").fetchone()[0]
+        imp_cnt = ro.execute("SELECT COUNT(*) FROM import_edges").fetchone()[0]
+    finally:
+        ro.close()
+
+    assert idx_cnt == 5
+    assert fts_cnt == idx_cnt, f"FTS orphan leak: indexed={idx_cnt} vs fts={fts_cnt}"
+    assert imp_cnt >= 2
+
+    hits = retriever.retrieve("evaluate_access_request", top_k=5)
+    assert hits and hits[0].path == "crates/policy/src/broker.rs"

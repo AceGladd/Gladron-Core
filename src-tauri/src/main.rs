@@ -309,7 +309,7 @@ fn read_registry_env_path(is_machine: bool) -> Option<String> {
     if status != 0 || size < 2 {
         return None;
     }
-    let word_len = (size as usize + 1) / 2;
+    let word_len = (size as usize).div_ceil(2);
     let mut buf = vec![0u16; word_len];
     let status2 = unsafe {
         RegGetValueW(
@@ -457,7 +457,7 @@ fn spawn_backend_process(repo_root: &Path, log_path: &Path) -> std::io::Result<C
     let backend_dir = repo_root.join("backend");
     let enriched_path = resolve_enriched_path();
     let session_token = generate_session_token()
-        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::Other, msg))?;
+        .map_err(std::io::Error::other)?;
 
     let mut cmd = Command::new(&python_exe);
     cmd.arg("-m")
